@@ -15,11 +15,11 @@ final class DemucsSeparationService: ObservableObject {
     @Published private(set) var progress = 0.0
 
     private static let modelURL = URL(string:
-        "https://github.com/john-rocky/CoreML-Models/releases/download/demucs-v1/HTDemucs_SourceSeparation_F32-v1.mlpackage.zip"
+        "https://github.com/john-rocky/CoreML-Models/releases/download/demucs-v1/HTDemucs_SourceSeparation_F32.mlpackage.zip"
     )!
     private static let modelSHA256 =
         "f87aea86519c17674587d1356c3c636bbbcb72f85421411330967bb6f58468d8"
-    private static let archiveName = "HTDemucs_SourceSeparation_F32.mlpackage.zip"
+    private static let archiveName = "HTDemucs_SourceSeparation_F32-v1.mlpackage.zip"
     private static let compiledName = "HTDemucs_SourceSeparation_F32-v1.mlmodelc"
 
     func separate(audioURL: URL, projectID: UUID, outputDirectory: URL) async throws -> [StemAsset] {
