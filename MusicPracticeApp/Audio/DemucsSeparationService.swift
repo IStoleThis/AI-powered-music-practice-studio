@@ -53,7 +53,7 @@ final class DemucsSeparationService: ObservableObject {
                 try await DemucsEngine.download(model) { [weak self] update in
                     Task { @MainActor in
                         self?.progress = update.fraction
-                        self?.status = "Re-downloading AI model · \\(Int(update.fraction * 100))%"
+                        self?.status = "Re-downloading AI model · \(Int(update.fraction * 100))%"
                     }
                 }
                 engine = DemucsEngine()
@@ -62,7 +62,7 @@ final class DemucsSeparationService: ObservableObject {
             } catch {
                 await engine.unload()
                 throw SeparationError.modelLoadFailed(
-                    "The on-device AI model could not load after a clean re-download. First error: \\(firstError). Retry error: \\(error.localizedDescription). Restart the app and try again; if it continues, the model runtime may be incompatible with this device."
+                    "The on-device AI model could not load after a clean re-download. First error: \(firstError). Retry error: \(error.localizedDescription). Restart the app and try again; if it continues, the model runtime may be incompatible with this device."
                 )
             }
         }
