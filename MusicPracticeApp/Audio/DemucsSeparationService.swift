@@ -170,7 +170,7 @@ final class DemucsSeparationService: ObservableObject {
             case .piano: instrument = .piano
             }
 
-            let fileName = "\(projectID.uuidString)-demucs-\(instrument.rawValue).wav"
+            let fileName = "\(projectID.uuidString)-\(UUID().uuidString)-demucs-\(instrument.rawValue).wav"
             let outputURL = directory.appendingPathComponent(fileName)
             let audioFile = try AVAudioFile(
                 forWriting: outputURL,
@@ -179,13 +179,15 @@ final class DemucsSeparationService: ObservableObject {
                 interleaved: false
             )
             let frameCount = stem.left.count
+            guard frameCount > 0, stem.left.count == stem.right.count else {
+                throw SeparationError.unsupportedAudio
+            }
             let buffer = AVAudioPCMBuffer(
                 pcmFormat: outputFormat,
                 frameCapacity: AVAudioFrameCount(frameCount)
             )!
             buffer.frameLength = AVAudioFrameCount(frameCount)
-            guard let channels = buffer.floatChannelData,
-                  stem.left.count == stem.right.count else {
+            guard let channels = buffer.floatChannelData else {
                 throw SeparationError.unsupportedAudio
             }
             stem.left.withUnsafeBufferPointer { source in
