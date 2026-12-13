@@ -14,12 +14,12 @@ final class HTDemucsSixStemService: ObservableObject {
     private static let segmentSamples = 343_980
     private static let overlapSamples = segmentSamples / 4
     private static let stride = segmentSamples - overlapSamples
-    private static let modelName = "htdemucs_6s.onnx"
+    private static let modelName = "htdemucs_6s_fp16weights.onnx"
     private static let modelURL = URL(string:
-        "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/52c122c298c21fb0c74e7f04fe6e5d9c1f6dceef/htdemucs_6s.onnx"
+        "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx"
     )!
     private static let modelSHA256 =
-        "48f8e84945579f8ab340e083339e9221e03785dbe733a52c388200b6d3ca779a"
+        "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869"
 
     func separate(audioURL: URL, projectID: UUID, outputDirectory: URL) async throws -> [StemAsset] {
         guard !isBusy else { throw ExperimentError.alreadyRunning }
@@ -33,7 +33,7 @@ final class HTDemucsSixStemService: ObservableObject {
         let model = cache.appendingPathComponent(Self.modelName)
 
         if !FileManager.default.fileExists(atPath: model.path) {
-            status = "Downloading six-stem guitar model (258 MB)…"
+            status = "Downloading six-stem guitar model (136 MB)…"
             let (temporary, response) = try await URLSession.shared.download(from: Self.modelURL)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 throw ExperimentError.download("The model host returned an unsuccessful response.")
