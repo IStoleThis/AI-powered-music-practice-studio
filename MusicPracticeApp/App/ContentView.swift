@@ -22,7 +22,6 @@ struct ContentView: View {
                 .tabItem { Label("Practice", systemImage: "play.circle") }
                 .tag(1)
             GuitarFretboardView()
-                .padding()
                 .tabItem { Label("Guitar", systemImage: "guitars") }
                 .tag(2)
         }
@@ -57,8 +56,12 @@ struct ContentView: View {
                     List {
                         ForEach(library.songs) { song in
                             Button {
-                                library.load(song)
-                                selectedTab = 1
+                                do {
+                                    try library.load(song)
+                                    selectedTab = 1
+                                } catch {
+                                    importError = "Unable to open song: " + error.localizedDescription
+                                }
                             } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: "waveform").font(.title2).foregroundStyle(.orange)
@@ -74,6 +77,7 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("My Songs")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { showingImporter = true } label: { Image(systemName: "plus") }
@@ -99,14 +103,14 @@ struct ContentView: View {
     private var practiceScreen: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 22) {
-                    VStack(spacing: 8) {
-                        Image(systemName: "waveform").font(.system(size: 42)).foregroundStyle(.orange)
+                VStack(spacing: 18) {
+                    VStack(spacing: 6) {
+                        Image(systemName: "waveform").font(.system(size: 34)).foregroundStyle(.orange)
                         Text(library.currentSong?.title ?? "Choose a song")
-                            .font(.title2.bold()).multilineTextAlignment(.center)
+                            .font(.title3.bold()).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
                         Text("Guitar practice studio").font(.subheadline).foregroundStyle(.secondary)
                     }
-                    .frame(maxWidth: .infinity).padding(.top, 20)
+                    .frame(maxWidth: .infinity).padding(.top, 8)
 
                     VStack(spacing: 8) {
                         Slider(value: Binding(get: { library.currentTime }, set: { library.seek(to: $0) }),
@@ -119,11 +123,11 @@ struct ContentView: View {
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
 
-                    HStack(spacing: 34) {
+                    HStack(spacing: 28) {
                         Button { library.stop() } label: { Image(systemName: "stop.fill").font(.title2) }
                         Button { library.playPause() } label: {
                             Image(systemName: library.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                .font(.system(size: 64))
+                                .font(.system(size: 54))
                         }
                         .disabled(library.currentSong == nil)
                     }
@@ -145,9 +149,13 @@ struct ContentView: View {
                     stemMixerCard
                     metronomeCard
                 }
-                .padding()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
             }
             .navigationTitle("Practice")
+            .navigationBarTitleDisplayMode(.inline)
             .fileImporter(isPresented: $showingStemImporter,
                           allowedContentTypes: [.audio, .wav, .mp3, .mpeg4Audio],
                           allowsMultipleSelection: false) { result in
