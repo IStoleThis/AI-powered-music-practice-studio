@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import Combine
 import CoreML
 import CryptoKit
@@ -251,6 +252,59 @@ final class DemucsSeparationService: ObservableObject {
         )
     }
 
+    private nonisolated static func reflectPad(signal: [Float], left: Int, right: Int) -> [Float] {
+        let n = signal.count
+        var padded = [Float](repeating: 0, count: n + left + right)
+        for i in 0..<left { padded[i] = signal[left - i] }
+        padded.replaceSubrange(left..<(left + n), with: signal)
+        for i in 0..<right { padded[left + n + i] = signal[n - 2 - i] }
+        return padded
+    }
+
+    private nonisolated static func computeSpectralInput(left: [Float], right: [Float]) throws -> [Float] {
+        let fftSize = 4096, hop = 1024, bins = 2048, frames = 336
+        let padLeft = 1536, padRight = padLeft + frames * hop - 343980
+        let log2n = vDSP_Length(log2(Float(fftSize)))
+        guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { throw SeparationError.invalidModel("FFT setup failed.") }
+        defer { vDSP_destroy_fftsetup(setup) }
+        let window = (0..<fftSize).map { Float(0.5 * (1 - cos(2 * Double.pi * Double($0) / Double(fftSize)))) }
+        var result = [Float](repeating: 0, count: 4 * bins * frames)
+        for (channel, signal) in [left, right].enumerated() {
+            let padded = reflectPad(signal: signal, left: padLeft, right: padRight)
+            var realOut = [Float](repeating: 0, count: bins * frames)
+            var imagOut = [Float](repeating: 0, count: bins * frames)
+            var frame = [Float](repeating: 0, count: fftSize)
+            var real = [Float](repeating: 0, count: bins)
+            var imag = [Float](repeating: 0, count: bins)
+            for f in 0..<frames {
+                let start = f * hop
+                let count = min(fftSize, max(0, padded.count - start))
+                frame.withUnsafeMutableBufferPointer { vDSP_vclr($0.baseAddress!, 1, vDSP_Length(fftSize)) }
+                if count > 0 { frame.replaceSubrange(0..<count, with: padded[start..<(start + count)]) }
+                vDSP_vmul(frame, 1, window, 1, &frame, 1, vDSP_Length(fftSize))
+                frame.withUnsafeBufferPointer { src in
+                    src.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: bins) { cp in
+                        real.withUnsafeMutableBufferPointer { rp in imag.withUnsafeMutableBufferPointer { ip in
+                            var split = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
+                            vDSP_ctoz(cp, 2, &split, 1, vDSP_Length(bins))
+                        }}
+                    }
+                }
+                real.withUnsafeMutableBufferPointer { rp in imag.withUnsafeMutableBufferPointer { ip in
+                    var split = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
+                    vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(kFFTDirection_Forward))
+                }}
+                realOut[f] = real[0] * 0.5
+                for k in 1..<bins { realOut[k * frames + f] = real[k] * 0.5; imagOut[k * frames + f] = imag[k] * 0.5 }
+            }
+            let base = channel * 2 * bins * frames
+            result.replaceSubrange(base..<(base + bins * frames), with: realOut)
+            result.replaceSubrange((base + bins * frames)..<(base + 2 * bins * frames), with: imagOut)
+        }
+        var scale = Float(1.0 / sqrt(Double(fftSize)))
+        vDSP_vsmul(result, 1, &scale, &result, 1, vDSP_Length(result.count))
+        return result
+    }
     /// Runs fixed-size 7.8-second model windows with 25% overlap-add.
     /// Only the four stems in the published model contract are returned.
     private nonisolated static func run(
@@ -275,44 +329,37 @@ final class DemucsSeparationService: ObservableObject {
         for chunkIndex in 0..<chunkCount {
             if Task.isCancelled { throw CancellationError() }
             let start = chunkIndex * stride
-            let inputType = runtime.model.modelDescription.inputDescriptionsByName["mix"]?
-                .multiArrayConstraint?.dataType ?? .float32
-            guard inputType == .float16 || inputType == .float32 else {
-                throw SeparationError.invalidModel("The model mix input uses an unsupported tensor type.")
+            var segmentLeft = [Float](repeating: 0, count: segmentSamples)
+            var segmentRight = [Float](repeating: 0, count: segmentSamples)
+            let available = max(0, min(segmentSamples, total - start))
+            if available > 0 {
+                segmentLeft.replaceSubrange(0..<available, with: pcm.left[start..<(start + available)])
+                segmentRight.replaceSubrange(0..<available, with: pcm.right[start..<(start + available)])
             }
-            let input = try MLMultiArray(
-                shape: [1, 2, NSNumber(value: segmentSamples)],
-                dataType: inputType
-            )
-            let inputStrides = input.strides.map(\.intValue)
-            let floatInput = inputType == .float32
-                ? input.dataPointer.bindMemory(to: Float.self, capacity: input.count)
-                : nil
-            let halfInput = inputType == .float16
-                ? input.dataPointer.assumingMemoryBound(to: UInt16.self)
-                : nil
+            let spectralData = try computeSpectralInput(left: segmentLeft, right: segmentRight)
+            let spectral = try MLMultiArray(shape: [1, 4, 2048, 336], dataType: .float32)
+            let ss = spectral.strides.map(\.intValue)
+            let sp = spectral.dataPointer.bindMemory(to: Float.self, capacity: spectral.count)
+            for c in 0..<4 { for h in 0..<2048 { for w in 0..<336 {
+                sp[c * ss[1] + h * ss[2] + w * ss[3]] = spectralData[c * 2048 * 336 + h * 336 + w]
+            }}}
+            let waveform = try MLMultiArray(shape: [1, 2, segmentSamples], dataType: .float32)
+            let ws = waveform.strides.map(\.intValue)
+            let wp = waveform.dataPointer.bindMemory(to: Float.self, capacity: waveform.count)
             for frame in 0..<segmentSamples {
-                let sourceIndex = start + frame
-                let left = sourceIndex < total ? pcm.left[sourceIndex] : 0
-                let right = sourceIndex < total ? pcm.right[sourceIndex] : 0
-                let leftOffset = frame * inputStrides[2]
-                let rightOffset = inputStrides[1] + frame * inputStrides[2]
-                if let floatInput {
-                    floatInput[leftOffset] = left
-                    floatInput[rightOffset] = right
-                } else if let halfInput {
-                    halfInput[leftOffset] = Float16(left).bitPattern
-                    halfInput[rightOffset] = Float16(right).bitPattern
-                }
+                wp[frame * ws[2]] = segmentLeft[frame]
+                wp[ws[1] + frame * ws[2]] = segmentRight[frame]
             }
+            let inputFeatures = try MLDictionaryFeatureProvider(dictionary: [
+                "spectral_magnitude": MLFeatureValue(multiArray: spectral),
+                "audio_waveform": MLFeatureValue(multiArray: waveform)
+            ])
 
             let prediction: MLFeatureProvider
             do {
                 runtime.lock.lock()
                 defer { runtime.lock.unlock() }
-                prediction = try runtime.model.prediction(
-                    from: MLDictionaryFeatureProvider(dictionary: ["mix": input])
-                )
+                prediction = try runtime.model.prediction(from: inputFeatures)
             } catch {
                 throw SeparationError.inference(error.localizedDescription)
             }
