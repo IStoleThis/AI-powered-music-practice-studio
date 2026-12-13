@@ -26,12 +26,23 @@ Implemented:
 Important limitation:
 - Stem import/mixing is a testing and playback foundation. The app does not yet separate a full song automatically. No AI-generated stem is displayed or implied.
 
+## Milestone 3 — guitar tablature arrangement foundation
+
+Implemented:
+- Convert timestamped MIDI note events into standard-tuning guitar string/fret positions.
+- Prefer lower frets and smaller hand-position changes when selecting among valid positions.
+- Preserve unplayable notes as unresolved instead of silently dropping them.
+- Keep confidence filtering optional; by default, uncertain events remain visible to downstream review.
+
+Important limitation:
+- This is the note-to-fret arrangement stage only. It does not transcribe audio, create note events, or render a scrolling tablature score yet.
+
 Not yet implemented:
 - Demucs/Core ML or ExecuTorch model runtime and model-weight installation.
 - Model-specific preprocessing, chunking, inference, overlap-add, and WAV export.
 - Separation UI and inference progress reporting.
-- Guitar audio transcription and playable tablature generation.
-- Sheet-music renderer.
+- Guitar audio transcription from an isolated guitar stem.
+- Scrolling tablature and sheet-music renderer.
 - Microphone scoring, note-error detection, and section retry.
 - Lyrics and vocal synchronization.
 - Provider-specific music imports.
