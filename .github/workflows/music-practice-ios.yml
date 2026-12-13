@@ -2,9 +2,12 @@ name: Music Practice iOS Build
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
-      - feature/guitar-practice
+      - "feature/**"
       - main
     paths:
       - "MusicPracticeApp/**"
@@ -12,11 +15,11 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
         run: xcodebuild -version
       - name: Build iOS simulator app
         run: |
-          xcodebuild -project MusicPracticeApp/MusicPracticeApp.xcodeproj -scheme MusicPracticeApp -sdk iphonesimulator -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project MusicPracticeApp/MusicPracticeApp.xcodeproj -scheme MusicPracticeApp -sdk iphonesimulator -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 EXCLUDED_ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build
