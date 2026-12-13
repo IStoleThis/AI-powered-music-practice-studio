@@ -15,12 +15,12 @@ final class DemucsSeparationService: ObservableObject {
     @Published private(set) var progress = 0.0
 
     private static let modelURL = URL(string:
-        "https://huggingface.co/mlboydaisuke/coreml-zoo/resolve/main/demucs/HTDemucs_SourceSeparation_F32.mlpackage.zip"
+        "https://github.com/john-rocky/CoreML-Models/releases/download/demucs-v1/HTDemucs_SourceSeparation_F32.mlpackage.zip"
     )!
     private static let modelSHA256 =
-        "0fbb941e15a5b2fa425d14fe630ed4c14b6dee72780c1f5b2b05f58803bce5f7"
-    private static let archiveName = "HTDemucs_SourceSeparation_F32.mlpackage.zip"
-    private static let compiledName = "HTDemucs_SourceSeparation_F32.mlmodelc"
+        "f87aea86519c17674587d1356c3c636bbbcb72f85421411330967bb6f58468d8"
+    private static let archiveName = "HTDemucs_SourceSeparation_F32-v1.mlpackage.zip"
+    private static let compiledName = "HTDemucs_SourceSeparation_F32-v1.mlmodelc"
 
     func separate(audioURL: URL, projectID: UUID, outputDirectory: URL) async throws -> [StemAsset] {
         guard !isBusy else { throw SeparationError.alreadyRunning }
@@ -31,7 +31,7 @@ final class DemucsSeparationService: ObservableObject {
         defer { isBusy = false }
 
         let cacheDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("CoreMLDemucs", isDirectory: true)
+            .appendingPathComponent("CoreMLDemucs-v2", isDirectory: true)
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
 
         status = "Preparing the on-device AI model…"
@@ -275,18 +275,35 @@ final class DemucsSeparationService: ObservableObject {
         for chunkIndex in 0..<chunkCount {
             if Task.isCancelled { throw CancellationError() }
             let start = chunkIndex * stride
+            let inputType = runtime.model.modelDescription.inputDescriptionsByName["mix"]?
+                .multiArrayConstraint?.dataType ?? .float32
+            guard inputType == .float16 || inputType == .float32 else {
+                throw SeparationError.invalidModel("The model mix input uses an unsupported tensor type.")
+            }
             let input = try MLMultiArray(
                 shape: [1, 2, NSNumber(value: segmentSamples)],
-                dataType: .float32
+                dataType: inputType
             )
-            let inputPointer = input.dataPointer.bindMemory(to: Float.self, capacity: input.count)
             let inputStrides = input.strides.map(\.intValue)
+            let floatInput = inputType == .float32
+                ? input.dataPointer.bindMemory(to: Float.self, capacity: input.count)
+                : nil
+            let halfInput = inputType == .float16
+                ? input.dataPointer.assumingMemoryBound(to: UInt16.self)
+                : nil
             for frame in 0..<segmentSamples {
                 let sourceIndex = start + frame
                 let left = sourceIndex < total ? pcm.left[sourceIndex] : 0
                 let right = sourceIndex < total ? pcm.right[sourceIndex] : 0
-                inputPointer[frame * inputStrides[2]] = left
-                inputPointer[inputStrides[1] + frame * inputStrides[2]] = right
+                let leftOffset = frame * inputStrides[2]
+                let rightOffset = inputStrides[1] + frame * inputStrides[2]
+                if let floatInput {
+                    floatInput[leftOffset] = left
+                    floatInput[rightOffset] = right
+                } else if let halfInput {
+                    halfInput[leftOffset] = Float16(left).bitPattern
+                    halfInput[rightOffset] = Float16(right).bitPattern
+                }
             }
 
             let prediction: MLFeatureProvider
@@ -300,13 +317,18 @@ final class DemucsSeparationService: ObservableObject {
                 throw SeparationError.inference(error.localizedDescription)
             }
 
-            guard let separated = prediction.featureValue(for: "sources")?.multiArrayValue,
-                  separated.dataType == .float32,
-                  separated.shape.map(\.intValue) == [1, 8, segmentSamples] else {
-                throw SeparationError.invalidModel("The model output did not match the expected [1, 8, 343980] tensor.")
+            guard let separated = prediction.featureValue(for: "time_output")?.multiArrayValue,
+                  separated.shape.map(\.intValue) == [1, 8, segmentSamples],
+                  separated.dataType == .float16 || separated.dataType == .float32 else {
+                throw SeparationError.invalidModel("The model output did not match the expected Float16/Float32 [1, 8, 343980] time_output tensor.")
             }
 
-            let sourcePointer = separated.dataPointer.bindMemory(to: Float.self, capacity: separated.count)
+            let sourceFloatPointer = separated.dataType == .float32
+                ? separated.dataPointer.bindMemory(to: Float.self, capacity: separated.count)
+                : nil
+            let sourceHalfPointer = separated.dataType == .float16
+                ? separated.dataPointer.assumingMemoryBound(to: UInt16.self)
+                : nil
             let sourceStrides = separated.strides.map(\.intValue)
             for frame in 0..<segmentSamples {
                 let globalFrame = start + frame
@@ -325,8 +347,19 @@ final class DemucsSeparationService: ObservableObject {
                     let leftOffset = (stem * 2) * sourceStrides[1] + frame * sourceStrides[2]
                     let rightOffset = (stem * 2 + 1) * sourceStrides[1] + frame * sourceStrides[2]
                     let destination = globalFrame * 2
-                    outputs[stem][destination] += sourcePointer[leftOffset] * weight
-                    outputs[stem][destination + 1] += sourcePointer[rightOffset] * weight
+                    let leftSample: Float
+                    let rightSample: Float
+                    if let sourceFloatPointer {
+                        leftSample = sourceFloatPointer[leftOffset]
+                        rightSample = sourceFloatPointer[rightOffset]
+                    } else if let sourceHalfPointer {
+                        leftSample = Float(Float16(bitPattern: sourceHalfPointer[leftOffset]))
+                        rightSample = Float(Float16(bitPattern: sourceHalfPointer[rightOffset]))
+                    } else {
+                        throw SeparationError.invalidModel("The model output tensor could not be read.")
+                    }
+                    outputs[stem][destination] += leftSample * weight
+                    outputs[stem][destination + 1] += rightSample * weight
                 }
             }
             progress(Double(chunkIndex + 1) / Double(chunkCount))

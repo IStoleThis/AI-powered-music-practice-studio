@@ -42,27 +42,19 @@ The Demucs code and pretrained weights are described by the cited Core ML conver
 5. Add a separation screen that exposes only stems that were really generated.
 6. Benchmark on iPhone 13 Pro before enabling the model by default.
 
-## Current integration candidate: HTDemucs Core ML
+## Current integration candidate: HTDemucs Core ML (pinned waveform-only v1)
 
-The app now has a Core ML implementation branch using the MIT-licensed HTDemucs package hosted in the [Core ML model zoo](https://huggingface.co/mlboydaisuke/coreml-zoo). The archive is approximately 79 MB and is downloaded on demand into the app's cache. The app verifies its SHA-256 checksum before extraction and Core ML compilation.
+The previous runtime download pointed at a newer package whose required input interface includes both `spectral_magnitude` and `audio_waveform`. The app supplied only `mix`, so Core ML correctly rejected prediction with “Feature spectral_magnitude is required but not specified.”
 
-The published model contract is:
-- Minimum runtime: iOS 17.
-- Input feature: `mix`, shape `[1, 2, 343980]`, Float32 stereo at 44.1 kHz.
-- Output feature: `sources`, shape `[1, 8, 343980]`, Float32.
-- Source order: drums, bass, other, vocals (two channels per source).
-- Verified compute configuration: CPU-only.
-- Published peak memory estimate: approximately 1 GB.
+The integration now pins the original `demucs-v1` release from [john-rocky/CoreML-Models](https://github.com/john-rocky/CoreML-Models/releases/tag/demucs-v1), whose published contract matches a waveform-only adapter:
+- Archive: `HTDemucs_SourceSeparation_F32.mlpackage.zip`
+- SHA-256: `f87aea86519c17674587d1356c3c636bbbcb72f85421411330967bb6f58468d8`
+- Input: `mix`, shape `[1, 2, 343980]`, stereo waveform at 44.1 kHz.
+- Output: `time_output`, shape `[1, 8, 343980]`, four stereo stems.
+- Source order: drums, bass, other, vocals.
+- Published I/O format: Float16; the adapter also handles Float32 where declared.
+- Compute configuration: CPU-only.
 
-The app resamples imported audio to 44.1 kHz stereo, processes 7.8-second windows with 25% overlap-add, and writes four local WAV tracks. It does not upload source audio. The output inventory is exactly vocals, drums, bass, and other; the other track is never relabelled as guitar.
+The previous model cache is intentionally isolated under a new versioned cache directory and compiled-model filename so an already-installed incompatible package cannot be reused. The app selects the input tensor data type from the model description and reads the declared output tensor as Float16 or Float32.
 
-The model package is MIT-licensed and derives from the MIT-licensed Demucs project. Preserve attribution in distributed builds. ZIPFoundation is used only to unpack the downloaded model archive.
-
-The simulator build and physical-device behavior are separate gates. The Core ML branch still requires:
-- iPhone 13 Pro first-run download and model compilation.
-- Real-song separation time, peak memory, and thermal measurements.
-- Repeated separation and output playback verification.
-- Validation of audio quality and synchronization in the existing mixer.
-- Recovery from low storage, interrupted download, and model-cache deletion.
-
-The published model card reports roughly 1 GB peak RAM and CPU-only validation. Treat that as a model-provider measurement, not an iPhone 13 Pro benchmark.
+Important quality limitation: this v1 release documents that its frequency-domain output overflows Float16 and its published reconstruction uses the time-domain output only. This is a compatibility fix candidate, not proof of production separation quality. After CI, validate on the iPhone 13 Pro with a real song, checking output quality, timing, memory, thermal behavior, and repeat runs. The model publisher's release metadata reports an MIT license and provides the pinned archive checksum.
