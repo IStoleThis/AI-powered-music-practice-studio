@@ -2,9 +2,33 @@ import AVFoundation
 import Foundation
 import SwiftUI
 
+
+/// A saved YouTube reference. It stores a link and public metadata only; it is not an audio file.
+struct YouTubeSongLink: Identifiable, Codable, Equatable {
+    let id: UUID
+    var videoID: String
+    var title: String
+    var channelName: String
+    var videoURL: String
+    var thumbnailURL: String?
+    var savedAt: Date
+
+    init(id: UUID = UUID(), videoID: String, title: String, channelName: String,
+         videoURL: String, thumbnailURL: String? = nil, savedAt: Date = .now) {
+        self.id = id
+        self.videoID = videoID
+        self.title = title
+        self.channelName = channelName
+        self.videoURL = videoURL
+        self.thumbnailURL = thumbnailURL
+        self.savedAt = savedAt
+    }
+}
+
 @MainActor
 final class AudioLibrary: ObservableObject {
     @Published private(set) var songs: [SongProject] = []
+    @Published private(set) var youtubeSongs: [YouTubeSongLink] = []
     @Published private(set) var currentSong: SongProject?
     @Published private(set) var isPlaying = false
     @Published private(set) var isStemMixPlaying = false
@@ -30,6 +54,7 @@ final class AudioLibrary: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(true)
         try? FileManager.default.createDirectory(at: songsDirectory, withIntermediateDirectories: true)
         loadLibrary()
+        loadYouTubeLibrary()
     }
 
     /// Copies the picker URL into app-owned storage before the picker permission expires.
@@ -64,6 +89,35 @@ final class AudioLibrary: ObservableObject {
             saveLibrary()
             throw error
         }
+    }
+
+
+    /// Saves a YouTube video reference for discovery. Audio must be imported separately
+    /// from a file the user is authorized to use.
+    func addYouTubeSong(_ link: YouTubeSongLink) {
+        youtubeSongs.removeAll { $0.videoID == link.videoID }
+        youtubeSongs.insert(link, at: 0)
+        saveYouTubeLibrary()
+    }
+
+    func removeYouTubeSong(_ link: YouTubeSongLink) {
+        youtubeSongs.removeAll { $0.id == link.id }
+        saveYouTubeLibrary()
+    }
+
+    private var youtubeLibraryURL: URL {
+        songsDirectory.appendingPathComponent("youtube-library.json")
+    }
+
+    private func loadYouTubeLibrary() {
+        guard let data = try? Data(contentsOf: youtubeLibraryURL),
+              let decoded = try? JSONDecoder().decode([YouTubeSongLink].self, from: data) else { return }
+        youtubeSongs = decoded
+    }
+
+    private func saveYouTubeLibrary() {
+        guard let data = try? JSONEncoder().encode(youtubeSongs) else { return }
+        try? data.write(to: youtubeLibraryURL, options: .atomic)
     }
 
     private enum ImportError: LocalizedError {
