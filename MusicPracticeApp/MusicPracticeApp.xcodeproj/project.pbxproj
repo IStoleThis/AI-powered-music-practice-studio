@@ -16,6 +16,7 @@
 		A10000000000000000000013 = {isa = PBXBuildFile; productRef = A20000000000000000000003; };
 		A10000000000000000000014 = {isa = PBXBuildFile; fileRef = B10000000000000000000011; };
 		A10000000000000000000015 = {isa = PBXBuildFile; fileRef = B10000000000000000000013; };
+		A10000000000000000000017 = {isa = PBXBuildFile; fileRef = B10000000000000000000015; };
 		A10000000000000000000010 = {isa = PBXBuildFile; fileRef = B10000000000000000000009; };
 		A10000000000000000000011 = {isa = PBXBuildFile; fileRef = B10000000000000000000010; };
 		B10000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPracticeApp.swift; sourceTree = "<group>"; };
@@ -29,6 +30,7 @@
 		B10000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyService.swift; sourceTree = "<group>"; };
 		B10000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyView.swift; sourceTree = "<group>"; };
 		B10000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ONNXRuntimeAvailability.swift; sourceTree = "<group>"; };
+		B10000000000000000000015 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTDemucsSixStemService.swift; sourceTree = "<group>"; };
 		B10000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ONNXRuntimeBridge.h; sourceTree = "<group>"; };
 		B10000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ONNXRuntimeBridge.c; sourceTree = "<group>"; };
 		B10000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ONNXRuntime-Bridging-Header.h; sourceTree = "<group>"; };
@@ -37,13 +39,13 @@
 		E10000000000000000000001 = {isa = PBXGroup; children = (F10000000000000000000001, F10000000000000000000002, F10000000000000000000003, F10000000000000000000004, F10000000000000000000005, E10000000000000000000002); sourceTree = "<group>"; };
 		E10000000000000000000002 = {isa = PBXGroup; children = (C10000000000000000000001); name = Products; sourceTree = "<group>"; };
 		F10000000000000000000001 = {isa = PBXGroup; children = (B10000000000000000000001, B10000000000000000000002); path = App; sourceTree = "<group>"; };
-		F10000000000000000000002 = {isa = PBXGroup; children = (B10000000000000000000003, B10000000000000000000004, B10000000000000000000007, B10000000000000000000008, B10000000000000000000011, B10000000000000000000012, B10000000000000000000013); path = Audio; sourceTree = "<group>"; };
+		F10000000000000000000002 = {isa = PBXGroup; children = (B10000000000000000000003, B10000000000000000000004, B10000000000000000000007, B10000000000000000000008, B10000000000000000000011, B10000000000000000000012, B10000000000000000000013, B10000000000000000000015); path = Audio; sourceTree = "<group>"; };
 		F10000000000000000000003 = {isa = PBXGroup; children = (B10000000000000000000005); path = Guitar; sourceTree = "<group>"; };
 		F10000000000000000000004 = {isa = PBXGroup; children = (B10000000000000000000006); path = Models; sourceTree = "<group>"; };
 		F10000000000000000000005 = {isa = PBXGroup; children = (B10000000000000000000009, B10000000000000000000010); path = Spotify; sourceTree = "<group>"; };
 		110000000000000000000001 = {isa = PBXNativeTarget; buildConfigurationList = 130000000000000000000001; buildPhases = (D20000000000000000000001, D10000000000000000000001, D30000000000000000000001); buildRules = (); dependencies = (); name = MusicPracticeApp; packageProductDependencies = (A20000000000000000000002, A20000000000000000000003); productName = MusicPracticeApp; productReference = C10000000000000000000001; productType = "com.apple.product-type.application"; };
 		120000000000000000000001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 1600; }; buildConfigurationList = 130000000000000000000002; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = E10000000000000000000001; productRefGroup = E10000000000000000000002; projectDirPath = ""; projectRoot = ""; packageReferences = (B20000000000000000000002, B20000000000000000000003); targets = (110000000000000000000001); };
-		D20000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001, A10000000000000000000002, A10000000000000000000003, A10000000000000000000004, A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A10000000000000000000008, A10000000000000000000010, A10000000000000000000011, A10000000000000000000014, A10000000000000000000015); runOnlyForDeploymentPostprocessing = 0; };
+		D20000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001, A10000000000000000000002, A10000000000000000000003, A10000000000000000000004, A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A10000000000000000000008, A10000000000000000000010, A10000000000000000000011, A10000000000000000000014, A10000000000000000000015, A10000000000000000000017); runOnlyForDeploymentPostprocessing = 0; };
 		A20000000000000000000002 = {isa = XCSwiftPackageProductDependency; package = B20000000000000000000002; productName = ZIPFoundation; };
 		B20000000000000000000002 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/weichsel/ZIPFoundation"; requirement = {kind = upToNextMajorVersion; minimumVersion = 0.9.19; }; };
 		B20000000000000000000003 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/csukuangfj/onnxruntime-libs"; requirement = {kind = exactVersion; version = 1.28.2; }; };
