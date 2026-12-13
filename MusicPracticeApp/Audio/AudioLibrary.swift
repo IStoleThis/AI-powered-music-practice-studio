@@ -104,6 +104,7 @@ final class AudioLibrary: ObservableObject {
                 currentTime = stemEngine.currentTime
                 isStemMixPlaying = false
             }
+            player.currentTime = min(currentTime, player.duration)
             player.rate = playbackRate
             player.play()
             isPlaying = true
