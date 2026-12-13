@@ -4,7 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - feature/music-practice-app
+      - feature/guitar-practice
+      - main
     paths:
       - "MusicPracticeApp/**"
       - ".github/workflows/music-practice-ios.yml"
