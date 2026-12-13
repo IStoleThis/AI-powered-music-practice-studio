@@ -41,3 +41,21 @@ The Demucs code and pretrained weights are described by the cited Core ML conver
 4. Persist the actual produced stem inventory for each song.
 5. Add a separation screen that exposes only stems that were really generated.
 6. Benchmark on iPhone 13 Pro before enabling the model by default.
+
+## Current integration candidate: demucs-swift
+
+The current integration branch uses [SplitFireAI/demucs-swift](https://github.com/SplitFireAI/demucs-swift), a Swift package wrapping HTDemucs v4 through demucs-rs and Metal. The package documents support for iOS 16 and provides asynchronous model download, load, warmup, chunked separation, and progress callbacks. Its default four-stem weights are listed at approximately 84 MB; the fine-tuned variant is substantially larger.
+
+The app downloads the standard four-stem weights on demand into its app cache, decodes the user's local audio with AVFoundation, invokes the package locally, and saves returned stems as WAV files in the song project. No source audio is uploaded by this pipeline.
+
+Licensing must be preserved in any distributed build: demucs-swift is Apache-2.0; its upstream Demucs model/code is MIT. Keep both notices and verify any future model/checkpoint changes independently. The Demucs model package's published API and model list are documented in its repository README.
+
+The integration deliberately uses the four-stem model. The package exposes a six-stem option, but it is not selected by default because guitar/piano isolation quality remains uncertain and published mobile implementations have excluded it after poor results. The `other` output must never be relabelled as guitar.
+
+Before release, validate on an iPhone 13 Pro:
+- first-run download completion and cancellation;
+- peak memory while decoding and separating a representative 3–5 minute track;
+- wall-clock separation time and progress responsiveness;
+- thermal behavior across repeated songs;
+- output quality and synchronization in the existing mixer;
+- disk-space handling and recovery from interrupted downloads or separation.
