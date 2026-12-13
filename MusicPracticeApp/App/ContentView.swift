@@ -5,6 +5,12 @@ struct ContentView: View {
     @StateObject private var library = AudioLibrary()
     @StateObject private var separator = DemucsSeparationService()
     @State private var showingImporter = false
+    @State private var showingYouTubeSheet = false
+    @State private var youtubeSearchText = ""
+    @State private var youtubeURLText = ""
+    @State private var youtubePreview: YouTubeSongLink?
+    @State private var isLoadingYouTubePreview = false
+    @Environment(\.openURL) private var openURL
     @State private var showingStemImporter = false
     @State private var selectedStemInstrument: InstrumentStem = .guitar
     @State private var importError: String?
@@ -29,6 +35,7 @@ struct ContentView: View {
                 .tag(3)
         }
         .tint(.orange)
+        .sheet(isPresented: $showingYouTubeSheet) { youtubeImportSheet }
         .onChange(of: bpm) { newValue in metronome.bpm = newValue }
         .onDisappear { metronome.stop() }
         .alert("Import failed", isPresented: Binding(
@@ -44,20 +51,22 @@ struct ContentView: View {
     private var libraryScreen: some View {
         NavigationStack {
             Group {
-                if library.songs.isEmpty {
+                if library.songs.isEmpty && library.youtubeSongs.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "music.note.list")
                             .font(.system(size: 42))
                             .foregroundStyle(.secondary)
                         Text("Your music library is empty").font(.headline)
-                        Text("Import an audio file to start a practice project.")
+                        Text("Import an audio file or save a YouTube video to your library.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding()
                 } else {
                     List {
-                        ForEach(library.songs) { song in
+                        if !library.songs.isEmpty {
+                            Section("Practice projects") {
+                                ForEach(library.songs) { song in
                             Button {
                                 do {
                                     try library.load(song)
@@ -75,6 +84,35 @@ struct ContentView: View {
                                     }
                                 }
                             }
+                                }
+                            }
+                        }
+                        if !library.youtubeSongs.isEmpty {
+                            Section("YouTube picks · links only") {
+                                ForEach(library.youtubeSongs) { item in
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "play.rectangle.fill")
+                                            .font(.title2).foregroundStyle(.red)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(item.title).foregroundStyle(.primary).lineLimit(2)
+                                            Text(item.channelName).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Button {
+                                            if let url = URL(string: item.videoURL) { openURL(url) }
+                                        } label: {
+                                            Image(systemName: "arrow.up.right.square")
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .accessibilityLabel("Open video in YouTube")
+                                    }
+                                    .swipeActions {
+                                        Button(role: .destructive) { library.removeYouTubeSong(item) } label: {
+                                            Label("Remove", systemImage: "trash")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -83,8 +121,17 @@ struct ContentView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { showingImporter = true } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("Import audio")
+                    Menu {
+                        Button { showingImporter = true } label: {
+                            Label("Import audio file", systemImage: "doc.badge.plus")
+                        }
+                        Button { showingYouTubeSheet = true } label: {
+                            Label("Add from YouTube", systemImage: "play.rectangle")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("Add song")
                 }
             }
             .fileImporter(isPresented: $showingImporter,
@@ -101,6 +148,139 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+
+    private var youtubeImportSheet: some View {
+        NavigationStack {
+            Form {
+                Section("Find a song") {
+                    TextField("Song or artist", text: $youtubeSearchText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button {
+                        var components = URLComponents(string: "https://www.youtube.com/results")
+                        components?.queryItems = [URLQueryItem(name: "search_query", value: youtubeSearchText)]
+                        if let url = components?.url { openURL(url) }
+                    } label: {
+                        Label("Search YouTube", systemImage: "magnifyingglass")
+                    }
+                    .disabled(youtubeSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Text("Search opens YouTube. Copy a video's share link and paste it below to save it here.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("Save a video") {
+                    TextField("Paste YouTube video link", text: $youtubeURLText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    Button {
+                        Task { await previewYouTubeLink() }
+                    } label: {
+                        HStack {
+                            if isLoadingYouTubePreview { ProgressView() }
+                            Label("Preview video", systemImage: "link")
+                        }
+                    }
+                    .disabled(isLoadingYouTubePreview || youtubeURLText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if let preview = youtubePreview {
+                    Section("Ready to save") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(preview.title).font(.headline)
+                            Text(preview.channelName).font(.subheadline).foregroundStyle(.secondary)
+                            Text("This saves a YouTube link, not the audio file.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Button {
+                            library.addYouTubeSong(preview)
+                            showingYouTubeSheet = false
+                            youtubeSearchText = ""
+                            youtubeURLText = ""
+                            youtubePreview = nil
+                        } label: {
+                            Label("Add to my library", systemImage: "plus.circle.fill")
+                        }
+                    }
+                }
+                Section {
+                    Text("YouTube videos can be saved and opened from your library. To practice, import an audio file you own or are authorized to use. The app does not download or extract audio from YouTube.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Add from YouTube")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        showingYouTubeSheet = false
+                        youtubePreview = nil
+                    }
+                }
+            }
+        }
+    }
+
+    private func previewYouTubeLink() async {
+        let raw = youtubeURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let inputURL = URL(string: raw),
+              let host = inputURL.host?.lowercased(),
+              ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be"].contains(host),
+              let videoID = youtubeVideoID(from: inputURL) else {
+            importError = "Enter a valid YouTube video link, such as https://youtu.be/VIDEO_ID."
+            return
+        }
+        var requestComponents = URLComponents(string: "https://www.youtube.com/oembed")
+        requestComponents?.queryItems = [
+            URLQueryItem(name: "url", value: "https://www.youtube.com/watch?v=\(videoID)"),
+            URLQueryItem(name: "format", value: "json")
+        ]
+        guard let requestURL = requestComponents?.url else { return }
+        isLoadingYouTubePreview = true
+        defer { isLoadingYouTubePreview = false }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: requestURL)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                throw NSError(domain: "YouTubeImport", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "YouTube couldn't provide details for that video. Check the link and try another public video."
+                ])
+            }
+            let metadata = try JSONDecoder().decode(YouTubeOEmbedResponse.self, from: data)
+            youtubePreview = YouTubeSongLink(
+                videoID: videoID,
+                title: metadata.title,
+                channelName: metadata.author_name,
+                videoURL: "https://www.youtube.com/watch?v=\(videoID)",
+                thumbnailURL: metadata.thumbnail_url
+            )
+        } catch {
+            importError = error.localizedDescription
+        }
+    }
+
+    private func youtubeVideoID(from url: URL) -> String? {
+        let host = url.host?.lowercased() ?? ""
+        if host.contains("youtu.be") {
+            let value = url.pathComponents.dropFirst().first
+            return value?.isEmpty == false ? value : nil
+        }
+        if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let value = components.queryItems?.first(where: { $0.name == "v" })?.value,
+           !value.isEmpty {
+            return value
+        }
+        let parts = url.pathComponents
+        if let marker = parts.firstIndex(where: { ["shorts", "embed", "live"].contains($0) }),
+           parts.indices.contains(marker + 1) {
+            return parts[marker + 1]
+        }
+        return nil
+    }
+
+    private struct YouTubeOEmbedResponse: Decodable {
+        let title: String
+        let author_name: String
+        let thumbnail_url: String?
     }
 
     private var practiceScreen: some View {
