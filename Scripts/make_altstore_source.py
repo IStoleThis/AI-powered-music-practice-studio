@@ -78,6 +78,7 @@ def main():
         "sha256": digest.hexdigest(),
         "minOSVersion": str(min_os),
     }
+    icon_url = "https://placehold.co/512x512/1f264e/ffffff.png?text=Music+Practice"
     app = {
         "beta": True,
         "name": "Music Practice",
@@ -85,7 +86,8 @@ def main():
         "developerName": "IStoleThis",
         "subtitle": "On-device music practice",
         "localizedDescription": description,
-        "category": "education",
+        "category": "other",
+        "iconURL": icon_url,
         "versions": [version_info],
         "appPermissions": {"entitlements": [], "privacy": privacy},
         # Compatibility fields used by older AltStore / SideStore versions.
@@ -97,6 +99,8 @@ def main():
     }
     source = {
         "name": "Music Practice Builds",
+        "iconURL": icon_url,
+        "nsfw": False,
         "identifier": "io.github.istolethis.music-practice",
         "subtitle": "Development releases",
         "description": description,
@@ -114,6 +118,7 @@ def main():
     print(f"IPA: {filename} ({size} bytes)")
     print(f"SHA-256: {digest.hexdigest()}")
     print(f"Download: {download_url}")
+    print(f"Icon: {icon_url}")
 
 
 if __name__ == "__main__":
