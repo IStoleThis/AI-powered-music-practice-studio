@@ -121,6 +121,44 @@ final class AudioLibrary: ObservableObject {
         }
     }
 
+    /// Runs the isolated six-stem ONNX experiment and attaches only its dedicated guitar prediction.
+    func separateCurrentSong(using service: HTDemucsSixStemService) async throws {
+        guard var project = currentSong else {
+            throw NSError(domain: "MusicPractice", code: 2, userInfo: [NSLocalizedDescriptionKey: "Choose a song before separating it."])
+        }
+        let originalProject = project
+        let sourceURL = songsDirectory.appendingPathComponent(project.fileName)
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+            throw NSError(domain: "MusicPractice", code: 3, userInfo: [NSLocalizedDescriptionKey: "The original audio file is missing. Remove this project and import the song again."])
+        }
+        let generated = try await service.separate(
+            audioURL: sourceURL,
+            projectID: project.id,
+            outputDirectory: songsDirectory
+        )
+        guard generated.contains(where: { $0.instrument == .guitar }) else {
+            throw NSError(domain: "MusicPractice", code: 4, userInfo: [NSLocalizedDescriptionKey: "The six-stem model did not return its dedicated guitar track."])
+        }
+        let previousGuitar = project.stems.filter { $0.instrument == .guitar }
+        project.stems.removeAll { $0.instrument == .guitar }
+        project.stems.append(contentsOf: generated)
+
+        do {
+            try loadStemFiles(for: project)
+        } catch {
+            try? loadStemFiles(for: originalProject)
+            for asset in generated {
+                try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(asset.fileName))
+            }
+            throw error
+        }
+
+        update(project)
+        for previous in previousGuitar {
+            try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
+        }
+    }
+
     /// Imports a user-supplied stem and copies it into the app's private song folder.
     func importStem(from sourceURL: URL, instrument: InstrumentStem) throws {
         guard var project = currentSong else {
