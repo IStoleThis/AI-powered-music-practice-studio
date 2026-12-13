@@ -46,6 +46,28 @@ final class AudioLibrary: ObservableObject {
         load(project)
     }
 
+    /// Runs on-device HTDemucs and attaches only the stems returned by the model.
+    func separateCurrentSong(using service: DemucsSeparationService) async throws {
+        guard var project = currentSong else {
+            throw NSError(domain: "MusicPractice", code: 2, userInfo: [NSLocalizedDescriptionKey: "Choose a song before separating it."])
+        }
+        let sourceURL = songsDirectory.appendingPathComponent(project.fileName)
+        let generated = try await service.separate(
+            audioURL: sourceURL,
+            projectID: project.id,
+            outputDirectory: songsDirectory
+        )
+        for asset in generated {
+            if let previous = project.stems.first(where: { $0.instrument == asset.instrument }) {
+                try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
+                project.stems.removeAll { $0.instrument == asset.instrument }
+            }
+            project.stems.append(asset)
+        }
+        update(project)
+        try loadStemFiles(for: project)
+    }
+
     /// Imports a real, user-supplied stem file and associates it with the selected song.
     /// This supports testing the stem mixer before the on-device separator is integrated.
     func importStem(from sourceURL: URL, instrument: InstrumentStem) throws {
