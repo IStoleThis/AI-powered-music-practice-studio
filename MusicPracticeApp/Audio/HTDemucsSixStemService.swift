@@ -21,21 +21,6 @@ final class HTDemucsSixStemService: ObservableObject {
     /// closed the app mid-run; the text names the last step and memory reading.
     @Published private(set) var interruptedRunReport: String?
 
-    private static let sampleRate = 44_100
-    private static let segmentSamples = 343_980
-    private static let overlapSamples = segmentSamples / 4
-    private static let stride = segmentSamples - overlapSamples
-    private static let modelName = "htdemucs_6s_fp16weights.onnx"
-    private static let modelURL = URL(string:
-        "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx"
-    )!
-    private static let modelSHA256 =
-        "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869"
-    /// The model publisher measured ~1.1 GB peak RAM per 7.8 s window on CPU.
-    /// Below these limits iOS would terminate the app, so the run stops with a message.
-    private static let minimumFreeMemoryBeforeLoad = 1_150 * 1_048_576
-    private static let minimumFreeMemoryAfterLoad = 700 * 1_048_576
-
     /// Plain-text log of the most recent run (Documents/Diagnostics).
     nonisolated static var runLogURL: URL { SixStemRunLog.logURL }
 
@@ -58,6 +43,12 @@ final class HTDemucsSixStemService: ObservableObject {
         interruptedRunReport = nil
     }
 
+    private func showProgress(_ fraction: Double, _ message: String) {
+        guard isBusy else { return }
+        progress = fraction
+        status = message
+    }
+
     func separate(audioURL: URL, projectID: UUID, outputDirectory: URL) async throws -> [StemAsset] {
         guard !isBusy else { throw ExperimentError.alreadyRunning }
         isBusy = true
@@ -75,7 +66,8 @@ final class HTDemucsSixStemService: ObservableObject {
             let model = try await prepareModel(log: log)
             status = "Loading the six-stem model…"
             let cancel = cancelFlag
-            let output = try await Task.detached(priority: .userInitiated) { [weak self] in
+            let service = self
+            let output = try await Task.detached(priority: .userInitiated) {
                 try Self.runGuitarInference(
                     audioURL: audioURL,
                     modelURL: model,
@@ -84,11 +76,7 @@ final class HTDemucsSixStemService: ObservableObject {
                     cancel: cancel,
                     log: log
                 ) { fraction, message in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.isBusy else { return }
-                        self.progress = fraction
-                        self.status = message
-                    }
+                    Task { @MainActor in service.showProgress(fraction, message) }
                 }
             }.value
             log.finish("finished: guitar track written")
@@ -114,12 +102,12 @@ final class HTDemucsSixStemService: ObservableObject {
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("HTDemucs6sONNX", isDirectory: true)
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
-        let model = cache.appendingPathComponent(Self.modelName)
+        let model = cache.appendingPathComponent(SixStemModel.fileName)
 
         if FileManager.default.fileExists(atPath: model.path) {
             status = "Checking the downloaded six-stem model…"
             let intact = try await Task.detached(priority: .userInitiated) {
-                try Self.sha256(of: model) == Self.modelSHA256
+                try Self.sha256(of: model) == SixStemModel.sha256
             }.value
             if intact {
                 log.note("model already downloaded and verified")
@@ -131,9 +119,9 @@ final class HTDemucsSixStemService: ObservableObject {
 
         status = "Downloading the six-stem guitar model (136 MB)…"
         log.note("downloading model")
-        let (temporary, response) = try await URLSession.shared.download(from: Self.modelURL)
+        let (temporary, response) = try await URLSession.shared.download(from: SixStemModel.downloadURL)
         // Move the download out of the system's temporary area before any other await.
-        let partial = cache.appendingPathComponent(Self.modelName + ".partial")
+        let partial = cache.appendingPathComponent(SixStemModel.fileName + ".partial")
         try? FileManager.default.removeItem(at: partial)
         try FileManager.default.moveItem(at: temporary, to: partial)
         defer { try? FileManager.default.removeItem(at: partial) }
@@ -145,7 +133,7 @@ final class HTDemucsSixStemService: ObservableObject {
         let digest = try await Task.detached(priority: .userInitiated) {
             try Self.sha256(of: partial)
         }.value
-        guard digest == Self.modelSHA256 else {
+        guard digest == SixStemModel.sha256 else {
             throw ExperimentError.download("The downloaded model failed its SHA-256 integrity check.")
         }
         try? FileManager.default.removeItem(at: model)
@@ -224,6 +212,10 @@ final class HTDemucsSixStemService: ObservableObject {
         log: SixStemRunLog,
         progress: @Sendable (Double, String) -> Void
     ) throws -> StemAsset {
+        let sampleRate = SixStemModel.sampleRate
+        let segmentSamples = SixStemModel.segmentSamples
+        let overlapSamples = SixStemModel.overlapSamples
+        let stride = SixStemModel.stride
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32,
                                          sampleRate: Double(sampleRate), channels: 2,
                                          interleaved: false) else {
@@ -235,9 +227,9 @@ final class HTDemucsSixStemService: ObservableObject {
 
         let beforeLoad = MemoryStatus.current()
         log.note("before model load", memory: beforeLoad)
-        if let freeBytes = beforeLoad.availableBytes, freeBytes < minimumFreeMemoryBeforeLoad {
+        if let freeBytes = beforeLoad.availableBytes, freeBytes < SixStemModel.minimumFreeMemoryBeforeLoad {
             throw ExperimentError.notEnoughMemory(freeMB: freeBytes / 1_048_576,
-                                                  neededMB: minimumFreeMemoryBeforeLoad / 1_048_576)
+                                                  neededMB: SixStemModel.minimumFreeMemoryBeforeLoad / 1_048_576)
         }
         if cancel.isCancelled { throw CancellationError() }
 
@@ -258,9 +250,9 @@ final class HTDemucsSixStemService: ObservableObject {
 
         let afterLoad = MemoryStatus.current()
         log.note("model loaded (ONNX Runtime \(String(cString: htd6_runtime_version())))", memory: afterLoad)
-        if let freeBytes = afterLoad.availableBytes, freeBytes < minimumFreeMemoryAfterLoad {
+        if let freeBytes = afterLoad.availableBytes, freeBytes < SixStemModel.minimumFreeMemoryAfterLoad {
             throw ExperimentError.notEnoughMemory(freeMB: freeBytes / 1_048_576,
-                                                  neededMB: minimumFreeMemoryAfterLoad / 1_048_576)
+                                                  neededMB: SixStemModel.minimumFreeMemoryAfterLoad / 1_048_576)
         }
 
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
@@ -418,6 +410,26 @@ final class HTDemucsSixStemService: ObservableObject {
         }
         try file.write(from: buffer)
     }
+}
+
+// MARK: - Model contract
+
+/// Fixed by the exported model graph; kept outside the main-actor class so the
+/// background inference code can read them freely.
+private enum SixStemModel {
+    static let sampleRate = 44_100
+    static let segmentSamples = 343_980
+    static let overlapSamples = segmentSamples / 4
+    static let stride = segmentSamples - overlapSamples
+    static let fileName = "htdemucs_6s_fp16weights.onnx"
+    static let downloadURL = URL(string:
+        "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx"
+    )!
+    static let sha256 = "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869"
+    /// The model publisher measured ~1.1 GB peak RAM per 7.8 s window on CPU.
+    /// Below these limits iOS would terminate the app, so the run stops with a message.
+    static let minimumFreeMemoryBeforeLoad = 1_150 * 1_048_576
+    static let minimumFreeMemoryAfterLoad = 700 * 1_048_576
 }
 
 // MARK: - Errors
