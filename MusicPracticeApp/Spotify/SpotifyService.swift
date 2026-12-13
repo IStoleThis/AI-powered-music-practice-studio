@@ -108,7 +108,7 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
 
     func loadSavedTracks() async throws {
         let data = try await apiData(path: "/me/tracks?limit=50")
-        savedTracks = try JSONDecoder().decode(SpotifySavedTrackPage.self, from: data).items.map(\\.track)
+        savedTracks = try JSONDecoder().decode(SpotifySavedTrackPage.self, from: data).items.map(\.track)
     }
 
     func searchTracks(_ query: String) async {
