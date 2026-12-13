@@ -130,7 +130,7 @@ struct ContentView: View {
 
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text("Playback speed").font(.headline)
+                            Text("Original playback speed").font(.headline)
                             Spacer()
                             Text("\(library.playbackRate, specifier: "%.2f")×")
                                 .monospacedDigit().foregroundStyle(.orange)
