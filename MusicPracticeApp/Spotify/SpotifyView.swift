@@ -53,13 +53,17 @@ struct SpotifyView: View {
                             sectionTitle("Search results")
                             ForEach(spotify.searchResults) { track in trackRow(track) }
                         }
+                        if !spotify.savedTracks.isEmpty {
+                            sectionTitle("Your liked songs")
+                            ForEach(spotify.savedTracks) { track in trackRow(track) }
+                        }
                         HStack {
                             sectionTitle("Your playlists")
                             Spacer()
-                            Button { Task { try? await spotify.loadPlaylists() } } label: { Image(systemName: "arrow.clockwise") }
+                            Button { Task { try? await spotify.loadInitialData() } } label: { Image(systemName: "arrow.clockwise") }
                         }
                         if spotify.playlists.isEmpty {
-                            Text("No playlists loaded yet. Pull to refresh or reconnect Spotify.")
+                            Text("No playlists loaded yet. Use refresh to try again.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         } else {
                             ForEach(spotify.playlists) { playlist in
