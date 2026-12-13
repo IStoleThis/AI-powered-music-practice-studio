@@ -2,6 +2,9 @@ name: Build IPA and publish AltStore source
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
   pull_request:
     branches:
       - main
@@ -70,7 +73,7 @@ jobs:
           if-no-files-found: error
 
       - name: Generate AltStore source metadata from the IPA
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name != 'pull_request' }}
         env:
           RELEASE_TAG: v1.0.${{ github.run_number }}
         run: |
