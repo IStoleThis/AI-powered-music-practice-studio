@@ -294,7 +294,7 @@ final class DemucsSeparationService: ObservableObject {
                 runtime.lock.lock()
                 defer { runtime.lock.unlock() }
                 prediction = try runtime.model.prediction(
-                    from: MLDictionaryFeatureProvider(dictionary: ["audio": input])
+                    from: MLDictionaryFeatureProvider(dictionary: ["mix": input])
                 )
             } catch {
                 throw SeparationError.inference(error.localizedDescription)
@@ -302,8 +302,8 @@ final class DemucsSeparationService: ObservableObject {
 
             guard let separated = prediction.featureValue(for: "sources")?.multiArrayValue,
                   separated.dataType == .float32,
-                  separated.shape.map(\.intValue) == [1, 4, 2, segmentSamples] else {
-                throw SeparationError.invalidModel("The model output did not match the expected four-stem tensor.")
+                  separated.shape.map(\.intValue) == [1, 8, segmentSamples] else {
+                throw SeparationError.invalidModel("The model output did not match the expected [1, 8, 343980] tensor.")
             }
 
             let sourcePointer = separated.dataPointer.bindMemory(to: Float.self, capacity: separated.count)
@@ -322,9 +322,8 @@ final class DemucsSeparationService: ObservableObject {
                 weights[globalFrame] += weight
 
                 for stem in 0..<4 {
-                    let stemBase = stem * sourceStrides[1]
-                    let leftOffset = stemBase + frame * sourceStrides[3]
-                    let rightOffset = stemBase + sourceStrides[2] + frame * sourceStrides[3]
+                    let leftOffset = (stem * 2) * sourceStrides[1] + frame * sourceStrides[2]
+                    let rightOffset = (stem * 2 + 1) * sourceStrides[1] + frame * sourceStrides[2]
                     let destination = globalFrame * 2
                     outputs[stem][destination] += sourcePointer[leftOffset] * weight
                     outputs[stem][destination + 1] += sourcePointer[rightOffset] * weight
@@ -343,7 +342,7 @@ final class DemucsSeparationService: ObservableObject {
         }
 
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-        let instruments: [InstrumentStem] = [.vocals, .drums, .bass, .other]
+        let instruments: [InstrumentStem] = [.drums, .bass, .other, .vocals]
         var assets: [StemAsset] = []
         do {
             for (index, instrument) in instruments.enumerated() {
