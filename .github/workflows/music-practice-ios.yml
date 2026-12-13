@@ -22,4 +22,4 @@ jobs:
         run: xcodebuild -version
       - name: Build iOS simulator app
         run: |
-          xcodebuild -project MusicPracticeApp/MusicPracticeApp.xcodeproj -scheme MusicPracticeApp -sdk iphonesimulator -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project MusicPracticeApp/MusicPracticeApp.xcodeproj -scheme MusicPracticeApp -sdk iphonesimulator -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 EXCLUDED_ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build
