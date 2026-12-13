@@ -2,8 +2,8 @@ import AVFoundation
 import CryptoKit
 import Foundation
 
-/// Experimental six-stem ONNX separator. It intentionally emits only the model's
-/// dedicated guitar prediction; it never renames the four-stem model's "other" output.
+/// Experimental six-stem ONNX separator. It emits only the model's dedicated guitar
+/// prediction and keeps the existing Core ML separator as the production fallback.
 @MainActor
 final class HTDemucsSixStemService: ObservableObject {
     @Published private(set) var isBusy = false
@@ -147,8 +147,8 @@ final class HTDemucsSixStemService: ObservableObject {
         )
     }
 
-    /// Mirrors the model author's reference overlap-add: 7.8 s windows,
-    /// 25% overlap, linear crossfade, fixed model source order.
+    /// Runs fixed-size model windows and streams the overlap-added guitar result to disk.
+    /// Only two model input channels and the two guitar output channels are retained per window.
     private nonisolated static func runGuitarInference(
         pcm: StereoPCM,
         modelURL: URL,
@@ -171,101 +171,143 @@ final class HTDemucsSixStemService: ObservableObject {
         }
         defer { htd6_destroy_session(session) }
 
-        let chunkCount = max(1, (total + stride - 1) / stride)
-        var guitar = [Float](repeating: 0, count: total * 2)
-        var weights = [Float](repeating: 0, count: total)
-        var input = [Float](repeating: 0, count: 2 * segmentSamples)
-        let outputCount = 6 * 2 * segmentSamples
-        var output = [Float](repeating: 0, count: outputCount)
-        var window = [Float](repeating: 1, count: segmentSamples)
-        for i in 0..<overlapSamples {
-            let fade = Float(i) / Float(max(1, overlapSamples - 1))
-            window[i] = fade
-            window[segmentSamples - overlapSamples + i] = 1 - fade
-        }
-
-        for chunk in 0..<chunkCount {
-            if Task.isCancelled { throw CancellationError() }
-            let start = chunk * stride
-            let end = min(start + segmentSamples, total)
-            let count = end - start
-            input.withUnsafeMutableBufferPointer { buffer in
-                guard let base = buffer.baseAddress else { return }
-                base.update(repeating: 0, count: 2 * segmentSamples)
-                for i in 0..<count {
-                    base[i] = pcm.left[start + i]
-                    base[segmentSamples + i] = pcm.right[start + i]
-                }
-            }
-
-            errorBuffer = [CChar](repeating: 0, count: 2048)
-            let success = input.withUnsafeBufferPointer { inputBuffer in
-                output.withUnsafeMutableBufferPointer { outputBuffer in
-                    errorBuffer.withUnsafeMutableBufferPointer { error in
-                        htd6_run(session, inputBuffer.baseAddress, inputBuffer.count,
-                                 outputBuffer.baseAddress, outputBuffer.count,
-                                 error.baseAddress, error.count)
-                    }
-                }
-            }
-            guard success == 1 else {
-                let message = String(cString: errorBuffer)
-                throw ExperimentError.runtime(message.isEmpty ? "The model did not return a valid six-stem tensor." : message)
-            }
-
-            // Model output order: drums, bass, other, vocals, guitar, piano.
-            // Guitar is stem index 4; each stem stores left then right channels.
-            let guitarLeft = 4 * 2 * segmentSamples
-            let guitarRight = (4 * 2 + 1) * segmentSamples
-            for frame in 0..<count {
-                let weight = window[frame]
-                let destination = (start + frame) * 2
-                guitar[destination] += output[guitarLeft + frame] * weight
-                guitar[destination + 1] += output[guitarRight + frame] * weight
-                weights[start + frame] += weight
-            }
-            progress(Double(chunk + 1) / Double(chunkCount))
-        }
-
-        for frame in 0..<total {
-            let divisor = max(weights[frame], 1e-8)
-            guitar[frame * 2] /= divisor
-            guitar[frame * 2 + 1] /= divisor
-        }
-
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         let fileName = "\(projectID.uuidString)-\(UUID().uuidString)-onnx-guitar.wav"
         let outputURL = outputDirectory.appendingPathComponent(fileName)
         do {
-            try writeStereoWAV(samples: guitar, to: outputURL, frameCount: total)
+            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                                             sampleRate: Double(sampleRate), channels: 2,
+                                             interleaved: false) else {
+                throw ExperimentError.invalidAudio
+            }
+            let writer = try AVAudioFile(forWriting: outputURL, settings: format.settings,
+                                         commonFormat: .pcmFormatFloat32, interleaved: false)
+
+            let chunkCount = max(1, (total + stride - 1) / stride)
+            var input = [Float](repeating: 0, count: 2 * segmentSamples)
+            // The bridge copies only guitar (2 x segmentSamples), not all six stems.
+            var guitarOutput = [Float](repeating: 0, count: 2 * segmentSamples)
+            var window = [Float](repeating: 1, count: segmentSamples)
+            for i in 0..<overlapSamples {
+                let fade = Float(i) / Float(max(1, overlapSamples - 1))
+                window[i] = fade
+                window[segmentSamples - overlapSamples + i] = 1 - fade
+            }
+
+            var pendingLeft: [Float] = []
+            var pendingRight: [Float] = []
+            var pendingWeights: [Float] = []
+
+            for chunk in 0..<chunkCount {
+                if Task.isCancelled { throw CancellationError() }
+                let start = chunk * stride
+                let count = min(segmentSamples, total - start)
+
+                input.withUnsafeMutableBufferPointer { buffer in
+                    guard let base = buffer.baseAddress else { return }
+                    base.update(repeating: 0, count: 2 * segmentSamples)
+                    for frame in 0..<count {
+                        base[frame] = pcm.left[start + frame]
+                        base[segmentSamples + frame] = pcm.right[start + frame]
+                    }
+                }
+
+                errorBuffer = [CChar](repeating: 0, count: 2048)
+                let success = input.withUnsafeBufferPointer { inputBuffer in
+                    guitarOutput.withUnsafeMutableBufferPointer { outputBuffer in
+                        errorBuffer.withUnsafeMutableBufferPointer { error in
+                            htd6_run(session, inputBuffer.baseAddress, inputBuffer.count,
+                                     outputBuffer.baseAddress, outputBuffer.count,
+                                     error.baseAddress, error.count)
+                        }
+                    }
+                }
+                guard success == 1 else {
+                    let message = String(cString: errorBuffer)
+                    throw ExperimentError.runtime(message.isEmpty ? "The model did not return a valid guitar tensor." : message)
+                }
+
+                // Bridge layout is guitar-left followed by guitar-right.
+                if chunk > 0 {
+                    let overlapCount = min(overlapSamples, count, pendingLeft.count)
+                    var left = [Float](repeating: 0, count: overlapCount)
+                    var right = [Float](repeating: 0, count: overlapCount)
+                    for frame in 0..<overlapCount {
+                        let currentWeight = window[frame]
+                        let totalWeight = pendingWeights[frame] + currentWeight
+                        let divisor = max(totalWeight, 1e-8)
+                        left[frame] = (pendingLeft[frame] + guitarOutput[frame] * currentWeight) / divisor
+                        right[frame] = (pendingRight[frame] + guitarOutput[segmentSamples + frame] * currentWeight) / divisor
+                    }
+                    try writeStereoChunk(left: left, right: right, to: writer, format: format)
+                }
+
+                let stableStart = chunk == 0 ? 0 : overlapSamples
+                let stableEnd = min(stride, count)
+                if stableEnd > stableStart {
+                    var left = [Float](repeating: 0, count: stableEnd - stableStart)
+                    var right = [Float](repeating: 0, count: stableEnd - stableStart)
+                    for frame in stableStart..<stableEnd {
+                        let weight = max(window[frame], 1e-8)
+                        left[frame - stableStart] = guitarOutput[frame] * window[frame] / weight
+                        right[frame - stableStart] = guitarOutput[segmentSamples + frame] * window[frame] / weight
+                    }
+                    try writeStereoChunk(left: left, right: right, to: writer, format: format)
+                }
+
+                pendingLeft.removeAll(keepingCapacity: true)
+                pendingRight.removeAll(keepingCapacity: true)
+                pendingWeights.removeAll(keepingCapacity: true)
+                if count > stride {
+                    let tailCount = count - stride
+                    pendingLeft.reserveCapacity(tailCount)
+                    pendingRight.reserveCapacity(tailCount)
+                    pendingWeights.reserveCapacity(tailCount)
+                    for frame in stride..<count {
+                        let weight = window[frame]
+                        pendingLeft.append(guitarOutput[frame] * weight)
+                        pendingRight.append(guitarOutput[segmentSamples + frame] * weight)
+                        pendingWeights.append(weight)
+                    }
+                }
+                progress(Double(chunk + 1) / Double(chunkCount))
+            }
+
+            if !pendingLeft.isEmpty {
+                var left = [Float](repeating: 0, count: pendingLeft.count)
+                var right = [Float](repeating: 0, count: pendingRight.count)
+                for frame in pendingLeft.indices {
+                    let divisor = max(pendingWeights[frame], 1e-8)
+                    left[frame] = pendingLeft[frame] / divisor
+                    right[frame] = pendingRight[frame] / divisor
+                }
+                try writeStereoChunk(left: left, right: right, to: writer, format: format)
+            }
         } catch {
             try? FileManager.default.removeItem(at: outputURL)
+            if let experimentError = error as? ExperimentError { throw experimentError }
             throw ExperimentError.output(error.localizedDescription)
         }
         return StemAsset(instrument: .guitar, fileName: fileName)
     }
 
-    private nonisolated static func writeStereoWAV(samples: [Float], to url: URL, frameCount: Int) throws {
-        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(sampleRate),
-                                         channels: 2, interleaved: false) else {
+    private nonisolated static func writeStereoChunk(
+        left: [Float],
+        right: [Float],
+        to file: AVAudioFile,
+        format: AVAudioFormat
+    ) throws {
+        guard left.count == right.count, !left.isEmpty,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(left.count)),
+              let channels = buffer.floatChannelData else {
+            if left.isEmpty && right.isEmpty { return }
             throw ExperimentError.invalidAudio
         }
-        let file = try AVAudioFile(forWriting: url, settings: format.settings,
-                                   commonFormat: .pcmFormatFloat32, interleaved: false)
-        let chunkSize = 16_384
-        var offset = 0
-        while offset < frameCount {
-            let count = min(chunkSize, frameCount - offset)
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
-                  let channels = buffer.floatChannelData else { throw ExperimentError.invalidAudio }
-            buffer.frameLength = AVAudioFrameCount(count)
-            for frame in 0..<count {
-                let index = (offset + frame) * 2
-                channels[0][frame] = samples[index]
-                channels[1][frame] = samples[index + 1]
-            }
-            try file.write(from: buffer)
-            offset += count
+        buffer.frameLength = AVAudioFrameCount(left.count)
+        for frame in left.indices {
+            channels[0][frame] = left[frame]
+            channels[1][frame] = right[frame]
         }
+        try file.write(from: buffer)
     }
 }
