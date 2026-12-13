@@ -57,3 +57,19 @@ A Microsoft-maintained Swift Package Manager wrapper for ONNX Runtime did exist,
 The official ONNX Runtime iOS installation documentation still specifies the `onnxruntime-c` or `onnxruntime-objc` CocoaPod. Its Core ML execution provider is included in the iOS Objective-C package. Do not add the inaccessible SPM wrapper or pin an older package solely because cached search results still describe it. Before integrating a runtime, verify a reachable, reproducible binary distribution and checksum in CI. If that cannot be established, evaluate building a pinned ONNX Runtime iOS package from source in macOS CI with `--use_coreml`, or use a maintained, auditable fork with a verified release artifact.
 
 A provisional alternative has now been added on the isolated experiment branch: `csukuangfj/onnxruntime-libs` pinned to exact version `1.28.2`, linking the `OnnxRuntimeKit` product. Its published iOS framework build includes the Core ML provider, and its release archive has a declared SHA-256 checksum in the package manifest. A small Swift smoke-check exposes the linked runtime version. This dependency choice is provisional and must pass the app's CI build before we implement inference. The production Core ML implementation remains unchanged.
+
+## Experimental implementation added
+
+The experiment branch now contains a separate six-stem path and a dedicated **Experiment: isolate guitar (6-stem AI)** control in the practice screen.
+
+- The ONNX model is downloaded on demand to the app cache, not bundled in the IPA.
+- The current pinned model artifact is the 258 MB FP32 file at an immutable Hugging Face revision; SHA-256 is pinned to `48f8e84945579f8ab340e083339e9221e03785dbe733a52c388200b6d3ca779a`.
+- A small native C bridge calls the ONNX Runtime C API. It validates input/output element counts and runs the `mix` → `stems` contract.
+- Audio is converted to stereo 44.1 kHz. Inference uses 7.8-second windows with 25% overlap and the model author's linear crossfade method.
+- Only output index 4 (guitar) is written and added to the project. Output index 2 remains `other`; it is never relabelled as guitar.
+- The original Core ML separator and its output files remain available as the fallback.
+- The first inference implementation currently uses ONNX Runtime's CPU execution provider. Core ML execution-provider enablement and physical-device performance validation remain follow-up work.
+
+The reference implementation specifies output order `[drums, bass, other, vocals, guitar, piano]`, input `[1,2,343980]`, output `[1,6,2,343980]`, and the 25% overlap-add algorithm. The first on-device test should use a short song before attempting longer tracks because model loading and peak memory have not yet been measured on iPhone 13 Pro.
+
+Do not merge this experimental path into `main` until the latest CI build passes, a physical-device test confirms the guitar file is audible and distinct, and memory/processing time are acceptable.
