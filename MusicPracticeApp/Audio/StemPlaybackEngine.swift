@@ -1,5 +1,6 @@
 import AVFoundation
 import AudioToolbox
+import Combine
 import Foundation
 
 /// Synchronized multi-track playback for stems produced by an on-device separator.
@@ -16,6 +17,7 @@ final class StemPlaybackEngine: ObservableObject {
     private var volumes: [InstrumentStem: Float] = [:]
     private var playbackAnchor: TimeInterval = 0
     private var uptimeAnchor: TimeInterval = 0
+    private var needsScheduling = true
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
@@ -51,7 +53,10 @@ final class StemPlaybackEngine: ObservableObject {
         if !engine.isRunning {
             do { try engine.start() } catch { return }
         }
-        scheduleAll(from: currentTime)
+        if needsScheduling {
+            scheduleAll(from: currentTime)
+            needsScheduling = false
+        }
         let hostTime = AudioGetCurrentHostTime() + AVAudioTime.hostTime(forSeconds: 0.08)
         let startTime = AVAudioTime(hostTime: hostTime)
         players.values.forEach { $0.play(at: startTime) }
@@ -69,6 +74,7 @@ final class StemPlaybackEngine: ObservableObject {
 
     func stop() {
         players.values.forEach { $0.stop() }
+        needsScheduling = true
         currentTime = 0
         playbackAnchor = 0
         isPlaying = false
@@ -77,6 +83,7 @@ final class StemPlaybackEngine: ObservableObject {
     func seek(to time: TimeInterval) {
         let wasPlaying = isPlaying
         players.values.forEach { $0.stop() }
+        needsScheduling = true
         currentTime = min(max(0, time), duration)
         isPlaying = false
         if wasPlaying { play() }
