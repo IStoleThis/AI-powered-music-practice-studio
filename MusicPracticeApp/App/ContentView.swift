@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @StateObject private var library = AudioLibrary()
     @StateObject private var separator = DemucsSeparationService()
+    @StateObject private var sixStemSeparator = HTDemucsSixStemService()
     @State private var showingImporter = false
     @State private var showingStemImporter = false
     @State private var selectedStemInstrument: InstrumentStem = .guitar
@@ -207,6 +208,25 @@ struct ContentView: View {
                 Text(separator.status).font(.caption).foregroundStyle(.secondary)
             } else if separator.progress >= 1 {
                 Text(separator.status).font(.caption).foregroundStyle(.secondary)
+            }
+
+            Button {
+                Task {
+                    do { try await library.separateCurrentSong(using: sixStemSeparator) }
+                    catch { importError = error.localizedDescription }
+                }
+            } label: {
+                Label(sixStemSeparator.isBusy ? sixStemSeparator.status : "Experiment: isolate guitar (6-stem AI)",
+                      systemImage: "guitars.fill")
+            }
+            .buttonStyle(.bordered)
+            .disabled(library.currentSong == nil || sixStemSeparator.isBusy || separator.isBusy)
+
+            if sixStemSeparator.isBusy {
+                ProgressView(value: sixStemSeparator.progress)
+                Text(sixStemSeparator.status).font(.caption).foregroundStyle(.secondary)
+            } else if sixStemSeparator.progress >= 1 {
+                Text(sixStemSeparator.status).font(.caption).foregroundStyle(.secondary)
             }
 
             if library.availableStems.isEmpty {
