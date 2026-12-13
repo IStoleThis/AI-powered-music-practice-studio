@@ -9,7 +9,6 @@ Implemented:
 - AVAudioPlayer playback, seeking, and 0.5x–1.5x playback-rate control.
 - AVAudioEngine-based audible metronome with adjustable 30–240 BPM.
 - Interactive six-string, 13-position beginner fretboard.
-- Replaceable protocols for future on-device stem separation and guitar transcription.
 - GitHub Actions iOS Simulator build workflow.
 
 ## Milestone 2 — stem playback and project association
@@ -23,17 +22,33 @@ Implemented:
 - The mixer displays only stem files that exist and can be opened successfully.
 - Original-song playback and stem-mix playback are mutually exclusive.
 
-Important limitation:
-- Stem import/mixing is a testing and playback foundation. The app does not yet separate a full song automatically. No AI-generated stem is displayed or implied.
+## Milestone 3 — guitar tablature arrangement foundation
+
+Implemented on the separate guitar-tab feature branch:
+- Convert timestamped MIDI note events into standard-tuning guitar string/fret positions.
+- Prefer lower frets and smaller hand-position changes.
+- Preserve unplayable notes as unresolved.
+
+## Milestone 4 — on-device source separation integration
+
+In progress:
+- Integrate the Swift Demucs package for on-device HTDemucs v4 inference through Metal.
+- Download the model weights to the app's cache on demand rather than bundling them in the app.
+- Separate imported audio into the model's actual output stems and save WAV files in the local song project.
+- Attach generated stems to the project and reuse the existing synchronized mixer.
+
+Model constraints:
+- The default four-stem model returns vocals, drums, bass, and other instruments. It does not produce a dedicated guitar stem.
+- The experimental six-stem model is not enabled by default because published evaluations report weak guitar/piano separation.
+- First-run model download is approximately 84 MB; the fine-tuned model is much larger and not selected.
+- Device performance, RAM, thermal behavior, and audio quality still require testing on the iPhone 13 Pro.
 
 Not yet implemented:
-- Demucs/Core ML or ExecuTorch model runtime and model-weight installation.
-- Model-specific preprocessing, chunking, inference, overlap-add, and WAV export.
-- Separation UI and inference progress reporting.
-- Guitar audio transcription and playable tablature generation.
-- Sheet-music renderer.
+- Dedicated high-quality guitar source separation.
+- Guitar audio transcription and note-event generation.
+- Scrolling tablature and sheet-music renderer.
 - Microphone scoring, note-error detection, and section retry.
 - Lyrics and vocal synchronization.
 - Provider-specific music imports.
 
-The source-separation model evaluation plan is in SOURCE_SEPARATION_MODEL_EVALUATION.md. CI build success does not replace physical-device testing for synchronized audio behavior, model memory use, thermal behavior, and inference performance.
+The source-separation model evaluation is documented in SOURCE_SEPARATION_MODEL_EVALUATION.md. CI simulator success does not replace physical-device validation.
