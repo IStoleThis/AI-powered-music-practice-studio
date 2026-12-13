@@ -25,7 +25,8 @@ struct ContentView: View {
                 .tabItem { Label("Guitar", systemImage: "guitars") }
                 .tag(2)
         }
-        .tint(.orange)
+        .tint(Color(red: 1.0, green: 0.48, blue: 0.18))
+        .background(Color(red: 0.035, green: 0.045, blue: 0.065))
         .onChange(of: bpm) { newValue in metronome.bpm = newValue }
         .onDisappear { metronome.stop() }
         .alert("Import failed", isPresented: Binding(
@@ -42,16 +43,23 @@ struct ContentView: View {
         NavigationStack {
             Group {
                 if library.songs.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "music.note.list")
-                            .font(.system(size: 42))
-                            .foregroundStyle(.secondary)
-                        Text("Your music library is empty").font(.headline)
-                        Text("Import an audio file to start a practice project.")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                    VStack(spacing: 16) {
+                        ZStack {
+                            Circle().fill(.orange.opacity(0.14)).frame(width: 104, height: 104)
+                            Image(systemName: "waveform").font(.system(size: 42, weight: .medium)).foregroundStyle(.orange)
+                        }
+                        Text("Your next practice session starts here")
+                            .font(.title3.bold()).multilineTextAlignment(.center)
+                        Text("Import a song you own to separate instruments, slow it down, and learn it one part at a time.")
+                            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button { showingImporter = true } label: {
+                            Label("Import a song", systemImage: "plus")
+                                .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5)
+                        }
+                        .buttonStyle(.borderedProminent).tint(.orange)
+                        .padding(.top, 4)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding()
+                    .padding(28).frame(maxWidth: 420).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
                         ForEach(library.songs) { song in
@@ -74,9 +82,12 @@ struct ContentView: View {
                             }
                         }
                     }
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
                 }
             }
-            .navigationTitle("My Songs")
+            .background(Color(red: 0.035, green: 0.045, blue: 0.065))
+            .navigationTitle("Your Library")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -103,14 +114,22 @@ struct ContentView: View {
     private var practiceScreen: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 18) {
-                    VStack(spacing: 6) {
-                        Image(systemName: "waveform").font(.system(size: 34)).foregroundStyle(.orange)
-                        Text(library.currentSong?.title ?? "Choose a song")
-                            .font(.title3.bold()).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
-                        Text("Guitar practice studio").font(.subheadline).foregroundStyle(.secondary)
+                VStack(spacing: 16) {
+                    VStack(spacing: 10) {
+                        HStack {
+                            Text("NOW PRACTICING").font(.caption.weight(.bold)).tracking(1.6).foregroundStyle(.orange)
+                            Spacer()
+                            Image(systemName: "waveform.path").foregroundStyle(.orange.opacity(0.8))
+                        }
+                        Text(library.currentSong?.title ?? "Choose your next song")
+                            .font(.system(size: 27, weight: .bold, design: .rounded)).multilineTextAlignment(.leading)
+                            .lineLimit(2).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(library.currentSong == nil ? "Your practice space, ready when you are." : "Take it slow. Break it down. Make it yours.")
+                            .font(.subheadline).foregroundStyle(.white.opacity(0.65)).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity).padding(.top, 8)
+                    .padding(20)
+                    .background(LinearGradient(colors: [Color(red: 0.25, green: 0.13, blue: 0.10), Color(red: 0.10, green: 0.10, blue: 0.14)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
+                    .overlay(RoundedRectangle(cornerRadius: 24).stroke(.white.opacity(0.08), lineWidth: 1))
 
                     VStack(spacing: 8) {
                         Slider(value: Binding(get: { library.currentTime }, set: { library.seek(to: $0) }),
@@ -144,7 +163,7 @@ struct ContentView: View {
                                               set: { library.playbackRate = Float($0) }),
                                in: 0.5...1.5, step: 0.05)
                     }
-                    .padding().background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                    .padding().background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 20))
 
                     stemMixerCard
                     metronomeCard
@@ -154,6 +173,8 @@ struct ContentView: View {
                 .frame(maxWidth: 680)
                 .frame(maxWidth: .infinity)
             }
+            .background(Color(red: 0.035, green: 0.045, blue: 0.065))
+            .scrollIndicators(.hidden)
             .navigationTitle("Practice")
             .navigationBarTitleDisplayMode(.inline)
             .fileImporter(isPresented: $showingStemImporter,
@@ -242,9 +263,10 @@ struct ContentView: View {
                 }
             }
         }
-        .padding()
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.07), lineWidth: 1))
     }
 
     private var metronomeCard: some View {
@@ -268,7 +290,7 @@ struct ContentView: View {
             }
             Slider(value: Binding(get: { Double(bpm) }, set: { bpm = Int($0) }), in: 30...240, step: 1)
         }
-        .padding().background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+        .padding(18).background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 20)).overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.07), lineWidth: 1))
     }
 
     private func timeString(_ time: TimeInterval) -> String {
