@@ -229,7 +229,7 @@ final class HTDemucsSixStemService: ObservableObject {
 
                 // Bridge layout is guitar-left followed by guitar-right.
                 if chunk > 0 {
-                    let overlapCount = min(overlapSamples, count, pendingLeft.count)
+                    let overlapCount = min(overlapSamples, min(count, pendingLeft.count))
                     var left = [Float](repeating: 0, count: overlapCount)
                     var right = [Float](repeating: 0, count: overlapCount)
                     for frame in 0..<overlapCount {
