@@ -7,7 +7,7 @@ Build a local-first music practice studio. The first instrument workflow is guit
 ## Modules
 
 1. Library and import — Files picker adapters import user-accessible audio into app-managed project storage.
-2. Audio playback — AVFoundation handles decoding, playback, seeking, and playback rate.
+2. Audio playback — AVFoundation handles original-song decoding, playback, seeking, and playback rate. StemPlaybackEngine uses AVAudioEngine player nodes for synchronized multi-track playback and per-stem gain/mute.
 3. Source separation — a model adapter returns named stems (vocals, drums, bass, guitar, piano, other). The UI only offers stems that were actually produced.
 4. Transcription — isolated audio is converted into timestamped note events with confidence values.
 5. Guitar arrangement — note events are mapped to playable string/fret positions. Multiple valid positions are ranked for beginner-friendly movement.
