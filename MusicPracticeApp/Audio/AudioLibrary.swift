@@ -121,6 +121,7 @@ final class AudioLibrary: ObservableObject {
             progressTimer?.invalidate()
         } else {
             if player?.isPlaying == true {
+                currentTime = player?.currentTime ?? currentTime
                 player?.pause()
                 isPlaying = false
             }
@@ -170,11 +171,12 @@ final class AudioLibrary: ObservableObject {
     }
 
     private func loadStemFiles(for project: SongProject) throws {
-        let urls = Dictionary(uniqueKeysWithValues: project.stems.compactMap { stem -> (InstrumentStem, URL)? in
+        let urls = project.stems.reduce(into: [InstrumentStem: URL]()) { result, stem in
             let url = songsDirectory.appendingPathComponent(stem.fileName)
-            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-            return (stem.instrument, url)
-        })
+            if FileManager.default.fileExists(atPath: url.path) {
+                result[stem.instrument] = url
+            }
+        }
         try stemEngine.load(stems: urls)
         availableStems = stemEngine.availableStems
         mutedStems = []
