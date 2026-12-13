@@ -14,6 +14,7 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
     @Published private(set) var isConnected = false
     @Published private(set) var displayName: String?
     @Published private(set) var playlists: [SpotifyPlaylist] = []
+    @Published private(set) var savedTracks: [SpotifyTrack] = []
     @Published private(set) var searchResults: [SpotifyTrack] = []
     @Published var statusMessage: String?
     @Published var isLoading = false
@@ -87,6 +88,7 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
     func loadInitialData() async throws {
         try await loadAccount()
         try await loadPlaylists()
+        try await loadSavedTracks()
     }
 
     func disconnect() {
@@ -94,6 +96,7 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
         isConnected = false
         displayName = nil
         playlists = []
+        savedTracks = []
         searchResults = []
         statusMessage = "Spotify disconnected."
     }
@@ -101,6 +104,11 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
     func loadPlaylists() async throws {
         let data = try await apiData(path: "/me/playlists?limit=50")
         playlists = try JSONDecoder().decode(SpotifyPlaylistPage.self, from: data).items
+    }
+
+    func loadSavedTracks() async throws {
+        let data = try await apiData(path: "/me/tracks?limit=50")
+        savedTracks = try JSONDecoder().decode(SpotifySavedTrackPage.self, from: data).items.map(\\.track)
     }
 
     func searchTracks(_ query: String) async {
@@ -266,6 +274,8 @@ struct SpotifyPlaylist: Decodable, Identifiable {
     let external_urls: SpotifyExternalURLs?
 }
 struct SpotifyPlaylistTrackCount: Decodable { let total: Int? }
+struct SpotifySavedTrackPage: Decodable { let items: [SpotifySavedTrack] }
+struct SpotifySavedTrack: Decodable { let track: SpotifyTrack }
 struct SpotifyTrackPageEnvelope: Decodable { let tracks: SpotifyTrackPage }
 struct SpotifyTrackPage: Decodable { let items: [SpotifyTrack] }
 struct SpotifyTrack: Decodable, Identifiable {
