@@ -10,7 +10,7 @@ Build a local-first music practice studio. The first instrument workflow is guit
 2. Audio playback — AVFoundation handles original-song decoding, playback, seeking, and playback rate. StemPlaybackEngine uses AVAudioEngine player nodes for synchronized multi-track playback and per-stem gain/mute.
 3. Source separation — a model adapter returns named stems (vocals, drums, bass, guitar, piano, other). The UI only offers stems that were actually produced.
 4. Transcription — isolated audio is converted into timestamped note events with confidence values.
-5. Guitar arrangement — note events are mapped to playable string/fret positions. Multiple valid positions are ranked for beginner-friendly movement.
+5. Guitar arrangement — GuitarTabArranger maps note events to playable string/fret positions using standard tuning and a low-movement preference.
 6. Notation — MIDI/note events feed a notation renderer and guitar tablature renderer.
 7. Practice engine — metronome, count-in, section markers, A/B looping, and speed control.
 8. Performance analysis — microphone input is compared with expected pitch and onset timing; feedback includes confidence and latency.
