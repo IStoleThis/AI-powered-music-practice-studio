@@ -28,6 +28,7 @@ final class StemPlaybackEngine: ObservableObject {
     /// Loads the supplied stem files. Missing stems are allowed; only supplied stems appear.
     func load(stems: [InstrumentStem: URL]) throws {
         stop()
+        if engine.isRunning { engine.stop() }
         detachPlayers()
         files.removeAll()
         volumes.removeAll()
@@ -48,7 +49,7 @@ final class StemPlaybackEngine: ObservableObject {
         }
 
         currentTime = 0
-        if !engine.isRunning { try engine.start() }
+        if !players.isEmpty && !engine.isRunning { try engine.start() }
     }
 
     func play() {

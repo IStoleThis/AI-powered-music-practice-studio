@@ -32,18 +32,50 @@ final class AudioLibrary: ObservableObject {
         loadLibrary()
     }
 
+    /// Copies the picker URL into app-owned storage before the picker permission expires.
+    /// The copy is validated as playable audio before a project is added to the library.
     func importAudio(from sourceURL: URL) throws {
         let hasAccess = sourceURL.startAccessingSecurityScopedResource()
         defer { if hasAccess { sourceURL.stopAccessingSecurityScopedResource() } }
+
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: sourceURL.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else {
+            throw ImportError.notAFile
+        }
+
         let destination = uniqueDestination(for: sourceURL.lastPathComponent)
-        try FileManager.default.copyItem(at: sourceURL, to: destination)
-        let project = SongProject(
-            title: sourceURL.deletingPathExtension().lastPathComponent,
-            fileName: destination.lastPathComponent
-        )
-        songs.insert(project, at: 0)
-        saveLibrary()
-        load(project)
+        do {
+            try FileManager.default.copyItem(at: sourceURL, to: destination)
+            let validationPlayer = try AVAudioPlayer(contentsOf: destination)
+            guard validationPlayer.duration.isFinite, validationPlayer.duration > 0 else {
+                throw ImportError.invalidAudio
+            }
+            let project = SongProject(
+                title: sourceURL.deletingPathExtension().lastPathComponent,
+                fileName: destination.lastPathComponent
+            )
+            songs.insert(project, at: 0)
+            saveLibrary()
+            try load(project)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            songs.removeAll { $0.fileName == destination.lastPathComponent }
+            saveLibrary()
+            throw error
+        }
+    }
+
+    private enum ImportError: LocalizedError {
+        case notAFile
+        case invalidAudio
+
+        var errorDescription: String? {
+            switch self {
+            case .notAFile: return "The selected item isn't a regular audio file. Choose an MP3, WAV, M4A, or another supported audio file."
+            case .invalidAudio: return "The selected file doesn't contain playable audio, or it is still downloading. Download it in Files and try again."
+            }
+        }
     }
 
     /// Runs on-device HTDemucs and attaches only the stems returned by the model.
@@ -68,50 +100,54 @@ final class AudioLibrary: ObservableObject {
         try loadStemFiles(for: project)
     }
 
-    /// Imports a real, user-supplied stem file and associates it with the selected song.
-    /// This supports testing the stem mixer before the on-device separator is integrated.
+    /// Imports a user-supplied stem and copies it into the app's private song folder.
     func importStem(from sourceURL: URL, instrument: InstrumentStem) throws {
         guard var project = currentSong else {
             throw NSError(domain: "MusicPractice", code: 1, userInfo: [NSLocalizedDescriptionKey: "Choose a song before adding a stem."])
         }
-        _ = try AVAudioFile(forReading: sourceURL)
         let hasAccess = sourceURL.startAccessingSecurityScopedResource()
         defer { if hasAccess { sourceURL.stopAccessingSecurityScopedResource() } }
+
         let destination = uniqueDestination(for: "\(project.id.uuidString)-\(instrument.rawValue)-\(sourceURL.lastPathComponent)")
         try FileManager.default.copyItem(at: sourceURL, to: destination)
-
-        if let previous = project.stems.first(where: { $0.instrument == instrument }) {
-            try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
-            project.stems.removeAll { $0.instrument == instrument }
+        do {
+            _ = try AVAudioFile(forReading: destination)
+            if let previous = project.stems.first(where: { $0.instrument == instrument }) {
+                try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
+                project.stems.removeAll { $0.instrument == instrument }
+            }
+            project.stems.append(StemAsset(instrument: instrument, fileName: destination.lastPathComponent))
+            update(project)
+            try loadStemFiles(for: project)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
         }
-        project.stems.append(StemAsset(instrument: instrument, fileName: destination.lastPathComponent))
-        update(project)
-        try loadStemFiles(for: project)
     }
 
-    func load(_ song: SongProject) {
-        stop()
+    func load(_ song: SongProject) throws {
         let refreshed = songs.first(where: { $0.id == song.id }) ?? song
         let url = songsDirectory.appendingPathComponent(refreshed.fileName)
+        let newPlayer = try AVAudioPlayer(contentsOf: url)
+        guard newPlayer.duration.isFinite, newPlayer.duration > 0 else {
+            throw ImportError.invalidAudio
+        }
+        newPlayer.enableRate = true
+        guard newPlayer.prepareToPlay() else {
+            throw ImportError.invalidAudio
+        }
+
+        stop()
+        player = newPlayer
+        currentSong = refreshed
+        duration = newPlayer.duration
+        currentTime = 0
         do {
-            let newPlayer = try AVAudioPlayer(contentsOf: url)
-            newPlayer.enableRate = true
-            newPlayer.prepareToPlay()
-            player = newPlayer
-            currentSong = refreshed
-            duration = newPlayer.duration
-            currentTime = 0
-            do {
-                try loadStemFiles(for: refreshed)
-            } catch {
-                availableStems = []
-            }
+            try loadStemFiles(for: refreshed)
         } catch {
-            currentSong = refreshed
-            player = nil
-            duration = 0
-            currentTime = 0
+            // A damaged optional stem must not prevent the original song from playing.
             availableStems = []
+            mutedStems = []
         }
     }
 
@@ -129,7 +165,7 @@ final class AudioLibrary: ObservableObject {
             }
             player.currentTime = min(currentTime, player.duration)
             player.rate = playbackRate
-            player.play()
+            guard player.play() else { return }
             isPlaying = true
             startProgressTimer()
         }
@@ -150,8 +186,8 @@ final class AudioLibrary: ObservableObject {
             }
             stemEngine.seek(to: currentTime)
             stemEngine.play()
-            isStemMixPlaying = true
-            startProgressTimer()
+            isStemMixPlaying = stemEngine.isPlaying
+            if isStemMixPlaying { startProgressTimer() }
         }
     }
 
