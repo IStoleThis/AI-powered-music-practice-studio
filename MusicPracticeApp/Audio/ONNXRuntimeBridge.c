@@ -5,7 +5,10 @@
 #include <stdio.h>
 
 #define HTD6_SAMPLES 343980
-#define HTD6_OUTPUT_COUNT (6 * 2 * HTD6_SAMPLES)
+#define HTD6_INPUT_COUNT (2 * HTD6_SAMPLES)
+#define HTD6_GUITAR_OUTPUT_COUNT (2 * HTD6_SAMPLES)
+#define HTD6_MODEL_OUTPUT_COUNT (6 * 2 * HTD6_SAMPLES)
+#define HTD6_GUITAR_STEM_INDEX 4
 
 struct HTD6Session {
     const OrtApi *api;
@@ -57,8 +60,9 @@ fail:
 }
 
 int htd6_run(HTD6Session *session, const float *input, size_t input_count,
-             float *output, size_t output_count, char *error, size_t error_capacity) {
-    if (!session || !input || !output || input_count != 2 * HTD6_SAMPLES || output_count != HTD6_OUTPUT_COUNT) {
+             float *guitar_output, size_t guitar_output_count, char *error, size_t error_capacity) {
+    if (!session || !input || !guitar_output ||
+        input_count != HTD6_INPUT_COUNT || guitar_output_count != HTD6_GUITAR_OUTPUT_COUNT) {
         set_error(error, error_capacity, "Invalid six-stem inference buffer dimensions");
         return 0;
     }
@@ -85,10 +89,12 @@ int htd6_run(HTD6Session *session, const float *input, size_t input_count,
 
     size_t actual_count = 0;
     status = api->GetTensorShapeElementCount(output_value, &actual_count);
-    if (!check_status(api, status, error, error_capacity) || actual_count != output_count) {
+    if (!check_status(api, status, error, error_capacity) || actual_count != HTD6_MODEL_OUTPUT_COUNT) {
         if (output_value) api->ReleaseValue(output_value);
         api->ReleaseValue(input_value);
-        if (actual_count != output_count) set_error(error, error_capacity, "Model output shape was not [1, 6, 2, 343980]");
+        if (actual_count != HTD6_MODEL_OUTPUT_COUNT) {
+            set_error(error, error_capacity, "Model output shape was not [1, 6, 2, 343980]");
+        }
         return 0;
     }
 
@@ -99,7 +105,15 @@ int htd6_run(HTD6Session *session, const float *input, size_t input_count,
         api->ReleaseValue(input_value);
         return 0;
     }
-    memcpy(output, data, output_count * sizeof(float));
+
+    // Model order: drums, bass, other, vocals, guitar, piano.
+    // Copy only guitar's planar left/right channels into the caller's smaller buffer.
+    const size_t channel_size = HTD6_SAMPLES;
+    const size_t guitar_left_offset = HTD6_GUITAR_STEM_INDEX * 2 * channel_size;
+    const size_t guitar_right_offset = guitar_left_offset + channel_size;
+    memcpy(guitar_output, data + guitar_left_offset, channel_size * sizeof(float));
+    memcpy(guitar_output + channel_size, data + guitar_right_offset, channel_size * sizeof(float));
+
     api->ReleaseValue(output_value);
     api->ReleaseValue(input_value);
     return 1;
