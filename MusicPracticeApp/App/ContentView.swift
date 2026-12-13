@@ -1,0 +1,251 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ContentView: View {
+    @StateObject private var library = AudioLibrary()
+    @State private var showingImporter = false
+    @State private var showingStemImporter = false
+    @State private var selectedStemInstrument: InstrumentStem = .guitar
+    @State private var importError: String?
+    @State private var bpm = 80
+    @State private var metronomeRunning = false
+    @State private var selectedTab = 0
+    @State private var metronome = MetronomeEngine()
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            libraryScreen
+                .tabItem { Label("Library", systemImage: "music.note.list") }
+                .tag(0)
+            practiceScreen
+                .tabItem { Label("Practice", systemImage: "play.circle") }
+                .tag(1)
+            GuitarFretboardView()
+                .padding()
+                .tabItem { Label("Guitar", systemImage: "guitars") }
+                .tag(2)
+        }
+        .tint(.orange)
+        .onChange(of: bpm) { newValue in metronome.bpm = newValue }
+        .onDisappear { metronome.stop() }
+        .alert("Import failed", isPresented: Binding(
+            get: { importError != nil },
+            set: { if !$0 { importError = nil } }
+        )) {
+            Button("OK", role: .cancel) { importError = nil }
+        } message: {
+            Text(importError ?? "The selected audio file could not be imported.")
+        }
+    }
+
+    private var libraryScreen: some View {
+        NavigationStack {
+            Group {
+                if library.songs.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "music.note.list")
+                            .font(.system(size: 42))
+                            .foregroundStyle(.secondary)
+                        Text("Your music library is empty").font(.headline)
+                        Text("Import an audio file to start a practice project.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding()
+                } else {
+                    List {
+                        ForEach(library.songs) { song in
+                            Button {
+                                library.load(song)
+                                selectedTab = 1
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "waveform").font(.title2).foregroundStyle(.orange)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(song.title).foregroundStyle(.primary)
+                                        Text("\(song.stems.count) imported stems · \(song.importedAt, style: .date)")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("My Songs")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { showingImporter = true } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("Import audio")
+                }
+            }
+            .fileImporter(isPresented: $showingImporter,
+                          allowedContentTypes: [.audio, .mp3, .wav, .mpeg4Audio],
+                          allowsMultipleSelection: false) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    do {
+                        try library.importAudio(from: url)
+                        selectedTab = 1
+                    } catch { importError = error.localizedDescription }
+                case .failure(let error): importError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private var practiceScreen: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 22) {
+                    VStack(spacing: 8) {
+                        Image(systemName: "waveform").font(.system(size: 42)).foregroundStyle(.orange)
+                        Text(library.currentSong?.title ?? "Choose a song")
+                            .font(.title2.bold()).multilineTextAlignment(.center)
+                        Text("Guitar practice studio").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity).padding(.top, 20)
+
+                    VStack(spacing: 8) {
+                        Slider(value: Binding(get: { library.currentTime }, set: { library.seek(to: $0) }),
+                               in: 0...max(library.duration, 1))
+                        HStack {
+                            Text(timeString(library.currentTime))
+                            Spacer()
+                            Text(timeString(library.duration))
+                        }
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+
+                    HStack(spacing: 34) {
+                        Button { library.stop() } label: { Image(systemName: "stop.fill").font(.title2) }
+                        Button { library.playPause() } label: {
+                            Image(systemName: library.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                .font(.system(size: 64))
+                        }
+                        .disabled(library.currentSong == nil)
+                    }
+                    .buttonStyle(.plain)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Original playback speed").font(.headline)
+                            Spacer()
+                            Text("\(library.playbackRate, specifier: "%.2f")×")
+                                .monospacedDigit().foregroundStyle(.orange)
+                        }
+                        Slider(value: Binding(get: { Double(library.playbackRate) },
+                                              set: { library.playbackRate = Float($0) }),
+                               in: 0.5...1.5, step: 0.05)
+                    }
+                    .padding().background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+
+                    stemMixerCard
+                    metronomeCard
+                }
+                .padding()
+            }
+            .navigationTitle("Practice")
+            .fileImporter(isPresented: $showingStemImporter,
+                          allowedContentTypes: [.audio, .wav, .mp3, .mpeg4Audio],
+                          allowsMultipleSelection: false) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    do { try library.importStem(from: url, instrument: selectedStemInstrument) }
+                    catch { importError = error.localizedDescription }
+                case .failure(let error): importError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private var stemMixerCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Instrument stems", systemImage: "slider.horizontal.3").font(.headline)
+                Spacer()
+                Button { showingStemImporter = true } label: {
+                    Label("Add stem", systemImage: "plus").font(.subheadline)
+                }
+                .disabled(library.currentSong == nil)
+            }
+            Picker("Instrument", selection: $selectedStemInstrument) {
+                ForEach(InstrumentStem.allCases) { stem in
+                    Text(stem.title).tag(stem)
+                }
+            }
+            .pickerStyle(.menu)
+
+            if library.availableStems.isEmpty {
+                Text("No stem files added yet. Import an individual instrument track to test the synchronized mixer. AI separation will be connected in a later milestone.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                ForEach(library.availableStems) { stem in
+                    VStack(spacing: 8) {
+                        HStack {
+                            Text(stem.title).font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Button {
+                                library.setStemMuted(!library.isStemMuted(stem), for: stem)
+                            } label: {
+                                Image(systemName: library.isStemMuted(stem) ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            }
+                            .accessibilityLabel(library.isStemMuted(stem) ? "Unmute \(stem.title)" : "Mute \(stem.title)")
+                        }
+                        Slider(value: Binding(get: { Double(library.stemVolume(for: stem)) },
+                                              set: { library.setStemVolume(Float($0), for: stem) }),
+                               in: 0...1)
+                        .disabled(library.isStemMuted(stem))
+                    }
+                }
+                HStack {
+                    Button {
+                        library.toggleStemMixPlayback()
+                    } label: {
+                        Label(library.isStemMixPlaying ? "Pause stems" : "Play stem mix",
+                              systemImage: library.isStemMixPlaying ? "pause.fill" : "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(library.availableStems.isEmpty)
+                    Text("\(library.availableStems.count) track(s) loaded")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var metronomeCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Metronome", systemImage: "metronome.fill").font(.headline)
+                Spacer()
+                Button(metronomeRunning ? "Stop" : "Start") {
+                    if metronomeRunning { metronome.stop() }
+                    else { metronome.bpm = bpm; metronome.start() }
+                    metronomeRunning.toggle()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            HStack {
+                Button { bpm = max(30, bpm - 1) } label: { Image(systemName: "minus.circle") }
+                Spacer()
+                Text("\(bpm) BPM").font(.title2.bold().monospacedDigit())
+                Spacer()
+                Button { bpm = min(240, bpm + 1) } label: { Image(systemName: "plus.circle") }
+            }
+            Slider(value: Binding(get: { Double(bpm) }, set: { bpm = Int($0) }), in: 30...240, step: 1)
+        }
+        .padding().background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func timeString(_ time: TimeInterval) -> String {
+        guard time.isFinite else { return "0:00" }
+        let seconds = max(0, Int(time))
+        return "\(seconds / 60):\(String(format: "%02d", seconds % 60))"
+    }
+}
