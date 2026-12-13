@@ -343,7 +343,7 @@ final class DemucsSeparationService: ObservableObject {
             for c in 0..<4 { for h in 0..<2048 { for w in 0..<336 {
                 sp[c * ss[1] + h * ss[2] + w * ss[3]] = spectralData[c * 2048 * 336 + h * 336 + w]
             }}}
-            let waveform = try MLMultiArray(shape: [1, 2, segmentSamples], dataType: .float32)
+            let waveform = try MLMultiArray(shape: [NSNumber(value: 1), NSNumber(value: 2), NSNumber(value: segmentSamples)], dataType: .float32)
             let ws = waveform.strides.map(\.intValue)
             let wp = waveform.dataPointer.bindMemory(to: Float.self, capacity: waveform.count)
             for frame in 0..<segmentSamples {
