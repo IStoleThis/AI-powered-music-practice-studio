@@ -78,7 +78,11 @@ final class AudioLibrary: ObservableObject {
             currentSong = refreshed
             duration = newPlayer.duration
             currentTime = 0
-            try loadStemFiles(for: refreshed)
+            do {
+                try loadStemFiles(for: refreshed)
+            } catch {
+                availableStems = []
+            }
         } catch {
             currentSong = refreshed
             player = nil
@@ -97,6 +101,7 @@ final class AudioLibrary: ObservableObject {
         } else {
             if isStemMixPlaying {
                 stemEngine.pause()
+                currentTime = stemEngine.currentTime
                 isStemMixPlaying = false
             }
             player.rate = playbackRate
