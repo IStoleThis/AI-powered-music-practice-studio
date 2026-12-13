@@ -83,21 +83,42 @@ final class AudioLibrary: ObservableObject {
         guard var project = currentSong else {
             throw NSError(domain: "MusicPractice", code: 2, userInfo: [NSLocalizedDescriptionKey: "Choose a song before separating it."])
         }
+        let originalProject = project
         let sourceURL = songsDirectory.appendingPathComponent(project.fileName)
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+            throw NSError(domain: "MusicPractice", code: 3, userInfo: [NSLocalizedDescriptionKey: "The original audio file is missing. Remove this project and import the song again."])
+        }
         let generated = try await service.separate(
             audioURL: sourceURL,
             projectID: project.id,
             outputDirectory: songsDirectory
         )
+        guard !generated.isEmpty else {
+            throw NSError(domain: "MusicPractice", code: 4, userInfo: [NSLocalizedDescriptionKey: "The separation model did not return any audio tracks."])
+        }
+        let previousStems = project.stems
         for asset in generated {
-            if let previous = project.stems.first(where: { $0.instrument == asset.instrument }) {
-                try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
-                project.stems.removeAll { $0.instrument == asset.instrument }
-            }
+            project.stems.removeAll { $0.instrument == asset.instrument }
             project.stems.append(asset)
         }
+
+        // Load the newly written files before deleting replaced stems. This keeps
+        // the previous working mix intact if a generated file cannot be opened.
+        do {
+            try loadStemFiles(for: project)
+        } catch {
+            try? loadStemFiles(for: originalProject)
+            for asset in generated {
+                try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(asset.fileName))
+            }
+            throw error
+        }
+
         update(project)
-        try loadStemFiles(for: project)
+        let replacedNames = Set(generated.map(\.instrument))
+        for previous in previousStems where replacedNames.contains(previous.instrument) {
+            try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
+        }
     }
 
     /// Imports a user-supplied stem and copies it into the app's private song folder.
@@ -108,18 +129,27 @@ final class AudioLibrary: ObservableObject {
         let hasAccess = sourceURL.startAccessingSecurityScopedResource()
         defer { if hasAccess { sourceURL.stopAccessingSecurityScopedResource() } }
 
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: sourceURL.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else {
+            throw ImportError.notAFile
+        }
+
+        let originalProject = project
         let destination = uniqueDestination(for: "\(project.id.uuidString)-\(instrument.rawValue)-\(sourceURL.lastPathComponent)")
         try FileManager.default.copyItem(at: sourceURL, to: destination)
         do {
             _ = try AVAudioFile(forReading: destination)
-            if let previous = project.stems.first(where: { $0.instrument == instrument }) {
-                try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
-                project.stems.removeAll { $0.instrument == instrument }
-            }
+            let previousStems = project.stems.filter { $0.instrument == instrument }
+            project.stems.removeAll { $0.instrument == instrument }
             project.stems.append(StemAsset(instrument: instrument, fileName: destination.lastPathComponent))
-            update(project)
             try loadStemFiles(for: project)
+            update(project)
+            for previous in previousStems {
+                try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
+            }
         } catch {
+            try? loadStemFiles(for: originalProject)
             try? FileManager.default.removeItem(at: destination)
             throw error
         }
@@ -145,7 +175,8 @@ final class AudioLibrary: ObservableObject {
         do {
             try loadStemFiles(for: refreshed)
         } catch {
-            // A damaged optional stem must not prevent the original song from playing.
+            // A damaged optional stem must not leave a partially configured engine.
+            try? stemEngine.load(stems: [:])
             availableStems = []
             mutedStems = []
         }
