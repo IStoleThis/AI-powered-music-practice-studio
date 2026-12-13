@@ -15,6 +15,7 @@ final class StemPlaybackEngine: ObservableObject {
     private var players: [InstrumentStem: AVAudioPlayerNode] = [:]
     private var files: [InstrumentStem: AVAudioFile] = [:]
     private var volumes: [InstrumentStem: Float] = [:]
+    private var mutedStems: Set<InstrumentStem> = []
     private var playbackAnchor: TimeInterval = 0
     private var uptimeAnchor: TimeInterval = 0
     private var needsScheduling = true
@@ -30,6 +31,7 @@ final class StemPlaybackEngine: ObservableObject {
         detachPlayers()
         files.removeAll()
         volumes.removeAll()
+        mutedStems.removeAll()
         availableStems = []
 
         for instrument in InstrumentStem.allCases {
@@ -99,6 +101,7 @@ final class StemPlaybackEngine: ObservableObject {
     }
 
     func setMuted(_ muted: Bool, for instrument: InstrumentStem) {
+        if muted { mutedStems.insert(instrument) } else { mutedStems.remove(instrument) }
         players[instrument]?.volume = muted ? 0 : (volumes[instrument] ?? 1)
     }
 
@@ -116,7 +119,10 @@ final class StemPlaybackEngine: ObservableObject {
                     self.playbackAnchor + ProcessInfo.processInfo.systemUptime - self.uptimeAnchor
                 )
                 if self.currentTime >= self.duration {
-                    self.stop()
+                    self.players.values.forEach { $0.stop() }
+                    self.needsScheduling = true
+                    self.isPlaying = false
+                    self.progressTimer?.invalidate()
                 }
             }
         }
@@ -131,7 +137,7 @@ final class StemPlaybackEngine: ObservableObject {
             let remainingFrames = file.length - startFrame
             guard remainingFrames > 0 else { continue }
             let frameCount = AVAudioFrameCount(min(remainingFrames, AVAudioFramePosition(UInt32.max)))
-            player.volume = volumes[instrument] ?? 1
+            player.volume = mutedStems.contains(instrument) ? 0 : (volumes[instrument] ?? 1)
             player.scheduleSegment(file, startingFrame: startFrame, frameCount: frameCount, at: nil)
         }
     }
