@@ -54,7 +54,7 @@ final class AudioLibrary: ObservableObject {
         }
         let hasAccess = sourceURL.startAccessingSecurityScopedResource()
         defer { if hasAccess { sourceURL.stopAccessingSecurityScopedResource() } }
-        let destination = uniqueDestination(for: "(project.id.uuidString)-(instrument.rawValue)-(sourceURL.lastPathComponent)")
+        let destination = uniqueDestination(for: "\(project.id.uuidString)-\(instrument.rawValue)-\(sourceURL.lastPathComponent)")
         try FileManager.default.copyItem(at: sourceURL, to: destination)
 
         if let previous = project.stems.first(where: { $0.instrument == instrument }) {
@@ -136,7 +136,8 @@ final class AudioLibrary: ObservableObject {
     }
 
     func seek(to time: TimeInterval) {
-        let bounded = min(max(0, time), max(duration, stemEngine.duration))
+        let activeDuration = isStemMixPlaying ? stemEngine.duration : (player?.duration ?? duration)
+        let bounded = min(max(0, time), activeDuration)
         if isStemMixPlaying {
             stemEngine.seek(to: bounded)
         } else if let player {
@@ -213,8 +214,8 @@ final class AudioLibrary: ObservableObject {
         var candidate = songsDirectory.appendingPathComponent(fileName)
         var index = 2
         while FileManager.default.fileExists(atPath: candidate.path) {
-            let suffix = ext.isEmpty ? "" : ".(ext)"
-            candidate = songsDirectory.appendingPathComponent("(base) (index)(suffix)")
+            let suffix = ext.isEmpty ? "" : ".\(ext)"
+            candidate = songsDirectory.appendingPathComponent("\(base) \(index)\(suffix)")
             index += 1
         }
         return candidate
