@@ -24,6 +24,9 @@ struct ContentView: View {
             GuitarFretboardView()
                 .tabItem { Label("Guitar", systemImage: "guitars") }
                 .tag(2)
+            SpotifyView()
+                .tabItem { Label("Spotify", systemImage: "music.note") }
+                .tag(3)
         }
         .tint(.orange)
         .onChange(of: bpm) { newValue in metronome.bpm = newValue }
