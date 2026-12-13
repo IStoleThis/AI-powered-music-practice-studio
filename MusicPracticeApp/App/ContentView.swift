@@ -59,6 +59,14 @@ struct ContentView: View {
                         Text("Your music library is empty").font(.headline)
                         Text("Import an audio file or save a YouTube video to your library.")
                             .font(.subheadline).foregroundStyle(.secondary)
+                        Button { showingImporter = true } label: {
+                            Label("Import audio file", systemImage: "square.and.arrow.down")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button { showingYouTubeSheet = true } label: {
+                            Label("Add from YouTube", systemImage: "play.rectangle")
+                        }
+                        .buttonStyle(.bordered)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding()
