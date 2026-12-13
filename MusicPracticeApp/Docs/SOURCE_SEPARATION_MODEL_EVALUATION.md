@@ -42,19 +42,20 @@ The Demucs code and pretrained weights are described by the cited Core ML conver
 5. Add a separation screen that exposes only stems that were really generated.
 6. Benchmark on iPhone 13 Pro before enabling the model by default.
 
-## Current integration candidate: HTDemucs Core ML (pinned waveform-only v1)
+## Current integration candidate: HTDemucs Core ML (demucs-v1)
 
-The previous runtime download pointed at a newer package whose required input interface includes both `spectral_magnitude` and `audio_waveform`. The app supplied only `mix`, so Core ML correctly rejected prediction with “Feature spectral_magnitude is required but not specified.”
+The packaged Core ML model's actual input contract is **not** waveform-only, despite the release notes and conversion script describing a raw waveform input. The publisher's own DemucsDemo Swift implementation explicitly constructs both required inputs:
+- `spectral_magnitude`: Float32 tensor [1, 4, 2048, 336], containing left real/imaginary and right real/imaginary STFT planes.
+- `audio_waveform`: Float32 tensor [1, 2, 343980], stereo waveform at 44.1 kHz.
+- Outputs include `freq_output` and `time_output`; this app currently reconstructs from `time_output` only.
 
-The integration now pins the original `demucs-v1` release from [john-rocky/CoreML-Models](https://github.com/john-rocky/CoreML-Models/releases/tag/demucs-v1), whose published contract matches a waveform-only adapter:
+The runtime adapter now computes the publisher-matched 4096-point periodic-Hann STFT, 1024 hop, reflect padding and normalized complex values, and supplies both required inputs. This directly addresses the on-device error `Feature spectral_magnitude is required but not specified`.
+
+Pinned package:
+- Release: [demucs-v1](https://github.com/john-rocky/CoreML-Models/releases/tag/demucs-v1)
 - Archive: `HTDemucs_SourceSeparation_F32.mlpackage.zip`
 - SHA-256: `f87aea86519c17674587d1356c3c636bbbcb72f85421411330967bb6f58468d8`
-- Input: `mix`, shape `[1, 2, 343980]`, stereo waveform at 44.1 kHz.
-- Output: `time_output`, shape `[1, 8, 343980]`, four stereo stems.
-- Source order: drums, bass, other, vocals.
-- Published I/O format: Float16; the adapter also handles Float32 where declared.
-- Compute configuration: CPU-only.
+- Published source order: drums, bass, other, vocals.
+- Published I/O uses Float16 model tensors; the app reads the time output as Float16 or Float32.
 
-The previous model cache is intentionally isolated under a new versioned cache directory and compiled-model filename so an already-installed incompatible package cannot be reused. The app selects the input tensor data type from the model description and reads the declared output tensor as Float16 or Float32.
-
-Important quality limitation: this v1 release documents that its frequency-domain output overflows Float16 and its published reconstruction uses the time-domain output only. This is a compatibility fix candidate, not proof of production separation quality. After CI, validate on the iPhone 13 Pro with a real song, checking output quality, timing, memory, thermal behavior, and repeat runs. The model publisher's release metadata reports an MIT license and provides the pinned archive checksum.
+The publisher's sample implementation also uses the frequency output and inverse STFT when reconstructing final stems. Using only `time_output` is a compatibility baseline and may reduce separation quality. Device testing must verify actual inference, audio quality, memory, thermals, and repeat runs before this is considered complete.
