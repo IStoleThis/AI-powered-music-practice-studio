@@ -37,9 +37,35 @@ final class DemucsSeparationService: ObservableObject {
 
         status = "Loading AI model…"
         progress = 0
-        let engine = DemucsEngine()
-        try await engine.load(model)
-        try await engine.warmup()
+        var engine = DemucsEngine()
+        do {
+            try await engine.load(model)
+            try await engine.warmup()
+        } catch {
+            // A native worker panic can be caused by a damaged/incomplete cached
+            // weights file. Remove it and make one clean download attempt.
+            let firstError = error.localizedDescription
+            await engine.unload()
+            status = "Repairing the downloaded AI model…"
+            progress = 0
+            _ = DemucsEngine.deleteDownload(model)
+            do {
+                try await DemucsEngine.download(model) { [weak self] update in
+                    Task { @MainActor in
+                        self?.progress = update.fraction
+                        self?.status = "Re-downloading AI model · \(Int(update.fraction * 100))%"
+                    }
+                }
+                engine = DemucsEngine()
+                try await engine.load(model)
+                try await engine.warmup()
+            } catch {
+                await engine.unload()
+                throw SeparationError.modelLoadFailed(
+                    "The on-device AI model could not load after a clean re-download. First error: \(firstError). Retry error: \(error.localizedDescription). Restart the app and try again; if it continues, the model runtime may be incompatible with this device."
+                )
+            }
+        }
 
         status = "Preparing audio…"
         let pcm = try await Task.detached(priority: .userInitiated) {
@@ -77,11 +103,13 @@ final class DemucsSeparationService: ObservableObject {
     private enum SeparationError: LocalizedError {
         case alreadyRunning
         case unsupportedAudio
+        case modelLoadFailed(String)
 
         var errorDescription: String? {
             switch self {
             case .alreadyRunning: return "A separation is already running."
             case .unsupportedAudio: return "The selected audio format could not be decoded as PCM."
+            case .modelLoadFailed(let message): return message
             }
         }
     }
