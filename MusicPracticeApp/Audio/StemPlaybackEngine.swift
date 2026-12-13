@@ -97,7 +97,7 @@ final class StemPlaybackEngine: ObservableObject {
     func setVolume(_ volume: Float, for instrument: InstrumentStem) {
         let bounded = min(max(volume, 0), 1)
         volumes[instrument] = bounded
-        players[instrument]?.volume = bounded
+        players[instrument]?.volume = mutedStems.contains(instrument) ? 0 : bounded
     }
 
     func setMuted(_ muted: Bool, for instrument: InstrumentStem) {
