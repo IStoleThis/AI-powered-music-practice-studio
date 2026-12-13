@@ -18,15 +18,9 @@ A native SwiftUI iPhone app for learning songs, beginning with guitar practice. 
 
 `https://github.com/IStoleThis/AI-powered-music-practice-studio/releases/latest/download/altstore-source.json`
 
-**Getting the latest build into AltStore:** IPA files created by pull-request checks are test artifacts and do not automatically appear in AltStore. To publish a new installable version, open the repository's **Actions** tab, select **Build IPA and publish AltStore source**, and run the workflow on the desired branch. The workflow:
+**Getting the latest build into AltStore:** every update merged into `main` automatically builds a new unsigned iPhone IPA, generates `altstore-source.json` from that exact IPA, and publishes both together as the latest GitHub release. Pull-request builds are test artifacts only; they do not publish a release. A manual **Build IPA and publish AltStore source** workflow run is also available from the Actions tab when needed.
 
-1. Builds the unsigned iPhone IPA and gives it a version/build-number filename.
-2. Reads the app's bundle ID, version, build number, minimum iOS version, and file checksum from that exact IPA.
-3. Generates `altstore-source.json` with a download link to that IPA.
-4. Publishes both files together on a GitHub release.
-
-The source URL above always points to the **latest published release**, so you do not need to change or re-add the source URL when a newer release is published. Open AltStore and refresh the source to see the latest version. A successful pull-request build alone does not publish a release or update the AltStore listing.
-
+The source URL above always points to the **latest published release**, so you do not need to change or re-add it when a newer version is published. After a release completes, open AltStore and refresh the source to see the new version.
 The IPA is intentionally unsigned for distribution. AltStore signs it with your Apple ID when you install it; a free Apple ID generally requires refreshing the app every 7 days. The GitHub release and repository must remain public so AltStore can retrieve the source and IPA.
 
 ## Current app capabilities
