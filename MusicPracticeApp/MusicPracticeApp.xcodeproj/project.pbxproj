@@ -12,6 +12,7 @@
 		A10000000000000000000006 = {isa = PBXBuildFile; fileRef = B10000000000000000000006; };
 		A10000000000000000000007 = {isa = PBXBuildFile; fileRef = B10000000000000000000007; };
 		A10000000000000000000008 = {isa = PBXBuildFile; fileRef = B10000000000000000000008; };
+		A10000000000000000000009 = {isa = PBXBuildFile; productRef = A20000000000000000000001; };
 		B10000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPracticeApp.swift; sourceTree = "<group>"; };
 		B10000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		B10000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioLibrary.swift; sourceTree = "<group>"; };
@@ -21,7 +22,7 @@
 		B10000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StemPlaybackEngine.swift; sourceTree = "<group>"; };
 		B10000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemucsSeparationService.swift; sourceTree = "<group>"; };
 		C10000000000000000000001 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MusicPracticeApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		D10000000000000000000001 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000001 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000009); runOnlyForDeploymentPostprocessing = 0; };
 		E10000000000000000000001 = {isa = PBXGroup; children = (F10000000000000000000001, F10000000000000000000002, F10000000000000000000003, F10000000000000000000004, E10000000000000000000002); sourceTree = "<group>"; };
 		E10000000000000000000002 = {isa = PBXGroup; children = (C10000000000000000000001); name = Products; sourceTree = "<group>"; };
 		F10000000000000000000001 = {isa = PBXGroup; children = (B10000000000000000000001, B10000000000000000000002); path = App; sourceTree = "<group>"; };
