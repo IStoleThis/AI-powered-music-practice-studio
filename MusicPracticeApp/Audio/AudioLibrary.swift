@@ -7,6 +7,9 @@ final class AudioLibrary: ObservableObject {
     @Published private(set) var songs: [SongProject] = []
     @Published private(set) var currentSong: SongProject?
     @Published private(set) var isPlaying = false
+    @Published private(set) var isStemMixPlaying = false
+    @Published private(set) var availableStems: [InstrumentStem] = []
+    @Published private(set) var mutedStems: Set<InstrumentStem> = []
     @Published private(set) var duration: TimeInterval = 0
     @Published private(set) var currentTime: TimeInterval = 0
     @Published var playbackRate: Float = 1.0 {
@@ -15,6 +18,7 @@ final class AudioLibrary: ObservableObject {
 
     private var player: AVAudioPlayer?
     private var progressTimer: Timer?
+    private let stemEngine = StemPlaybackEngine()
 
     private var songsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -42,22 +46,45 @@ final class AudioLibrary: ObservableObject {
         load(project)
     }
 
+    /// Imports a real, user-supplied stem file and associates it with the selected song.
+    /// This supports testing the stem mixer before the on-device separator is integrated.
+    func importStem(from sourceURL: URL, instrument: InstrumentStem) throws {
+        guard var project = currentSong else {
+            throw NSError(domain: "MusicPractice", code: 1, userInfo: [NSLocalizedDescriptionKey: "Choose a song before adding a stem."])
+        }
+        let hasAccess = sourceURL.startAccessingSecurityScopedResource()
+        defer { if hasAccess { sourceURL.stopAccessingSecurityScopedResource() } }
+        let destination = uniqueDestination(for: "(project.id.uuidString)-(instrument.rawValue)-(sourceURL.lastPathComponent)")
+        try FileManager.default.copyItem(at: sourceURL, to: destination)
+
+        if let previous = project.stems.first(where: { $0.instrument == instrument }) {
+            try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
+            project.stems.removeAll { $0.instrument == instrument }
+        }
+        project.stems.append(StemAsset(instrument: instrument, fileName: destination.lastPathComponent))
+        update(project)
+        try loadStemFiles(for: project)
+    }
+
     func load(_ song: SongProject) {
         stop()
-        let url = songsDirectory.appendingPathComponent(song.fileName)
+        let refreshed = songs.first(where: { $0.id == song.id }) ?? song
+        let url = songsDirectory.appendingPathComponent(refreshed.fileName)
         do {
             let newPlayer = try AVAudioPlayer(contentsOf: url)
             newPlayer.enableRate = true
             newPlayer.prepareToPlay()
             player = newPlayer
-            currentSong = song
+            currentSong = refreshed
             duration = newPlayer.duration
             currentTime = 0
+            try loadStemFiles(for: refreshed)
         } catch {
-            currentSong = nil
+            currentSong = refreshed
             player = nil
             duration = 0
             currentTime = 0
+            availableStems = []
         }
     }
 
@@ -68,6 +95,10 @@ final class AudioLibrary: ObservableObject {
             isPlaying = false
             progressTimer?.invalidate()
         } else {
+            if isStemMixPlaying {
+                stemEngine.pause()
+                isStemMixPlaying = false
+            }
             player.rate = playbackRate
             player.play()
             isPlaying = true
@@ -75,30 +106,101 @@ final class AudioLibrary: ObservableObject {
         }
     }
 
+    func toggleStemMixPlayback() {
+        guard !availableStems.isEmpty else { return }
+        if isStemMixPlaying {
+            stemEngine.pause()
+            isStemMixPlaying = false
+            currentTime = stemEngine.currentTime
+            progressTimer?.invalidate()
+        } else {
+            if player?.isPlaying == true {
+                player?.pause()
+                isPlaying = false
+            }
+            stemEngine.seek(to: currentTime)
+            stemEngine.play()
+            isStemMixPlaying = true
+            startProgressTimer()
+        }
+    }
+
     func stop() {
         player?.stop()
         player?.currentTime = 0
+        stemEngine.stop()
         isPlaying = false
+        isStemMixPlaying = false
         currentTime = 0
         progressTimer?.invalidate()
     }
 
     func seek(to time: TimeInterval) {
-        guard let player else { return }
-        let bounded = min(max(0, time), duration)
-        player.currentTime = bounded
+        let bounded = min(max(0, time), max(duration, stemEngine.duration))
+        if isStemMixPlaying {
+            stemEngine.seek(to: bounded)
+        } else if let player {
+            player.currentTime = bounded
+        }
         currentTime = bounded
+    }
+
+    func setStemVolume(_ volume: Float, for instrument: InstrumentStem) {
+        stemEngine.setVolume(volume, for: instrument)
+    }
+
+    func stemVolume(for instrument: InstrumentStem) -> Float {
+        stemEngine.volume(for: instrument)
+    }
+
+    func setStemMuted(_ muted: Bool, for instrument: InstrumentStem) {
+        stemEngine.setMuted(muted, for: instrument)
+        if muted { mutedStems.insert(instrument) } else { mutedStems.remove(instrument) }
+    }
+
+    func isStemMuted(_ instrument: InstrumentStem) -> Bool {
+        mutedStems.contains(instrument)
+    }
+
+    private func loadStemFiles(for project: SongProject) throws {
+        let urls = Dictionary(uniqueKeysWithValues: project.stems.compactMap { stem -> (InstrumentStem, URL)? in
+            let url = songsDirectory.appendingPathComponent(stem.fileName)
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            return (stem.instrument, url)
+        })
+        try stemEngine.load(stems: urls)
+        availableStems = stemEngine.availableStems
+        mutedStems = []
+        for stem in availableStems { stemEngine.setVolume(1, for: stem) }
+        if !availableStems.isEmpty { duration = max(duration, stemEngine.duration) }
+    }
+
+    private func update(_ project: SongProject) {
+        if let index = songs.firstIndex(where: { $0.id == project.id }) {
+            songs[index] = project
+        }
+        if currentSong?.id == project.id { currentSong = project }
+        saveLibrary()
     }
 
     private func startProgressTimer() {
         progressTimer?.invalidate()
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, let player = self.player else { return }
-                self.currentTime = player.currentTime
-                if !player.isPlaying {
-                    self.isPlaying = false
-                    self.progressTimer?.invalidate()
+                guard let self else { return }
+                if self.isStemMixPlaying {
+                    self.currentTime = self.stemEngine.currentTime
+                    if self.currentTime >= self.stemEngine.duration {
+                        self.stemEngine.stop()
+                        self.isStemMixPlaying = false
+                        self.progressTimer?.invalidate()
+                    }
+                } else if let player = self.player {
+                    self.currentTime = player.currentTime
+                    if !player.isPlaying {
+                        self.isPlaying = false
+                        self.progressTimer?.invalidate()
+                    }
                 }
             }
         }
@@ -111,8 +213,8 @@ final class AudioLibrary: ObservableObject {
         var candidate = songsDirectory.appendingPathComponent(fileName)
         var index = 2
         while FileManager.default.fileExists(atPath: candidate.path) {
-            let suffix = ext.isEmpty ? "" : ".\(ext)"
-            candidate = songsDirectory.appendingPathComponent("\(base) \(index)\(suffix)")
+            let suffix = ext.isEmpty ? "" : ".(ext)"
+            candidate = songsDirectory.appendingPathComponent("(base) (index)(suffix)")
             index += 1
         }
         return candidate
