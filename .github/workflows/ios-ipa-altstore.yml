@@ -59,7 +59,7 @@ jobs:
           mkdir -p build/ipa/Payload
           ditto "$APP" build/ipa/Payload/MusicPracticeApp.app
           ditto -c -k --sequesterRsrc --keepParent build/ipa/Payload "build/MusicPractice-v${APP_VERSION}-build${{ github.run_number }}.ipa"
-          test -s "build/MusicPracticeApp-${APP_VERSION}.ipa"
+          test -s "build/MusicPractice-v${APP_VERSION}-build${{ github.run_number }}.ipa"
 
       - name: Upload IPA build artifact for pull-request testing
         if: ${{ github.event_name == 'pull_request' }}
