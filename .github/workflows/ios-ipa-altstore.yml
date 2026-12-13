@@ -100,7 +100,7 @@ jobs:
             build/altstore-source.json
 
       - name: Show AltStore source URL
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name != 'pull_request' }}
         run: |
           URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/altstore-source.json"
           {
