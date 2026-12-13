@@ -2,6 +2,9 @@ name: Build IPA and publish AltStore source
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
   pull_request:
     branches:
       - main
@@ -58,30 +61,30 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
           mkdir -p build/ipa/Payload
           ditto "$APP" build/ipa/Payload/MusicPracticeApp.app
-          ditto -c -k --sequesterRsrc --keepParent build/ipa/Payload "build/MusicPracticeApp-${APP_VERSION}.ipa"
-          test -s "build/MusicPracticeApp-${APP_VERSION}.ipa"
+          ditto -c -k --sequesterRsrc --keepParent build/ipa/Payload "build/MusicPractice-v${APP_VERSION}-build${{ github.run_number }}.ipa"
+          test -s "build/MusicPractice-v${APP_VERSION}-build${{ github.run_number }}.ipa"
 
       - name: Upload IPA build artifact for pull-request testing
         if: ${{ github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@v4
         with:
-          name: MusicPracticeApp-${{ github.run_number }}.ipa
-          path: build/MusicPracticeApp-1.0.${{ github.run_number }}.ipa
+          name: MusicPractice-v1.0.${{ github.run_number }}-build${{ github.run_number }}.ipa
+          path: build/MusicPractice-v1.0.${{ github.run_number }}-build${{ github.run_number }}.ipa
           if-no-files-found: error
 
       - name: Generate AltStore source metadata from the IPA
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name != 'pull_request' }}
         env:
           RELEASE_TAG: v1.0.${{ github.run_number }}
         run: |
           python3 Scripts/make_altstore_source.py \
-            "build/MusicPracticeApp-1.0.${{ github.run_number }}.ipa" \
+            "build/MusicPractice-v1.0.${{ github.run_number }}-build${{ github.run_number }}.ipa" \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$RELEASE_TAG" \
             --out build/altstore-source.json
 
       - name: Publish IPA and AltStore source
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name != 'pull_request' }}
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -93,11 +96,11 @@ jobs:
           prerelease: false
           make_latest: true
           files: |
-            build/MusicPracticeApp-1.0.${{ github.run_number }}.ipa
+            build/MusicPractice-v1.0.${{ github.run_number }}-build${{ github.run_number }}.ipa
             build/altstore-source.json
 
       - name: Show AltStore source URL
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name != 'pull_request' }}
         run: |
           URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/altstore-source.json"
           {

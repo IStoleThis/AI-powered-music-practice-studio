@@ -8,7 +8,7 @@ Build a local-first music practice studio. The first instrument workflow is guit
 
 1. Library and import — Files picker adapters import user-accessible audio into app-managed project storage.
 2. Audio playback — AVFoundation handles original-song decoding, playback, seeking, and playback rate. StemPlaybackEngine uses AVAudioEngine player nodes for synchronized multi-track playback and per-stem gain/mute.
-3. Source separation — the Demucs Swift package runs HTDemucs v4 on device through Metal. The four-stem model returns vocals, drums, bass and other; the UI only offers stems actually produced. A dedicated guitar stem is not assumed.
+3. Source separation — Apple's Core ML runtime runs HTDemucs v4 locally. The four-stem model returns drums, bass, other and vocals; the UI only offers stems actually produced. Model installation is on-demand and checksum-verified. A dedicated guitar stem is not assumed.
 4. Transcription — isolated audio is converted into timestamped note events with confidence values.
 5. Guitar arrangement — note events are mapped to playable string/fret positions. Multiple valid positions are ranked for beginner-friendly movement.
 6. Notation — MIDI/note events feed a notation renderer and guitar tablature renderer.

@@ -42,20 +42,27 @@ The Demucs code and pretrained weights are described by the cited Core ML conver
 5. Add a separation screen that exposes only stems that were really generated.
 6. Benchmark on iPhone 13 Pro before enabling the model by default.
 
-## Current integration candidate: demucs-swift
+## Current integration candidate: HTDemucs Core ML
 
-The current integration branch uses [SplitFireAI/demucs-swift](https://github.com/SplitFireAI/demucs-swift), a Swift package wrapping HTDemucs v4 through demucs-rs and Metal. The package documents support for iOS 16 and provides asynchronous model download, load, warmup, chunked separation, and progress callbacks. Its default four-stem weights are listed at approximately 84 MB; the fine-tuned variant is substantially larger.
+The app now has a Core ML implementation branch using the MIT-licensed HTDemucs package hosted in the [Core ML model zoo](https://huggingface.co/mlboydaisuke/coreml-zoo). The archive is approximately 79 MB and is downloaded on demand into the app's cache. The app verifies its SHA-256 checksum before extraction and Core ML compilation.
 
-The app downloads the standard four-stem weights on demand into its app cache, decodes the user's local audio with AVFoundation, invokes the package locally, and saves returned stems as WAV files in the song project. No source audio is uploaded by this pipeline.
+The published model contract is:
+- Minimum runtime: iOS 17.
+- Input feature: `mix`, shape `[1, 2, 343980]`, Float32 stereo at 44.1 kHz.
+- Output feature: `sources`, shape `[1, 8, 343980]`, Float32.
+- Source order: drums, bass, other, vocals (two channels per source).
+- Verified compute configuration: CPU-only.
+- Published peak memory estimate: approximately 1 GB.
 
-Licensing must be preserved in any distributed build: demucs-swift is Apache-2.0; its upstream Demucs model/code is MIT. Keep both notices and verify any future model/checkpoint changes independently. The Demucs model package's published API and model list are documented in its repository README.
+The app resamples imported audio to 44.1 kHz stereo, processes 7.8-second windows with 25% overlap-add, and writes four local WAV tracks. It does not upload source audio. The output inventory is exactly vocals, drums, bass, and other; the other track is never relabelled as guitar.
 
-The integration deliberately uses the four-stem model. The package exposes a six-stem option, but it is not selected by default because guitar/piano isolation quality remains uncertain and published mobile implementations have excluded it after poor results. The `other` output must never be relabelled as guitar.
+The model package is MIT-licensed and derives from the MIT-licensed Demucs project. Preserve attribution in distributed builds. ZIPFoundation is used only to unpack the downloaded model archive.
 
-Before release, validate on an iPhone 13 Pro:
-- first-run download completion and cancellation;
-- peak memory while decoding and separating a representative 3–5 minute track;
-- wall-clock separation time and progress responsiveness;
-- thermal behavior across repeated songs;
-- output quality and synchronization in the existing mixer;
-- disk-space handling and recovery from interrupted downloads or separation.
+The simulator build and physical-device behavior are separate gates. The Core ML branch still requires:
+- iPhone 13 Pro first-run download and model compilation.
+- Real-song separation time, peak memory, and thermal measurements.
+- Repeated separation and output playback verification.
+- Validation of audio quality and synchronization in the existing mixer.
+- Recovery from low storage, interrupted download, and model-cache deletion.
+
+The published model card reports roughly 1 GB peak RAM and CPU-only validation. Treat that as a model-provider measurement, not an iPhone 13 Pro benchmark.
