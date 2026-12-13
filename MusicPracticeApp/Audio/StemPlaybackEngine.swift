@@ -57,8 +57,7 @@ final class StemPlaybackEngine: ObservableObject {
             scheduleAll(from: currentTime)
             needsScheduling = false
         }
-        let hostTime = AudioGetCurrentHostTime() + AVAudioTime.hostTime(forSeconds: 0.08)
-        let startTime = AVAudioTime(hostTime: hostTime)
+        let startTime = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: ProcessInfo.processInfo.systemUptime + 0.08))
         players.values.forEach { $0.play(at: startTime) }
         playbackAnchor = currentTime
         uptimeAnchor = ProcessInfo.processInfo.systemUptime
