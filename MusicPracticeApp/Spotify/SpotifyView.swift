@@ -44,7 +44,7 @@ struct SpotifyView: View {
                                 .submitLabel(.search)
                                 .onSubmit { Task { await spotify.searchTracks(query) } }
                             if !query.isEmpty {
-                                Button { query = ""; spotify.searchResults = [] } label: { Image(systemName: "xmark.circle.fill") }
+                                Button { query = ""; spotify.clearSearch() } label: { Image(systemName: "xmark.circle.fill") }
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -93,7 +93,7 @@ struct SpotifyView: View {
             .task {
                 guard spotify.isConnected else { return }
                 do {
-                    try await spotify.loadPlaylists()
+                    try await spotify.loadInitialData()
                 } catch {
                     spotify.statusMessage = error.localizedDescription
                 }
