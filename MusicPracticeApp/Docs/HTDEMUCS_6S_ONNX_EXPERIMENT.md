@@ -49,3 +49,11 @@ Where supported, evaluate ONNX Runtime's Core ML execution provider. Keep a CPU 
 ## Current status
 
 Design/research only. No production inference path has been replaced. Runtime integration, model hash pinning, fixture validation, and physical-device benchmarking remain required.
+
+## Dependency availability check (2026-12-12)
+
+A Microsoft-maintained Swift Package Manager wrapper for ONNX Runtime did exist, but GitHub currently returns 404 for `microsoft/onnxruntime-swift-package-manager` through the repository API. Its latest visible release history is 1.24.2, while ONNX Runtime itself has since released 1.32.0. The wrapper therefore cannot currently be treated as a dependable, current dependency source.
+
+The official ONNX Runtime iOS installation documentation still specifies the `onnxruntime-c` or `onnxruntime-objc` CocoaPod. Its Core ML execution provider is included in the iOS Objective-C package. Do not add the inaccessible SPM wrapper or pin an older package solely because cached search results still describe it. Before integrating a runtime, verify a reachable, reproducible binary distribution and checksum in CI. If that cannot be established, evaluate building a pinned ONNX Runtime iOS package from source in macOS CI with `--use_coreml`, or use a maintained, auditable fork with a verified release artifact.
+
+This is an integration blocker, not a model limitation. No runtime dependency or inference code has been added yet; the production Core ML implementation remains unchanged.
