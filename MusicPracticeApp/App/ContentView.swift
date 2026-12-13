@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @StateObject private var library = AudioLibrary()
+    @StateObject private var separator = DemucsSeparationService()
     @State private var showingImporter = false
     @State private var showingStemImporter = false
     @State private var selectedStemInstrument: InstrumentStem = .guitar
@@ -178,8 +179,27 @@ struct ContentView: View {
             }
             .pickerStyle(.menu)
 
+            Button {
+                Task {
+                    do { try await library.separateCurrentSong(using: separator) }
+                    catch { importError = error.localizedDescription }
+                }
+            } label: {
+                Label(separator.isBusy ? separator.status : "Separate song on this iPhone",
+                      systemImage: separator.isBusy ? "waveform" : "sparkles")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(library.currentSong == nil || separator.isBusy)
+
+            if separator.isBusy {
+                ProgressView(value: separator.progress)
+                Text(separator.status).font(.caption).foregroundStyle(.secondary)
+            } else if separator.progress >= 1 {
+                Text(separator.status).font(.caption).foregroundStyle(.secondary)
+            }
+
             if library.availableStems.isEmpty {
-                Text("No stem files added yet. Import an individual instrument track to test the synchronized mixer. AI separation will be connected in a later milestone.")
+                Text("No stems yet. Run on-device separation or import individual audio tracks. The standard model produces vocals, drums, bass, and other instruments; it does not claim a separate guitar track.")
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
                 ForEach(library.availableStems) { stem in
