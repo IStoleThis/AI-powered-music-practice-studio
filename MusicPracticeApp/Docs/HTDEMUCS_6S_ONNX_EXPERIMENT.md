@@ -48,7 +48,7 @@ Where supported, evaluate ONNX Runtime's Core ML execution provider. Keep a CPU 
 
 ## Current status
 
-Design/research only. No production inference path has been replaced. Runtime integration, model hash pinning, fixture validation, and physical-device benchmarking remain required.
+Implemented on this experiment branch only; the production Core ML path is unchanged. See "Crash fixes" below for the on-device failures found after the first test builds. Physical-device validation of audio quality, memory, and processing time is still required before merging.
 
 ## Dependency availability check (2026-12-12)
 
@@ -74,3 +74,17 @@ The experiment branch now contains a separate six-stem path and a dedicated **Ex
 The reference implementation specifies output order `[drums, bass, other, vocals, guitar, piano]`, input `[1,2,343980]`, output `[1,6,2,343980]`, and the 25% overlap-add algorithm. The first on-device test should use a short song before attempting longer tracks because model loading and peak memory have not yet been measured on iPhone 13 Pro.
 
 Do not merge this experimental path into `main` until the latest CI build passes, a physical-device test confirms the guitar file is audible and distinct, and memory/processing time are acceptable.
+
+## Crash fixes (2026-12-13)
+
+The first test builds failed on iPhone. Causes found and fixed:
+
+1. **Wrong pointer passed to ONNX Runtime (definite bug).** `htd6_run` called `GetTensorShapeElementCount` with the output `OrtValue*` instead of an `OrtTensorTypeAndShapeInfo*`. Xcode only warns about this in C (`ONNXRuntimeBridge.c:91: incompatible pointer types`, visible in the CI log), so the build passed. At runtime ONNX Runtime read unrelated memory as a tensor shape. Run against the official ONNX Runtime 1.28.2 library with a contract-shaped test model, the old bridge rejects every window ("Model output shape was not [1, 6, 2, 343980]"); depending on memory layout it can also fault. The bridge now calls `GetTensorTypeAndShape` first, checks for float32, and releases the info. It compiles cleanly with `-Wall -Wextra -Werror`.
+2. **Memory growth across windows.** One 7.8 s window needs about 1.1 GB on CPU (publisher's measurement). ONNX Runtime's default CPU arena never returns memory and grows in power-of-two regions, and the memory-pattern planner reserves another large block from the second window on. The session now disables the CPU arena and memory pattern, runs sequentially with 2 intra-op threads, and turns off thread spinning.
+3. **Whole song in memory.** Decoding, resampling and copying the full song used up to ~3x its PCM size before inference started. Audio is now decoded and resampled in small pieces, one model window at a time.
+4. **Screen lock during a multi-minute run.** Auto-lock suspended the app while it held ~1 GB, and iOS terminates large suspended apps first. The idle timer is disabled during a run; if the app is sent to the background, the run stops at the next window boundary when background time runs out.
+5. **No graceful limit.** Before loading the model the app checks `os_proc_available_memory()` (needs ~1150 MB free; ~700 MB after loading) and shows a message instead of being terminated.
+
+Diagnostics: each run writes `Documents/Diagnostics/six-stem-run.log` with the device model, RAM, and app memory use (`phys_footprint` and `os_proc_available_memory`) before and after model load and after every window. If iOS ends the app mid-run, the next launch shows the last recorded step with a **Share run log** button. Use these readings to tune the thresholds above.
+
+A Stop button cancels at the next window boundary. The four-stem and six-stem separators can no longer run at the same time.

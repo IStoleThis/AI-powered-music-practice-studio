@@ -10,7 +10,12 @@ extern "C" {
 
 typedef struct HTD6Session HTD6Session;
 
-HTD6Session *htd6_create_session(const char *model_path, char *error, size_t error_capacity);
+/// Version string of the linked ONNX Runtime, for diagnostics.
+const char *htd6_runtime_version(void);
+
+/// Loads the model with low-memory CPU settings. Returns NULL and fills `error` on failure.
+HTD6Session *htd6_create_session(const char *model_path, int intra_op_threads,
+                                 char *error, size_t error_capacity);
 int htd6_run(HTD6Session *session, const float *input, size_t input_count,
              float *output, size_t output_count, char *error, size_t error_capacity);
 void htd6_destroy_session(HTD6Session *session);
