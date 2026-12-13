@@ -18,6 +18,7 @@ final class StemPlaybackEngine: ObservableObject {
     private var playbackAnchor: TimeInterval = 0
     private var uptimeAnchor: TimeInterval = 0
     private var needsScheduling = true
+    private var progressTimer: Timer?
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
@@ -62,6 +63,7 @@ final class StemPlaybackEngine: ObservableObject {
         playbackAnchor = currentTime
         uptimeAnchor = ProcessInfo.processInfo.systemUptime
         isPlaying = true
+        startProgressTimer()
     }
 
     func pause() {
@@ -69,10 +71,12 @@ final class StemPlaybackEngine: ObservableObject {
         currentTime = min(duration, playbackAnchor + ProcessInfo.processInfo.systemUptime - uptimeAnchor)
         players.values.forEach { $0.pause() }
         isPlaying = false
+        progressTimer?.invalidate()
     }
 
     func stop() {
         players.values.forEach { $0.stop() }
+        progressTimer?.invalidate()
         needsScheduling = true
         currentTime = 0
         playbackAnchor = 0
@@ -100,6 +104,22 @@ final class StemPlaybackEngine: ObservableObject {
 
     func volume(for instrument: InstrumentStem) -> Float {
         volumes[instrument] ?? 1
+    }
+
+    private func startProgressTimer() {
+        progressTimer?.invalidate()
+        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isPlaying else { return }
+                self.currentTime = min(
+                    self.duration,
+                    self.playbackAnchor + ProcessInfo.processInfo.systemUptime - self.uptimeAnchor
+                )
+                if self.currentTime >= self.duration {
+                    self.stop()
+                }
+            }
+        }
     }
 
     private func scheduleAll(from time: TimeInterval) {
