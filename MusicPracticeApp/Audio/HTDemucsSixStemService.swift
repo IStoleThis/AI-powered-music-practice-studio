@@ -191,7 +191,7 @@ final class HTDemucsSixStemService: ObservableObject {
             let count = end - start
             input.withUnsafeMutableBufferPointer { buffer in
                 guard let base = buffer.baseAddress else { return }
-                base.initialize(repeating: 0, count: 2 * segmentSamples)
+                base.update(repeating: 0, count: 2 * segmentSamples)
                 for i in 0..<count {
                     base[i] = pcm.left[start + i]
                     base[segmentSamples + i] = pcm.right[start + i]
