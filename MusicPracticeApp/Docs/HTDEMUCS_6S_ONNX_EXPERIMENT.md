@@ -66,7 +66,8 @@ The experiment branch now contains a separate six-stem path and a dedicated **Ex
 - The current pinned model artifact is the 136 MB FP16-weights file at immutable revision `49df9b6989cf2150840ea65b0bef77a2e471b678`; SHA-256 is pinned to `7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869`. The model publisher reports parity with FP32 weights; this halves download/storage size but does not reduce expected runtime memory or latency.
 - A small native C bridge calls the ONNX Runtime C API. It validates input/output element counts and runs the `mix` → `stems` contract.
 - Audio is converted to stereo 44.1 kHz. Inference uses 7.8-second windows with 25% overlap and the model author's linear crossfade method.
-- Only output index 4 (guitar) is written and added to the project. Output index 2 remains `other`; it is never relabelled as guitar.
+- Only output index 4 (guitar) is copied out of the ONNX tensor and written to the project. The native bridge no longer copies all six stems into a second Swift buffer; output index 2 remains `other` and is never relabelled as guitar.
+- Guitar audio is overlap-added and written to the WAV incrementally. The previous full-song interleaved guitar array and full-song overlap-weight array have been removed, reducing app-side peak allocations during inference.
 - The original Core ML separator and its output files remain available as the fallback.
 - The first inference implementation currently uses ONNX Runtime's CPU execution provider. Core ML execution-provider enablement and physical-device performance validation remain follow-up work.
 
