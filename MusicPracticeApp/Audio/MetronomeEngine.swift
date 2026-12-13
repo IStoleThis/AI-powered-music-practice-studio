@@ -60,7 +60,10 @@ final class MetronomeEngine {
         guard isConfigured else { return }
         let source = DispatchSource.makeTimerSource(queue: .main)
         let interval = max(1, 60_000 / max(30, min(240, bpm)))
-        source.schedule(deadline: .now(), repeating: .milliseconds(interval), leeway: .milliseconds(2))
+        // Tempo sliders can emit many updates while being dragged. Starting the
+        // new timer one full beat in the future prevents each update from
+        // scheduling an immediate click and creating a rapid burst.
+        source.schedule(deadline: .now() + .milliseconds(interval), repeating: .milliseconds(interval), leeway: .milliseconds(2))
         source.setEventHandler { [weak self] in
             guard let self, let buffer = self.clickBuffer else { return }
             self.clickPlayer.scheduleBuffer(buffer, at: nil, options: [])
