@@ -110,7 +110,7 @@ final class AudioLibrary: ObservableObject {
         }
 
         update(project)
-        let replacedNames = Set(generated.map(\\.instrument))
+        let replacedNames = Set(generated.map(\.instrument))
         for previous in previousStems where replacedNames.contains(previous.instrument) {
             try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
         }
