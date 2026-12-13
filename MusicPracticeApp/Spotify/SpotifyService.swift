@@ -1,4 +1,6 @@
 import Foundation
+import Combine
+import UIKit
 import AuthenticationServices
 import CryptoKit
 import Security
@@ -78,6 +80,13 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
         } catch {
             statusMessage = error.localizedDescription
         }
+    }
+
+    func clearSearch() { searchResults = [] }
+
+    func loadInitialData() async throws {
+        try await loadAccount()
+        try await loadPlaylists()
     }
 
     func disconnect() {
