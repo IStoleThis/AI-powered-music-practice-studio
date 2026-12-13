@@ -152,7 +152,10 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
         let (data, response) = try await URLSession.shared.data(for: request)
         try Self.validate(response, data: data)
         let token = try JSONDecoder().decode(SpotifyToken.self, from: data)
-        Keychain.save(token.refresh_token, for: tokenKey)
+        guard let refreshToken = token.refresh_token, !refreshToken.isEmpty else {
+            throw SpotifyError.missingRefreshToken
+        }
+        Keychain.save(refreshToken, for: tokenKey)
         isConnected = true
     }
 
@@ -213,13 +216,14 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
 }
 
 private enum SpotifyError: LocalizedError {
-    case invalidAuthorizationURL, couldNotStartSignIn, notConnected, invalidResponse, api(String)
+    case invalidAuthorizationURL, couldNotStartSignIn, notConnected, invalidResponse, missingRefreshToken, api(String)
     var errorDescription: String? {
         switch self {
         case .invalidAuthorizationURL: return "Could not create the Spotify sign-in URL."
         case .couldNotStartSignIn: return "Could not open Spotify sign-in. Please try again."
         case .notConnected: return "Connect your Spotify account first."
         case .invalidResponse: return "Spotify returned an invalid response."
+        case .missingRefreshToken: return "Spotify did not provide a refresh token. Disconnect the account and connect again."
         case .api(let message): return message
         }
     }
