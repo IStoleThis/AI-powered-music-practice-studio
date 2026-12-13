@@ -83,12 +83,19 @@ final class AudioLibrary: ObservableObject {
         guard var project = currentSong else {
             throw NSError(domain: "MusicPractice", code: 2, userInfo: [NSLocalizedDescriptionKey: "Choose a song before separating it."])
         }
+        let originalProject = project
         let sourceURL = songsDirectory.appendingPathComponent(project.fileName)
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+            throw NSError(domain: "MusicPractice", code: 3, userInfo: [NSLocalizedDescriptionKey: "The original audio file is missing. Remove this project and import the song again."])
+        }
         let generated = try await service.separate(
             audioURL: sourceURL,
             projectID: project.id,
             outputDirectory: songsDirectory
         )
+        guard !generated.isEmpty else {
+            throw NSError(domain: "MusicPractice", code: 4, userInfo: [NSLocalizedDescriptionKey: "The separation model did not return any audio tracks."])
+        }
         let previousStems = project.stems
         for asset in generated {
             project.stems.removeAll { $0.instrument == asset.instrument }
@@ -100,9 +107,7 @@ final class AudioLibrary: ObservableObject {
         do {
             try loadStemFiles(for: project)
         } catch {
-            try? stemEngine.load(stems: [:])
-            availableStems = []
-            mutedStems = []
+            try? loadStemFiles(for: originalProject)
             for asset in generated {
                 try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(asset.fileName))
             }
@@ -130,6 +135,7 @@ final class AudioLibrary: ObservableObject {
             throw ImportError.notAFile
         }
 
+        let originalProject = project
         let destination = uniqueDestination(for: "\(project.id.uuidString)-\(instrument.rawValue)-\(sourceURL.lastPathComponent)")
         try FileManager.default.copyItem(at: sourceURL, to: destination)
         do {
@@ -143,7 +149,7 @@ final class AudioLibrary: ObservableObject {
                 try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
             }
         } catch {
-            try? stemEngine.load(stems: [:])
+            try? loadStemFiles(for: originalProject)
             try? FileManager.default.removeItem(at: destination)
             throw error
         }
