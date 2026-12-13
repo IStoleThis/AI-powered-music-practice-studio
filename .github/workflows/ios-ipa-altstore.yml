@@ -1,0 +1,109 @@
+name: Build IPA and publish AltStore source
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+      - feature/on-device-demucs-separation
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-ipa-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Build iOS IPA and publish AltStore source
+    runs-on: macos-26
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: xcodebuild -version
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project MusicPracticeApp/MusicPracticeApp.xcodeproj \
+            -scheme MusicPracticeApp
+
+      - name: Archive for physical iOS devices
+        env:
+          APP_VERSION: 1.0.${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          xcodebuild archive \
+            -project MusicPracticeApp/MusicPracticeApp.xcodeproj \
+            -scheme MusicPracticeApp \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/MusicPracticeApp.xcarchive" \
+            MARKETING_VERSION="$APP_VERSION" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package unsigned IPA for AltStore signing
+        env:
+          APP_VERSION: 1.0.${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          APP="build/MusicPracticeApp.xcarchive/Products/Applications/MusicPracticeApp.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
+          mkdir -p build/ipa/Payload
+          ditto "$APP" build/ipa/Payload/MusicPracticeApp.app
+          ditto -c -k --sequesterRsrc --keepParent build/ipa/Payload "build/MusicPracticeApp-${APP_VERSION}.ipa"
+          test -s "build/MusicPracticeApp-${APP_VERSION}.ipa"
+
+      - name: Upload IPA build artifact for pull-request testing
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: MusicPracticeApp-${{ github.run_number }}.ipa
+          path: build/MusicPracticeApp-1.0.${{ github.run_number }}.ipa
+          if-no-files-found: error
+
+      - name: Generate AltStore source metadata from the IPA
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          RELEASE_TAG: v1.0.${{ github.run_number }}
+        run: |
+          python3 Scripts/make_altstore_source.py \
+            "build/MusicPracticeApp-1.0.${{ github.run_number }}.ipa" \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --out build/altstore-source.json
+
+      - name: Publish IPA and AltStore source
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Music Practice v1.0.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+          make_latest: true
+          files: |
+            build/MusicPracticeApp-1.0.${{ github.run_number }}.ipa
+            build/altstore-source.json
+
+      - name: Show AltStore source URL
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/altstore-source.json"
+          {
+            echo "## AltStore source published"
+            echo
+            echo "Tap the Add to AltStore button in the repository README, or add this source URL manually:"
+            echo
+            echo "`$URL`"
+          } >> "$GITHUB_STEP_SUMMARY"
