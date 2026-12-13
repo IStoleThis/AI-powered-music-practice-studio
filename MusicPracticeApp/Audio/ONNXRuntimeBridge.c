@@ -1,5 +1,5 @@
 #include "ONNXRuntimeBridge.h"
-#include <onnxruntime_c_api.h>
+#include "ONNXRuntimeHeaders/onnxruntime_c_api.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
