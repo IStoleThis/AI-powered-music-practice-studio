@@ -22,6 +22,7 @@ def main():
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"), required=False)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--out", default="altstore-source.json")
+    parser.add_argument("--notes-file", help="Text shown as the version's What's New in AltStore")
     args = parser.parse_args()
 
     if not args.repo or not re.fullmatch(r"[^/]+/[^/]+", args.repo):
@@ -64,45 +65,62 @@ def main():
     website = f"https://github.com/{args.repo}"
     date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     description = (
-        "A local-first iPhone music practice app. Import audio you are authorized to use, "
-        "practice with playback controls and a metronome, and run on-device instrument "
-        "separation. This is an early development build."
+        "Learn songs by ear, one instrument at a time. Import a song you own, split it into "
+        "vocals, drums, bass and other instruments with on-device AI (plus a beta guitar "
+        "model), then slow it down, mute or solo parts, and play along with the built-in "
+        "metronome and an interactive fretboard. Everything runs and stays on your iPhone."
     )
+    notes = "Bug fixes and improvements."
+    if args.notes_file and os.path.exists(args.notes_file):
+        with open(args.notes_file, encoding="utf-8") as notes_file:
+            text = notes_file.read().strip()
+        # Drop merge/attribution trailers and keep AltStore's sheet readable.
+        lines = [line.rstrip() for line in text.splitlines()
+                 if not re.match(r"^(Co-authored-by|Signed-off-by):", line, re.I)]
+        text = "\n".join(lines).strip()
+        if text:
+            notes = text if len(text) <= 1200 else text[:1197].rstrip() + "..."
     version_info = {
         "version": str(version),
         "buildVersion": str(build),
         "date": date,
-        "localizedDescription": "Development build for testing.",
+        "localizedDescription": notes,
         "downloadURL": download_url,
         "size": size,
         "sha256": digest.hexdigest(),
         "minOSVersion": str(min_os),
     }
-    icon_url = "https://placehold.co/512x512/1f264e/ffffff.png?text=Music+Practice"
+    # The icon committed with this exact release (raw files are served per tag).
+    icon_url = (
+        f"https://raw.githubusercontent.com/{args.repo}/{quote(args.tag, safe='')}/"
+        "MusicPracticeApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+    )
     app = {
-        "beta": True,
+        "beta": False,
         "name": "Music Practice",
         "bundleIdentifier": str(bundle_id),
         "developerName": "IStoleThis",
-        "subtitle": "On-device music practice",
+        "subtitle": "Split songs into instruments and play along",
         "localizedDescription": description,
-        "category": "other",
+        "category": "entertainment",
+        "tintColor": "FF7845",
         "iconURL": icon_url,
         "versions": [version_info],
         "appPermissions": {"entitlements": [], "privacy": privacy},
         # Compatibility fields used by older AltStore / SideStore versions.
         "version": str(version),
         "versionDate": date,
-        "versionDescription": "Development build for testing.",
+        "versionDescription": notes,
         "downloadURL": download_url,
         "size": size,
     }
     source = {
-        "name": "Music Practice Builds",
+        "name": "Music Practice",
         "iconURL": icon_url,
+        "tintColor": "FF7845",
         "nsfw": False,
         "identifier": "io.github.istolethis.music-practice",
-        "subtitle": "Development releases",
+        "subtitle": "Every new build of Music Practice",
         "description": description,
         "website": website,
         "apps": [app],
