@@ -167,6 +167,7 @@ final class AudioLibrary: ObservableObject {
         let previousGuitar = project.stems.filter { $0.instrument == .guitar }
         project.stems.removeAll { $0.instrument == .guitar }
         project.stems.append(contentsOf: generated)
+        project.guitarNotes = []
 
         do {
             try loadStemFiles(for: project)
@@ -206,6 +207,7 @@ final class AudioLibrary: ObservableObject {
             let previousStems = project.stems.filter { $0.instrument == instrument }
             project.stems.removeAll { $0.instrument == instrument }
             project.stems.append(StemAsset(instrument: instrument, fileName: destination.lastPathComponent))
+            if instrument == .guitar { project.guitarNotes = [] }
             try loadStemFiles(for: project)
             update(project)
             for previous in previousStems {
