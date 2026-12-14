@@ -27,6 +27,20 @@ final class AudioLibrary: ObservableObject {
         currentSong.map { songsDirectory.appendingPathComponent($0.fileName) }
     }
 
+    /// Returns the app-owned audio file for a stem in the current song.
+    func urlForStem(_ instrument: InstrumentStem) -> URL? {
+        guard let asset = currentSong?.stems.first(where: { $0.instrument == instrument }) else { return nil }
+        let url = songsDirectory.appendingPathComponent(asset.fileName)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// Saves the latest transcription with the song so it survives app relaunches.
+    func saveGuitarNotes(_ notes: [GuitarNoteEvent]) {
+        guard var project = currentSong else { return }
+        project.guitarNotes = notes
+        update(project)
+    }
+
     private var player: AVAudioPlayer?
     private var progressTimer: Timer?
     private let stemEngine = StemPlaybackEngine()
