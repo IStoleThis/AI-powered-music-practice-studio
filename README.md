@@ -27,7 +27,10 @@
 1. On your iPhone, open this page in **Safari** and tap **Add to AltStore** above. AltStore opens and adds the Music Practice source.
 2. In AltStore, open **Browse → Music Practice** and tap **Free** to install it.
 
-Updates show up in AltStore automatically. Every change merged into `main` builds a new version and publishes it to the same source, so you never have to re-add anything. Open AltStore, go to **My Apps**, pull down to refresh, and tap **Update**.
+Every change merged into `main` builds a new version and publishes it to the same source. Open AltStore, go to **My Apps**, pull down to refresh, and tap **Update**.
+
+> [!IMPORTANT]
+> AltStore only offers updates for apps installed **from the source's listing** (step 2). A copy installed from an `.ipa` file, by AltStore or by another sideloader, never gets update prompts. If that's how you installed it, install once from **Browse → Music Practice**. Over an AltStore-installed copy this keeps your songs, and from then on updates appear in **My Apps**.
 
 <details>
 <summary>The button didn't open AltStore?</summary>
@@ -35,9 +38,9 @@ Updates show up in AltStore automatically. Every change merged into `main` build
 - Make sure you opened the page in Safari. Some in-app browsers, including the GitHub app's, block links that open other apps.
 - Or add the source by hand: in AltStore go to **Sources → +** and paste
   `https://github.com/IStoleThis/AI-powered-music-practice-studio/releases/latest/download/altstore-source.json`
-- Or install the latest build directly: download
+- Or install the latest build as a file: download
   [`MusicPractice.ipa`](https://github.com/IStoleThis/AI-powered-music-practice-studio/releases/latest/download/MusicPractice.ipa)
-  in Safari, then share it to AltStore.
+  in Safari and share it to AltStore. A copy installed this way won't receive update prompts (see above).
 
 AltStore signs the app with your Apple ID when it installs it. With a free Apple ID, AltStore needs to refresh the app every 7 days.
 </details>
