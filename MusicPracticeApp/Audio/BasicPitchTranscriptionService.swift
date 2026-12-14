@@ -5,7 +5,7 @@ import Foundation
 /// On-device polyphonic guitar transcription using Spotify Basic Pitch's small ONNX model.
 /// The six-stem separator supplies the isolated guitar WAV; this service never analyzes the mix.
 @MainActor
-final class BasicPitchTranscriptionService: ObservableObject {
+final class BasicPitchTranscriptionService: ObservableObject, GuitarTranscriptionService {
     @Published private(set) var isBusy = false
     @Published private(set) var status = ""
 
@@ -17,7 +17,7 @@ final class BasicPitchTranscriptionService: ObservableObject {
     private static let sampleRate = 22_050.0
     private static let windowSamples = 43_844
     private static let hopSamples = 256
-    private static let windowStride = 33_075
+    private static let windowStride = 33_024
     private static let framesPerWindow = 172
     private static let pitchesPerFrame = 88
     private static let contoursPerFrame = 264
