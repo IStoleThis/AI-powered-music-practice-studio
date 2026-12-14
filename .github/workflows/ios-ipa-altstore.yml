@@ -63,6 +63,8 @@ jobs:
           ditto "$APP" build/ipa/Payload/MusicPracticeApp.app
           ditto -c -k --sequesterRsrc --keepParent build/ipa/Payload "build/MusicPractice-v${APP_VERSION}-build${{ github.run_number }}.ipa"
           test -s "build/MusicPractice-v${APP_VERSION}-build${{ github.run_number }}.ipa"
+          # Stable name so releases/latest/download/MusicPractice.ipa always installs the newest build.
+          cp "build/MusicPractice-v${APP_VERSION}-build${{ github.run_number }}.ipa" build/MusicPractice.ipa
 
       - name: Upload IPA build artifact for pull-request testing
         if: ${{ github.event_name == 'pull_request' }}
@@ -77,10 +79,13 @@ jobs:
         env:
           RELEASE_TAG: v1.0.${{ github.run_number }}
         run: |
+          # The merged commit's message becomes "What's New" in AltStore and the release notes.
+          git log -1 --format=%B > build/release-notes.txt
           python3 Scripts/make_altstore_source.py \
             "build/MusicPractice-v1.0.${{ github.run_number }}-build${{ github.run_number }}.ipa" \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$RELEASE_TAG" \
+            --notes-file build/release-notes.txt \
             --out build/altstore-source.json
 
       - name: Publish IPA and AltStore source
@@ -95,8 +100,10 @@ jobs:
           draft: false
           prerelease: false
           make_latest: true
+          body_path: build/release-notes.txt
           files: |
             build/MusicPractice-v1.0.${{ github.run_number }}-build${{ github.run_number }}.ipa
+            build/MusicPractice.ipa
             build/altstore-source.json
 
       - name: Show AltStore source URL

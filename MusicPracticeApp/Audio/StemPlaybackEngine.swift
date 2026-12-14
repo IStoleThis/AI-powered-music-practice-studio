@@ -12,6 +12,11 @@ final class StemPlaybackEngine: ObservableObject {
     @Published private(set) var currentTime: TimeInterval = 0
 
     private let engine = AVAudioEngine()
+    /// All stems are mixed here, then pass through one time-pitch unit so speed
+    /// changes keep every track in sync and keep the original pitch.
+    private let stemMixer = AVAudioMixerNode()
+    private let timePitch = AVAudioUnitTimePitch()
+    private(set) var rate: Float = 1
     private var players: [InstrumentStem: AVAudioPlayerNode] = [:]
     private var files: [InstrumentStem: AVAudioFile] = [:]
     private var volumes: [InstrumentStem: Float] = [:]
@@ -23,6 +28,27 @@ final class StemPlaybackEngine: ObservableObject {
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        engine.attach(stemMixer)
+        engine.attach(timePitch)
+        let format = engine.mainMixerNode.outputFormat(forBus: 0)
+        let graphFormat = format.sampleRate > 0 ? format : nil
+        engine.connect(stemMixer, to: timePitch, format: graphFormat)
+        engine.connect(timePitch, to: engine.mainMixerNode, format: graphFormat)
+        timePitch.bypass = true
+    }
+
+    /// Playback speed for the stem mix (0.5x-1.5x in the UI); pitch is preserved.
+    func setRate(_ newRate: Float) {
+        let bounded = min(max(newRate, 0.25), 2)
+        if isPlaying {
+            // Re-anchor the clock so the position stays continuous across the change.
+            let now = ProcessInfo.processInfo.systemUptime
+            playbackAnchor = min(duration, playbackAnchor + (now - uptimeAnchor) * Double(rate))
+            uptimeAnchor = now
+        }
+        rate = bounded
+        timePitch.rate = bounded
+        timePitch.bypass = abs(bounded - 1) < 0.001
     }
 
     /// Loads the supplied stem files. Missing stems are allowed; only supplied stems appear.
@@ -40,7 +66,7 @@ final class StemPlaybackEngine: ObservableObject {
             let file = try AVAudioFile(forReading: url)
             let player = AVAudioPlayerNode()
             engine.attach(player)
-            engine.connect(player, to: engine.mainMixerNode, format: file.processingFormat)
+            engine.connect(player, to: stemMixer, format: file.processingFormat)
             files[instrument] = file
             players[instrument] = player
             volumes[instrument] = 1
@@ -71,7 +97,7 @@ final class StemPlaybackEngine: ObservableObject {
 
     func pause() {
         guard isPlaying else { return }
-        currentTime = min(duration, playbackAnchor + ProcessInfo.processInfo.systemUptime - uptimeAnchor)
+        currentTime = min(duration, playbackAnchor + (ProcessInfo.processInfo.systemUptime - uptimeAnchor) * Double(rate))
         players.values.forEach { $0.pause() }
         isPlaying = false
         progressTimer?.invalidate()
@@ -117,7 +143,7 @@ final class StemPlaybackEngine: ObservableObject {
                 guard let self, self.isPlaying else { return }
                 self.currentTime = min(
                     self.duration,
-                    self.playbackAnchor + ProcessInfo.processInfo.systemUptime - self.uptimeAnchor
+                    self.playbackAnchor + (ProcessInfo.processInfo.systemUptime - self.uptimeAnchor) * Double(self.rate)
                 )
                 if self.currentTime >= self.duration {
                     self.players.values.forEach { $0.stop() }

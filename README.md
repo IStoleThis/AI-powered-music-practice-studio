@@ -1,48 +1,91 @@
-# Music Practice
-
-A native SwiftUI iPhone app for learning songs, beginning with guitar practice. The app prioritizes on-device processing and local-first storage.
-
-## Install with AltStore
-
-<p align="left">
-  <a href="https://intradeus.github.io/http-protocol-redirector?r=altstore://source?url=https://github.com/IStoleThis/AI-powered-music-practice-studio/releases/latest/download/altstore-source.json">
-    <img alt="Add Music Practice to AltStore" src="https://img.shields.io/badge/Add%20to-AltStore-2678D8?style=for-the-badge&logo=apple&logoColor=white">
-  </a>
-  &nbsp;
-  <a href="https://github.com/IStoleThis/AI-powered-music-practice-studio/releases/latest/download/altstore-source.json">
-    <img alt="Direct AltStore source URL" src="https://img.shields.io/badge/AltStore-Source%20URL-555555?style=for-the-badge">
-  </a>
+<p align="center">
+  <img src="MusicPracticeApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="128" alt="Music Practice app icon">
 </p>
 
-**Add the source once:** tap **Add to AltStore** above on your iPhone. If the redirect does not open AltStore, copy this source URL and add it in AltStore under **Sources → +**:
+<h1 align="center">Music Practice</h1>
 
-`https://github.com/IStoleThis/AI-powered-music-practice-studio/releases/latest/download/altstore-source.json`
+<p align="center">
+  Learn songs one instrument at a time. Split a song into parts with on-device AI,<br>
+  slow it down, solo the part you're learning, and play along.
+</p>
 
-**Getting the latest build into AltStore:** every update merged into `main` automatically builds a new unsigned iPhone IPA, generates `altstore-source.json` from that exact IPA, and publishes both together as the latest GitHub release. Pull-request builds are test artifacts only; they do not publish a release. A manual **Build IPA and publish AltStore source** workflow run is also available from the Actions tab when needed.
+<p align="center">
+  <a href="https://intradeus.github.io/http-protocol-redirector?r=altstore://source?url=https://github.com/IStoleThis/AI-powered-music-practice-studio/releases/latest/download/altstore-source.json"><img alt="Add to AltStore" src="https://img.shields.io/badge/Add%20to-AltStore-2678D8?style=for-the-badge&logo=apple&logoColor=white"></a>
+  &nbsp;
+  <a href="https://github.com/IStoleThis/AI-powered-music-practice-studio/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/IStoleThis/AI-powered-music-practice-studio?style=for-the-badge&label=Latest&color=FF7845"></a>
+</p>
 
-The source URL above always points to the **latest published release**, so you do not need to change or re-add it when a newer version is published. After a release completes, open AltStore and refresh the source to see the new version.
-The IPA is intentionally unsigned for distribution. AltStore signs it with your Apple ID when you install it; a free Apple ID generally requires refreshing the app every 7 days. The GitHub release and repository must remain public so AltStore can retrieve the source and IPA.
+<p align="center">
+  <img src="MusicPracticeApp/Docs/Screenshots/1-library.jpg" width="200" alt="Library">
+  <img src="MusicPracticeApp/Docs/Screenshots/2-practice.jpg" width="200" alt="Practice: waveform, transport and speed">
+  <img src="MusicPracticeApp/Docs/Screenshots/3-instruments.jpg" width="200" alt="Instrument mixer with mute and solo">
+  <img src="MusicPracticeApp/Docs/Screenshots/4-fretboard.jpg" width="200" alt="Interactive fretboard">
+</p>
 
-## Current app capabilities
+## Install
 
-- Import audio files through the iOS Files picker and store them locally.
-- Play, pause, seek, and adjust playback speed.
-- Run an adjustable audible metronome.
-- Explore a beginner-friendly six-string guitar fretboard.
-- Separate imported audio on-device using the Demucs Swift package and the standard four-stem model (vocals, drums, bass, and other instruments).
+1. On your iPhone, open this page in **Safari** and tap **Add to AltStore** above. AltStore opens and adds the Music Practice source.
+2. In AltStore, open **Browse → Music Practice** and tap **Free** to install it.
 
-The standard four-stem model does not produce a dedicated guitar stem. Guitar transcription from audio, generated tablature, microphone scoring, and section looping are still under development. The app must not display fabricated AI results when a model is unavailable.
+Updates show up in AltStore automatically. Every change merged into `main` builds a new version and publishes it to the same source, so you never have to re-add anything. Open AltStore, go to **My Apps**, pull down to refresh, and tap **Update**.
 
-## Build locally
+<details>
+<summary>The button didn't open AltStore?</summary>
 
-Open `MusicPracticeApp/MusicPracticeApp.xcodeproj` in Xcode, select the `MusicPracticeApp` scheme, choose an iPhone simulator or connected iPhone, then Build and Run.
+- Make sure you opened the page in Safari. Some in-app browsers, including the GitHub app's, block links that open other apps.
+- Or add the source by hand: in AltStore go to **Sources → +** and paste
+  `https://github.com/IStoleThis/AI-powered-music-practice-studio/releases/latest/download/altstore-source.json`
+- Or install the latest build directly: download
+  [`MusicPractice.ipa`](https://github.com/IStoleThis/AI-powered-music-practice-studio/releases/latest/download/MusicPractice.ipa)
+  in Safari, then share it to AltStore.
 
-The project targets iOS 16.0+. On-device separation downloads the model on demand and runs locally; the first model download requires an internet connection.
+AltStore signs the app with your Apple ID when it installs it. With a free Apple ID, AltStore needs to refresh the app every 7 days.
+</details>
+
+## What it does
+
+**Split a song into instruments.** An on-device AI model separates any song you import into vocals, drums, bass and other instruments. A larger beta model can also pull out a dedicated guitar track. Nothing is uploaded; it all runs on your iPhone.
+
+**Practice the part you're learning.**
+- Play the full song or your own mix of the separated tracks
+- Mute or solo any instrument and set its level
+- Slow down to 0.5× or speed up to 1.5×, and the pitch stays the same
+- Scrub on the song's real waveform and skip back or forward 5 seconds
+
+**Keep time.** A metronome with beat lights, tempo names and tap tempo.
+
+**Learn the fretboard.** Tap any string and fret to see the note, which finger to use, and hear it. Turn on *Show every note* to see the whole neck.
+
+**Find songs to learn.** Connect Spotify to browse your playlists and liked songs for ideas, then import audio you own to practice it.
+
+## Coming next
+
+- Note detection on the guitar track, turned into tabs and finger positions
+- Sheet music for each instrument
+- Looping a section, with a restart point you choose
+- Listening through the microphone to check your timing and notes
+- Lyrics that scroll with the vocals
+
+## Privacy
+
+Songs, separated tracks and settings stay in the app's own storage on your iPhone. The AI models are downloaded once, verified against a pinned checksum, and run locally. Spotify is used only after you connect it, through Spotify's own sign-in page.
+
+## Building from source
+
+Every push is built by GitHub Actions on macOS, so no Mac is needed to work on the app:
+
+- **Build IPA and publish AltStore source** archives the app for iPhone. On `main` it publishes a GitHub release with the IPA and `altstore-source.json`. On pull requests the IPA is a test artifact only.
+- **Music Practice iOS Build** compiles the app for the iOS Simulator.
+- **UI screenshots** runs on `ui/**` branches. It launches the app in an iPhone simulator with built-in demo songs and captures every screen.
+
+With a Mac: open `MusicPracticeApp/MusicPracticeApp.xcodeproj`, select the `MusicPracticeApp` scheme and run. The app targets iOS 16 and later.
 
 ## Project structure
 
-- `MusicPracticeApp/App/`: SwiftUI entry point and screens.
-- `MusicPracticeApp/Audio/`: audio import, playback, stem separation, and metronome.
-- `MusicPracticeApp/Guitar/`: fretboard and guitar tablature position utilities.
-- `MusicPracticeApp/Models/`: song and stem domain models.
-- `Docs/`: architecture and implementation roadmap.
+- `MusicPracticeApp/App/` – app entry, design system (`Theme.swift`), Library and Practice screens
+- `MusicPracticeApp/Audio/` – import, playback, stem separation (Core ML and ONNX), waveform, metronome
+- `MusicPracticeApp/Guitar/` – interactive fretboard and note player
+- `MusicPracticeApp/Spotify/` – Spotify sign-in and discovery
+- `MusicPracticeApp/Models/` – song and stem models
+- `MusicPracticeApp/Docs/` – architecture notes and model evaluations
+- `Scripts/make_altstore_source.py` – builds the AltStore source from the finished IPA
