@@ -71,8 +71,8 @@ jobs:
           shoot 02-practice -screenshotTab practice
           shoot 03-practice-mixer -screenshotTab practice -screenshotScroll mixer
           shoot 04-practice-separation -screenshotTab practice -screenshotScroll separation
-          shoot 05-practice-metronome -screenshotTab practice -screenshotScroll metronome
-          shoot 06-fretboard -screenshotTab guitar
+          shoot 05-fretboard -screenshotTab guitar
+          shoot 06-fretboard-all-notes -screenshotTab guitar -screenshotAllNotes YES
           shoot 07-discover -screenshotTab spotify
           shoot 08-library-empty -screenshotTab library -screenshotEmpty YES
           shoot 09-practice-empty -screenshotTab practice -screenshotEmpty YES

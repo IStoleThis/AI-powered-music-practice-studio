@@ -39,7 +39,7 @@ struct ContentView: View {
             .tag(DemoContent.Tab.practice.rawValue)
 
             GuitarFretboardView()
-                .tabItem { Label("Fretboard", systemImage: "guitars.fill") }
+                .tabItem { Label("Fretboard", image: "TabFretboard") }
                 .tag(DemoContent.Tab.guitar.rawValue)
 
             SpotifyView()
@@ -68,6 +68,7 @@ struct ContentView: View {
         .onAppear {
             if DemoContent.isActive, !DemoContent.showsEmptyLibrary, let first = library.songs.first {
                 try? library.load(first)
+                library.seek(to: library.duration * 0.36)
             }
         }
     }

@@ -14,7 +14,7 @@ struct GuitarFretboardView: View {
     private static let fretCount = 12
 
     @State private var selection = Position(string: 1, fret: 3)   // C on the A string
-    @State private var showAllNotes = false
+    @State private var showAllNotes = DemoContent.flag("screenshotAllNotes")
     @State private var playsNotes = true
     @StateObject private var notePlayer = NotePlayer()
 

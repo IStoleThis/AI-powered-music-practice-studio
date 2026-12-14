@@ -31,6 +31,10 @@ enum DemoContent {
         }
     }
 
+    static func flag(_ key: String) -> Bool {
+        isActive && UserDefaults.standard.bool(forKey: key)
+    }
+
     /// Practice-screen section to scroll to: "mixer", "separation" or "metronome".
     static var scrollTarget: String? {
         isActive ? UserDefaults.standard.string(forKey: "screenshotScroll") : nil
@@ -107,7 +111,18 @@ enum DemoContent {
             let beat = t.truncatingRemainder(dividingBy: 0.5) / 0.5
             let envelope: Double
             switch shape {
-            case .song: envelope = 0.35 + 0.45 * abs(sin(t * 0.55)) + 0.2 * (1 - beat)
+            case .song:
+                let progress = t / seconds
+                let section: Double
+                switch progress {
+                case ..<0.12: section = 0.25 + 2.5 * progress
+                case ..<0.40: section = 0.55
+                case ..<0.62: section = 0.95
+                case ..<0.70: section = 0.35
+                case ..<0.88: section = 1.0
+                default: section = max(0.1, 1.0 - (progress - 0.88) * 7)
+                }
+                envelope = section * (0.75 + 0.25 * (1 - beat)) * (0.85 + 0.15 * sin(t * 2.3))
             case .phrases: envelope = max(0, sin(t * 0.9)) * (0.6 + 0.4 * sin(t * 3.1))
             case .strums: envelope = pow(1 - t.truncatingRemainder(dividingBy: 1.0), 2) * 0.9
             case .pulse: envelope = 0.5 + 0.4 * (1 - beat)

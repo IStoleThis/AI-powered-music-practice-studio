@@ -344,3 +344,111 @@ enum TimeFormat {
         return "\(seconds / 60):\(String(format: "%02d", seconds % 60))"
     }
 }
+
+// MARK: - Instrument glyphs
+
+/// Instrument icon: custom drawings for guitar (pick), bass (bass clef) and drums,
+/// SF Symbols for the rest.
+struct InstrumentIcon: View {
+    let stem: InstrumentStem
+    var size: CGFloat = 16
+    var color: Color?
+
+    var body: some View {
+        let tint = color ?? stem.color
+        switch stem {
+        case .guitar:
+            PickShape()
+                .fill(tint)
+                .frame(width: size * 0.86, height: size)
+        case .bass:
+            BassClefGlyph(color: tint)
+                .frame(width: size * 1.1, height: size)
+        case .drums:
+            DrumGlyph(color: tint, lineWidth: max(1.4, size * 0.09))
+                .frame(width: size * 1.1, height: size)
+        default:
+            Image(systemName: stem.symbol)
+                .font(.system(size: size * 0.95, weight: .semibold))
+                .foregroundStyle(tint)
+        }
+    }
+}
+
+/// Guitar pick outline, matching the app icon.
+struct PickShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width, h = rect.height
+        let cx = rect.midX
+        let top = rect.minY + h * 0.04
+        let tip = rect.maxY
+        let left = rect.minX, right = rect.maxX
+        var path = Path()
+        path.move(to: CGPoint(x: cx, y: top))
+        path.addCurve(to: CGPoint(x: right, y: top + h * 0.26),
+                      control1: CGPoint(x: cx + w * 0.34, y: top), control2: CGPoint(x: right, y: top + h * 0.04))
+        path.addCurve(to: CGPoint(x: cx, y: tip),
+                      control1: CGPoint(x: right, y: top + h * 0.56), control2: CGPoint(x: cx + w * 0.14, y: tip))
+        path.addCurve(to: CGPoint(x: left, y: top + h * 0.26),
+                      control1: CGPoint(x: cx - w * 0.14, y: tip), control2: CGPoint(x: left, y: top + h * 0.56))
+        path.addCurve(to: CGPoint(x: cx, y: top),
+                      control1: CGPoint(x: left, y: top + h * 0.04), control2: CGPoint(x: cx - w * 0.34, y: top))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Simplified bass (F) clef.
+struct BassClefGlyph: View {
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geometry in
+            let w = geometry.size.width, h = geometry.size.height
+            ZStack {
+                Path { path in
+                    path.move(to: CGPoint(x: 0.20 * w, y: 0.30 * h))
+                    path.addCurve(to: CGPoint(x: 0.66 * w, y: 0.40 * h),
+                                  control1: CGPoint(x: 0.30 * w, y: 0.02 * h), control2: CGPoint(x: 0.70 * w, y: 0.06 * h))
+                    path.addCurve(to: CGPoint(x: 0.14 * w, y: 0.94 * h),
+                                  control1: CGPoint(x: 0.62 * w, y: 0.70 * h), control2: CGPoint(x: 0.40 * w, y: 0.86 * h))
+                }
+                .stroke(color, style: StrokeStyle(lineWidth: max(1.4, h * 0.10), lineCap: .round))
+                Path { path in
+                    let r = 0.105 * h
+                    path.addEllipse(in: CGRect(x: 0.25 * w - r, y: 0.36 * h - r, width: 2 * r, height: 2 * r))
+                    let d = 0.07 * h
+                    path.addEllipse(in: CGRect(x: 0.87 * w - d, y: 0.25 * h - d, width: 2 * d, height: 2 * d))
+                    path.addEllipse(in: CGRect(x: 0.87 * w - d, y: 0.53 * h - d, width: 2 * d, height: 2 * d))
+                }
+                .fill(color)
+            }
+        }
+    }
+}
+
+/// Snare drum with two sticks.
+struct DrumGlyph: View {
+    let color: Color
+    var lineWidth: CGFloat = 2
+
+    var body: some View {
+        GeometryReader { geometry in
+            let w = geometry.size.width, h = geometry.size.height
+            Path { path in
+                path.addEllipse(in: CGRect(x: 0.08 * w, y: 0.33 * h, width: 0.84 * w, height: 0.30 * h))
+                path.move(to: CGPoint(x: 0.08 * w, y: 0.48 * h))
+                path.addLine(to: CGPoint(x: 0.08 * w, y: 0.80 * h))
+                path.move(to: CGPoint(x: 0.92 * w, y: 0.48 * h))
+                path.addLine(to: CGPoint(x: 0.92 * w, y: 0.80 * h))
+                path.move(to: CGPoint(x: 0.08 * w, y: 0.80 * h))
+                path.addQuadCurve(to: CGPoint(x: 0.92 * w, y: 0.80 * h), control: CGPoint(x: 0.5 * w, y: 1.08 * h))
+                path.move(to: CGPoint(x: 0.22 * w, y: 0.04 * h))
+                path.addLine(to: CGPoint(x: 0.46 * w, y: 0.36 * h))
+                path.move(to: CGPoint(x: 0.80 * w, y: 0.04 * h))
+                path.addLine(to: CGPoint(x: 0.56 * w, y: 0.36 * h))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+        }
+    }
+}

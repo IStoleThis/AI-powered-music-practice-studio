@@ -233,7 +233,7 @@ struct PracticeView: View {
     }
 
     private func speedLabel(_ value: Float) -> String {
-        value == 1 ? "1×" : String(format: value == 0.75 ? "%.2f×" : "%.1f×", value)
+        String(format: "%g×", value)
     }
 
     // MARK: - Instruments
@@ -244,11 +244,7 @@ struct PracticeView: View {
                 Menu {
                     Section("Add your own track") {
                         ForEach(InstrumentStem.allCases) { stem in
-                            Button {
-                                onImportStem(stem)
-                            } label: {
-                                Label(stem.title, systemImage: stem.symbol)
-                            }
+                            Button(stem.title) { onImportStem(stem) }
                         }
                     }
                 } label: {
@@ -331,13 +327,28 @@ struct PracticeView: View {
                 }
             }
 
+            HStack(spacing: 8) {
+                ForEach([InstrumentStem.vocals, .drums, .bass, .other]) { stem in
+                    VStack(spacing: 6) {
+                        InstrumentIcon(stem: stem, size: 15)
+                            .frame(height: 18)
+                        Text(stem.title)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(stem.color.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+
             Button {
                 Task {
                     do { try await library.separateCurrentSong(using: separator) }
                     catch { errorMessage = error.localizedDescription }
                 }
             } label: {
-                Label(separator.isBusy ? "Separating…" : "Vocals, drums, bass & other",
+                Label(separator.isBusy ? "Separating…" : (library.availableStems.isEmpty ? "Split into 4 tracks" : "Split again"),
                       systemImage: separator.isBusy ? "hourglass" : "sparkles")
             }
             .buttonStyle(GradientButtonStyle())
@@ -382,9 +393,7 @@ struct PracticeView: View {
         }
 
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "guitars.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(InstrumentStem.guitar.color)
+            InstrumentIcon(stem: .guitar, size: 17)
                 .frame(width: 36, height: 36)
                 .background(InstrumentStem.guitar.color.opacity(0.15), in: Circle())
             VStack(alignment: .leading, spacing: 3) {
@@ -407,8 +416,15 @@ struct PracticeView: View {
                 catch { errorMessage = error.localizedDescription }
             }
         } label: {
-            Label(sixStemSeparator.isBusy ? "Isolating guitar…" : "Isolate guitar track",
-                  systemImage: sixStemSeparator.isBusy ? "hourglass" : "guitars")
+            Label {
+                Text(sixStemSeparator.isBusy ? "Isolating guitar…" : "Isolate guitar track")
+            } icon: {
+                if sixStemSeparator.isBusy {
+                    Image(systemName: "hourglass")
+                } else {
+                    PickShape().frame(width: 14, height: 16)
+                }
+            }
         }
         .buttonStyle(GlassButtonStyle())
         .disabled(sixStemSeparator.isBusy || separator.isBusy)
@@ -609,9 +625,7 @@ struct StemTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: stem.symbol)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(stem.color)
+                InstrumentIcon(stem: stem, size: 15)
                     .frame(width: 32, height: 32)
                     .background(stem.color.opacity(0.18), in: Circle())
                 Text(stem.title)
