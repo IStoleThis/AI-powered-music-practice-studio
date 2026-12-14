@@ -15,7 +15,12 @@
   <a href="https://github.com/IStoleThis/AI-powered-music-practice-studio/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/IStoleThis/AI-powered-music-practice-studio?style=for-the-badge&label=Latest&color=FF7845"></a>
 </p>
 
-<!-- SCREENSHOTS -->
+<p align="center">
+  <img src="MusicPracticeApp/Docs/Screenshots/1-library.jpg" width="200" alt="Library">
+  <img src="MusicPracticeApp/Docs/Screenshots/2-practice.jpg" width="200" alt="Practice: waveform, transport and speed">
+  <img src="MusicPracticeApp/Docs/Screenshots/3-instruments.jpg" width="200" alt="Instrument mixer with mute and solo">
+  <img src="MusicPracticeApp/Docs/Screenshots/4-fretboard.jpg" width="200" alt="Interactive fretboard">
+</p>
 
 ## Install
 
