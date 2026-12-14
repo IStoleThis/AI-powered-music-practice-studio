@@ -22,17 +22,19 @@ struct SongProject: Identifiable, Codable, Equatable {
     var fileName: String
     var importedAt: Date
     var stems: [StemAsset]
+    var guitarNotes: [GuitarNoteEvent]
 
-    init(id: UUID = UUID(), title: String, fileName: String, importedAt: Date = .now, stems: [StemAsset] = []) {
+    init(id: UUID = UUID(), title: String, fileName: String, importedAt: Date = .now, stems: [StemAsset] = [], guitarNotes: [GuitarNoteEvent] = []) {
         self.id = id
         self.title = title
         self.fileName = fileName
         self.importedAt = importedAt
         self.stems = stems
+        self.guitarNotes = guitarNotes
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, fileName, importedAt, stems
+        case id, title, fileName, importedAt, stems, guitarNotes
     }
 
     init(from decoder: Decoder) throws {
@@ -42,6 +44,7 @@ struct SongProject: Identifiable, Codable, Equatable {
         fileName = try values.decode(String.self, forKey: .fileName)
         importedAt = try values.decode(Date.self, forKey: .importedAt)
         stems = try values.decodeIfPresent([StemAsset].self, forKey: .stems) ?? []
+        guitarNotes = try values.decodeIfPresent([GuitarNoteEvent].self, forKey: .guitarNotes) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -51,6 +54,7 @@ struct SongProject: Identifiable, Codable, Equatable {
         try values.encode(fileName, forKey: .fileName)
         try values.encode(importedAt, forKey: .importedAt)
         try values.encode(stems, forKey: .stems)
+        try values.encode(guitarNotes, forKey: .guitarNotes)
     }
 }
 
