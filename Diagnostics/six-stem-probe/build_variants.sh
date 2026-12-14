@@ -17,12 +17,11 @@ variant() {
   echo "PROBE built $name: $(grep -o -E 'GraphOptimizationLevel\(options, [A-Z_]+\)|AddSessionConfigEntry\(options, "[^"]+", "[^"]*"\)' "build/$name/ONNXRuntimeBridge.c" | tr '\n' ' ')"
 }
 
-# sed expression that adds one more session config entry after the app's existing one.
-extra() {
-  echo "/session.intra_op.allow_spinning/a\\    if (!check_status(api, api->AddSessionConfigEntry(options, \"$1\", \"$2\"), error, error_capacity)) goto fail;"
-}
-
-variant all
-variant none 's/SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL)/SetSessionGraphOptimizationLevel(options, ORT_DISABLE_ALL)/'
-variant nofold "$(extra optimization.disable_specified_optimizers ConstantFolding)"
-variant fold1mb "$(extra optimization.constant_folding_max_output_size_in_bytes 1048576)"
+# The app's bridge exactly as shipped, and the same bridge with every graph optimization
+# turned on (the setting that made loading peak at ~5.3 GB) as the output reference.
+# Disabling only ConstantFolding ("optimization.disable_specified_optimizers") or capping it
+# ("optimization.constant_folding_max_output_size_in_bytes") aborts ONNX Runtime 1.28.2 on
+# this model with an out-of-bounds assertion, so those variants are not built any more.
+variant app
+variant optimized 's/SetSessionGraphOptimizationLevel(options, ORT_DISABLE_ALL)/SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL)/'
+grep -q 'SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL)' build/optimized/ONNXRuntimeBridge.c

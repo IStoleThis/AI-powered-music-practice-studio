@@ -2,7 +2,8 @@ name: Six-stem model probe (diagnostics)
 
 # Loads the real htdemucs_6s model through the app's own ONNXRuntimeBridge.c with the same
 # ONNX Runtime version the app links (1.28.2) on Linux arm64, with iOS-sized (512 KB) thread
-# stacks, and compares memory, speed and output across session-option variants.
+# stacks, and compares memory, speed and output with the fully optimized graph.
+# Run it from the Actions tab (or push to a diag/ branch) after changing the model or runtime.
 on:
   push:
     branches: ['diag/**']
@@ -33,15 +34,15 @@ jobs:
           python3 -m pip install --quiet --break-system-packages onnxruntime==1.28.0 librosa
           python3 Diagnostics/six-stem-probe/make_window.py window.raw
 
-      - name: Run each variant (512 KB stacks for every thread, as on iOS)
+      - name: Run the app's settings (4 windows) and the optimized reference (1 window), 512 KB stacks
         run: |
-          for v in all none nofold fold1mb; do
-            echo "PROBE == $v"
-            bash -c "ulimit -s 512; exec ./build/probe-$v model.onnx 2 512 2 window.raw guitar-$v.raw" || echo "PROBE exit $? ($v)"
-          done
+          echo "PROBE == app"
+          bash -c "ulimit -s 512; exec ./build/probe-app model.onnx 4 512 2 window.raw guitar-app.raw" || echo "PROBE exit $? (app)"
+          echo "PROBE == optimized"
+          bash -c "ulimit -s 512; exec ./build/probe-optimized model.onnx 1 512 2 window.raw guitar-optimized.raw" || echo "PROBE exit $? (optimized)"
 
-      - name: Compare guitar outputs with the current app settings
-        run: python3 Diagnostics/six-stem-probe/compare.py window.raw all=guitar-all.raw none=guitar-none.raw nofold=guitar-nofold.raw fold1mb=guitar-fold1mb.raw
+      - name: Compare the app's guitar output with the optimized graph
+        run: python3 Diagnostics/six-stem-probe/compare.py window.raw optimized=guitar-optimized.raw app=guitar-app.raw
 
       - name: All six stems, unoptimized (Python ONNX Runtime)
-        run: python3 Diagnostics/six-stem-probe/stems_check.py model.onnx window.raw guitar-none.raw
+        run: python3 Diagnostics/six-stem-probe/stems_check.py model.onnx window.raw guitar-app.raw

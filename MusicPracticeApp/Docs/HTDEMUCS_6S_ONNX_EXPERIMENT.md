@@ -83,8 +83,21 @@ The first test builds failed on iPhone. Causes found and fixed:
 2. **Memory growth across windows.** One 7.8 s window needs about 1.1 GB on CPU (publisher's measurement). ONNX Runtime's default CPU arena never returns memory and grows in power-of-two regions, and the memory-pattern planner reserves another large block from the second window on. The session now disables the CPU arena and memory pattern, runs sequentially with 2 intra-op threads, and turns off thread spinning.
 3. **Whole song in memory.** Decoding, resampling and copying the full song used up to ~3x its PCM size before inference started. Audio is now decoded and resampled in small pieces, one model window at a time.
 4. **Screen lock during a multi-minute run.** Auto-lock suspended the app while it held ~1 GB, and iOS terminates large suspended apps first. The idle timer is disabled during a run; if the app is sent to the background, the run stops at the next window boundary when background time runs out.
-5. **No graceful limit.** Before loading the model the app checks `os_proc_available_memory()` (needs ~1150 MB free; ~700 MB after loading) and shows a message instead of being terminated.
+5. **No graceful limit.** Before loading the model the app checks `os_proc_available_memory()` (needs ~1150 MB free, and ~850 MB before every window; see 2026-12-14 below) and shows a message instead of being terminated.
 
 Diagnostics: each run writes `Documents/Diagnostics/six-stem-run.log` with the device model, RAM, and app memory use (`phys_footprint` and `os_proc_available_memory`) before and after model load and after every window. If iOS ends the app mid-run, the next launch shows the last recorded step with a **Share run log** button. Use these readings to tune the thresholds above.
 
 A Stop button cancels at the next window boundary. The four-stem and six-stem separators can no longer run at the same time.
+
+## Model-load crash (2026-12-14)
+
+The first run log from an iPhone 13 Pro (iOS 26.7.3, 3 GB available to the app) ended at "before model load": iOS terminated the app while ONNX Runtime was creating the session. `Diagnostics/six-stem-probe` reproduces this off-device. A GitHub Actions job loads the real model through the app's own `ONNXRuntimeBridge.c`, linked against the official ONNX Runtime 1.28.2 arm64 library, with 512 KB thread stacks as on iOS, and runs a 7.8 s window of real music:
+
+| Session options | Load | Peak memory | Per window |
+|---|---|---|---|
+| `ORT_ENABLE_ALL` (before) | 4.9 s | 5.9 GB (5.3 GB during load) | 5.8 s |
+| `ORT_DISABLE_ALL` (now) | 8.3 s | ~1 GB (250 MB during load) | 7.2 s |
+
+The exported graph has 24,819 nodes, including 11,654 `Constant` nodes that feed Shape/Range/Expand/ScatterND chains. Constant folding, which every optimization level includes, materializes those chains into gigabytes of new initializers. With optimizations off, the guitar output matches the optimized graph (max difference 1e-6), stem 4 is confirmed as guitar, and the six stems add back up to the mix within 7 %. Two alternatives were also tried: disabling only `ConstantFolding` (`optimization.disable_specified_optimizers`) and capping its output size (`optimization.constant_folding_max_output_size_in_bytes`). Both trip an out-of-bounds assertion inside ONNX Runtime 1.28.2, so they are not used.
+
+The free-memory check now runs before every window, not only after loading. Each window needs ~850 MB free. The run log also records the app version and a memory reading every 2 s while the model loads.
