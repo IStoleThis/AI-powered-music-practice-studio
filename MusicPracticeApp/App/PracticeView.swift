@@ -359,7 +359,7 @@ struct PracticeView: View {
                       systemImage: separator.isBusy ? "hourglass" : "sparkles")
             }
             .buttonStyle(GradientButtonStyle())
-            .disabled(separator.isBusy || sixStemSeparator.isBusy)
+            .disabled(separator.isBusy || sixStemSeparator.isBusy || guitarTranscriber.isBusy)
 
             if separator.isBusy {
                 progressRow(value: separator.progress, status: separator.status)
@@ -434,7 +434,7 @@ struct PracticeView: View {
             }
         }
         .buttonStyle(GlassButtonStyle())
-        .disabled(sixStemSeparator.isBusy || separator.isBusy)
+        .disabled(sixStemSeparator.isBusy || separator.isBusy || guitarTranscriber.isBusy)
 
         if sixStemSeparator.isBusy {
             progressRow(value: sixStemSeparator.progress, status: sixStemSeparator.status) {
