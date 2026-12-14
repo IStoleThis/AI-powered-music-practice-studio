@@ -12,14 +12,18 @@ struct ContentView: View {
     @StateObject private var separator = DemucsSeparationService()
     @StateObject private var sixStemSeparator = HTDemucsSixStemService()
     @State private var selectedTab = DemoContent.initialTab.rawValue
-    @State private var importRequest: ImportRequest?
+    @State private var showingImporter = false
+    /// What the open Files picker is importing. Kept apart from `showingImporter` and never
+    /// cleared on dismissal: SwiftUI sets `isPresented` back to false *before* it calls
+    /// `onCompletion`, so anything reset on dismissal is already gone when the file arrives.
+    @State private var pendingImport: ImportRequest = .song
     @State private var errorMessage: String?
 
     var body: some View {
         TabView(selection: $selectedTab) {
             LibraryView(
                 library: library,
-                onImport: { importRequest = .song },
+                onImport: { requestImport(.song) },
                 onOpen: open,
                 onContinue: { selectedTab = DemoContent.Tab.practice.rawValue }
             )
@@ -32,8 +36,8 @@ struct ContentView: View {
                 sixStemSeparator: sixStemSeparator,
                 selectedTab: $selectedTab,
                 errorMessage: $errorMessage,
-                onImport: { importRequest = .song },
-                onImportStem: { importRequest = .stem($0) }
+                onImport: { requestImport(.song) },
+                onImportStem: { requestImport(.stem($0)) }
             )
             .tabItem { Label("Practice", systemImage: "play.circle.fill") }
             .tag(DemoContent.Tab.practice.rawValue)
@@ -48,14 +52,11 @@ struct ContentView: View {
         }
         .tint(Theme.accent)
         .fileImporter(
-            isPresented: Binding(get: { importRequest != nil },
-                                 set: { if !$0 { importRequest = nil } }),
+            isPresented: $showingImporter,
             allowedContentTypes: [.audio, .mp3, .wav, .mpeg4Audio, .aiff],
             allowsMultipleSelection: false
         ) { result in
-            let request = importRequest
-            importRequest = nil
-            handleImport(result, for: request)
+            handleImport(result, for: pendingImport)
         }
         .alert("Something went wrong", isPresented: Binding(
             get: { errorMessage != nil },
@@ -85,10 +86,15 @@ struct ContentView: View {
         }
     }
 
-    private func handleImport(_ result: Result<[URL], Error>, for request: ImportRequest?) {
+    private func requestImport(_ request: ImportRequest) {
+        pendingImport = request
+        showingImporter = true
+    }
+
+    private func handleImport(_ result: Result<[URL], Error>, for request: ImportRequest) {
         switch result {
         case .success(let urls):
-            guard let url = urls.first, let request else { return }
+            guard let url = urls.first else { return }
             do {
                 switch request {
                 case .song:
