@@ -31,7 +31,7 @@ enum GuitarTabArranger {
         StringTuning(stringNumber: 1, openMIDIPitch: 64)  // E4
     ]
 
-    static func arrange(_ events: [GuitarNoteEvent], maximumFret: Int = 15) -> [TablatureNote] {
+    static func arrange(_ events: [GuitarNoteEvent], maximumFret: Int = 24) -> [TablatureNote] {
         let ordered = events.sorted {
             if $0.startTime == $1.startTime { return $0.midiPitch < $1.midiPitch }
             return $0.startTime < $1.startTime
