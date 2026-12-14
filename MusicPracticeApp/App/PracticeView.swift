@@ -72,6 +72,9 @@ struct PracticeView: View {
             if stems.isEmpty { source = .fullSong }
             else if !library.isAnythingPlaying { source = .stems }
         }
+        .onChange(of: library.currentSong?.guitarNotes) { notes in
+            guitarNotes = notes ?? []
+        }
         .onChange(of: source) { newSource in switchSource(to: newSource) }
         .onChange(of: bpm) { newValue in metronome.bpm = newValue }
         .onAppear {
