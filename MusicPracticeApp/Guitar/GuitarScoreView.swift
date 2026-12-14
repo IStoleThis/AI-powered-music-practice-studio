@@ -107,12 +107,12 @@ struct GuitarScoreView: View {
                             .foregroundColor(Theme.accent)
                         context.draw(text, at: CGPoint(x: x, y: y))
                     }
-                    if isPlaying {
+                    {
                         let cursorX = CGFloat(currentTime * 92 + 78)
                         var cursor = Path()
                         cursor.move(to: CGPoint(x: cursorX, y: 30))
                         cursor.addLine(to: CGPoint(x: cursorX, y: 145))
-                        context.stroke(cursor, with: .color(Theme.accent), lineWidth: 2)
+                        context.stroke(cursor, with: .color(Theme.accent.opacity(isPlaying ? 1 : 0.5)), lineWidth: 2)
                     }
                     for string in 0..<6 {
                         let y = CGFloat(40 + string * 19)
