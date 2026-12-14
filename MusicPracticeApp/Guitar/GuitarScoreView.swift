@@ -4,6 +4,8 @@ import SwiftUI
 /// Note spacing follows detected audio time; the transcription remains editable in later work.
 struct GuitarScoreView: View {
     let events: [GuitarNoteEvent]
+    let currentTime: TimeInterval
+    let isPlaying: Bool
 
     private var arranged: [TablatureNote] { GuitarTabArranger.arrange(events) }
     private var scoreWidth: CGFloat {
@@ -68,6 +70,13 @@ struct GuitarScoreView: View {
                         }
                         context.stroke(stem, with: .color(.white.opacity(0.85)), lineWidth: 1.4)
                     }
+                    if isPlaying {
+                        let cursorX = CGFloat(currentTime * 92 + 78)
+                        var cursor = Path()
+                        cursor.move(to: CGPoint(x: cursorX, y: 42))
+                        cursor.addLine(to: CGPoint(x: cursorX, y: 130))
+                        context.stroke(cursor, with: .color(Theme.accent), lineWidth: 2)
+                    }
                 }
                 .frame(width: scoreWidth, height: 176)
             }
@@ -97,6 +106,13 @@ struct GuitarScoreView: View {
                             .font(.system(size: 13, weight: .bold, design: .rounded))
                             .foregroundColor(Theme.accent)
                         context.draw(text, at: CGPoint(x: x, y: y))
+                    }
+                    if isPlaying {
+                        let cursorX = CGFloat(currentTime * 92 + 78)
+                        var cursor = Path()
+                        cursor.move(to: CGPoint(x: cursorX, y: 30))
+                        cursor.addLine(to: CGPoint(x: cursorX, y: 145))
+                        context.stroke(cursor, with: .color(Theme.accent), lineWidth: 2)
                     }
                     for string in 0..<6 {
                         let y = CGFloat(40 + string * 19)
