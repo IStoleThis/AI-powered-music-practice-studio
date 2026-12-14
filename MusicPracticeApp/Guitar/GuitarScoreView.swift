@@ -124,6 +124,6 @@ struct GuitarScoreView: View {
         let sharp = [false, true, false, true, false, false, true, false, true, false, true, false]
         let octave = midi / 12 - 1
         let diatonicStep = octave * 7 + letters[pitchClass] - (4 * 7 + 2) // E4 is bottom line.
-        return (CGFloat(122 - diatonicStep * 8), sharp[pitchClass])
+        return (CGFloat(118 - diatonicStep * 8), sharp[pitchClass])
     }
 }
