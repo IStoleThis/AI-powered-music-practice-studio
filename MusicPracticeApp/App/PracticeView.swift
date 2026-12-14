@@ -41,7 +41,7 @@ struct PracticeView: View {
                             speedCard
                             instrumentsCard.id("mixer")
                             separationCard.id("separation")
-                            if !guitarNotes.isEmpty { GuitarScoreView(events: guitarNotes) }
+                            if !guitarNotes.isEmpty { GuitarScoreView(events: guitarNotes, currentTime: library.currentTime, isPlaying: library.isAnythingPlaying) }
                             metronomeCard.id("metronome")
                         } else {
                             noSongCard
