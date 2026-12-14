@@ -71,9 +71,9 @@ struct GuitarScoreView: View {
                         context.stroke(stem, with: .color(.white.opacity(0.85)), lineWidth: 1.4)
                     }
                     let cursorX = CGFloat(currentTime * 92 + 78)
-                        var cursor = Path()
-                        cursor.move(to: CGPoint(x: cursorX, y: 42))
-                        cursor.addLine(to: CGPoint(x: cursorX, y: 130))
+                    var cursor = Path()
+                    cursor.move(to: CGPoint(x: cursorX, y: 42))
+                    cursor.addLine(to: CGPoint(x: cursorX, y: 130))
                     context.stroke(cursor, with: .color(Theme.accent.opacity(isPlaying ? 1 : 0.5)), lineWidth: 2)
                 }
                 .frame(width: scoreWidth, height: 176)
@@ -105,13 +105,11 @@ struct GuitarScoreView: View {
                             .foregroundColor(Theme.accent)
                         context.draw(text, at: CGPoint(x: x, y: y))
                     }
-                    {
-                        let cursorX = CGFloat(currentTime * 92 + 78)
-                        var cursor = Path()
-                        cursor.move(to: CGPoint(x: cursorX, y: 30))
-                        cursor.addLine(to: CGPoint(x: cursorX, y: 145))
-                        context.stroke(cursor, with: .color(Theme.accent.opacity(isPlaying ? 1 : 0.5)), lineWidth: 2)
-                    }
+                    let cursorX = CGFloat(currentTime * 92 + 78)
+                    var cursor = Path()
+                    cursor.move(to: CGPoint(x: cursorX, y: 30))
+                    cursor.addLine(to: CGPoint(x: cursorX, y: 145))
+                    context.stroke(cursor, with: .color(Theme.accent.opacity(isPlaying ? 1 : 0.5)), lineWidth: 2)
                     for string in 0..<6 {
                         let y = CGFloat(40 + string * 19)
                         context.draw(Text("\(string + 1)").font(.system(size: 9, weight: .medium))
