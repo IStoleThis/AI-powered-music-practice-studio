@@ -95,6 +95,15 @@ def main():
         f"https://raw.githubusercontent.com/{args.repo}/{quote(args.tag, safe='')}/"
         "MusicPracticeApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
     )
+    # Screenshots committed with this release (MusicPracticeApp/Docs/Screenshots/*.jpg).
+    shots_dir = os.path.join("MusicPracticeApp", "Docs", "Screenshots")
+    screenshots = []
+    if os.path.isdir(shots_dir):
+        screenshots = [
+            f"https://raw.githubusercontent.com/{args.repo}/{quote(args.tag, safe='')}/"
+            f"MusicPracticeApp/Docs/Screenshots/{quote(name)}"
+            for name in sorted(os.listdir(shots_dir)) if name.lower().endswith((".jpg", ".png"))
+        ]
     app = {
         "beta": False,
         "name": "Music Practice",
@@ -106,6 +115,8 @@ def main():
         "tintColor": "FF7845",
         "iconURL": icon_url,
         "versions": [version_info],
+        "screenshots": screenshots,
+        "screenshotURLs": screenshots,
         "appPermissions": {"entitlements": [], "privacy": privacy},
         # Compatibility fields used by older AltStore / SideStore versions.
         "version": str(version),

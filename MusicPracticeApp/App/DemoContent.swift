@@ -31,6 +31,16 @@ enum DemoContent {
         }
     }
 
+    /// Tells the screenshot workflow that the first screen has finished drawing.
+    static func markReady() {
+        #if DEBUG
+        guard isActive else { return }
+        let marker = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("screenshot-ready")
+        try? Data("ready".utf8).write(to: marker)
+        #endif
+    }
+
     static func flag(_ key: String) -> Bool {
         isActive && UserDefaults.standard.bool(forKey: key)
     }

@@ -70,6 +70,9 @@ struct ContentView: View {
                 try? library.load(first)
                 library.seek(to: library.duration * 0.36)
             }
+            if DemoContent.isActive {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { DemoContent.markReady() }
+            }
         }
     }
 
