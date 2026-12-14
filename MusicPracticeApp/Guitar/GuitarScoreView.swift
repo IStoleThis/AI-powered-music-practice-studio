@@ -70,12 +70,12 @@ struct GuitarScoreView: View {
                         }
                         context.stroke(stem, with: .color(.white.opacity(0.85)), lineWidth: 1.4)
                     }
-                    if isPlaying {
+                    {
                         let cursorX = CGFloat(currentTime * 92 + 78)
                         var cursor = Path()
                         cursor.move(to: CGPoint(x: cursorX, y: 42))
                         cursor.addLine(to: CGPoint(x: cursorX, y: 130))
-                        context.stroke(cursor, with: .color(Theme.accent), lineWidth: 2)
+                        context.stroke(cursor, with: .color(Theme.accent.opacity(isPlaying ? 1 : 0.5)), lineWidth: 2)
                     }
                 }
                 .frame(width: scoreWidth, height: 176)
