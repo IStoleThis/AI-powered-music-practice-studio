@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @StateObject private var library = AudioLibrary()
     @StateObject private var separator = DemucsSeparationService()
+    @StateObject private var sixStemSeparator = HTDemucsSixStemService()
     @State private var showingImporter = false
     @State private var showingStemImporter = false
     @State private var selectedStemInstrument: InstrumentStem = .guitar
@@ -200,7 +201,8 @@ struct ContentView: View {
                       systemImage: separator.isBusy ? "waveform" : "sparkles")
             }
             .buttonStyle(.borderedProminent)
-            .disabled(library.currentSong == nil || separator.isBusy)
+            // Both separators need a lot of memory; never run them at the same time.
+            .disabled(library.currentSong == nil || separator.isBusy || sixStemSeparator.isBusy)
 
             if separator.isBusy {
                 ProgressView(value: separator.progress)
@@ -208,6 +210,8 @@ struct ContentView: View {
             } else if separator.progress >= 1 {
                 Text(separator.status).font(.caption).foregroundStyle(.secondary)
             }
+
+            sixStemSection
 
             if library.availableStems.isEmpty {
                 Text("No stems yet. Run on-device separation or import individual audio tracks. The standard model produces vocals, drums, bass, and other instruments; it does not claim a separate guitar track.")
@@ -248,6 +252,54 @@ struct ContentView: View {
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    @ViewBuilder private var sixStemSection: some View {
+        if let report = sixStemSeparator.interruptedRunReport {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("The last guitar extraction didn't finish", systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text(report).font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    ShareLink(item: HTDemucsSixStemService.runLogURL) {
+                        Label("Share run log", systemImage: "square.and.arrow.up")
+                    }
+                    Spacer()
+                    Button("Dismiss") { sixStemSeparator.dismissInterruptedRunReport() }
+                }
+                .font(.caption)
+            }
+            .padding(10)
+            .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        }
+
+        Button {
+            Task {
+                do { try await library.separateCurrentSong(using: sixStemSeparator) }
+                catch is CancellationError { /* The user pressed Stop or left the app. */ }
+                catch { importError = error.localizedDescription }
+            }
+        } label: {
+            Label(sixStemSeparator.isBusy ? sixStemSeparator.status : "Experiment: isolate guitar (6-stem AI)",
+                  systemImage: "guitars.fill")
+        }
+        .buttonStyle(.bordered)
+        .disabled(library.currentSong == nil || sixStemSeparator.isBusy || separator.isBusy)
+
+        if sixStemSeparator.isBusy {
+            ProgressView(value: sixStemSeparator.progress)
+            HStack(alignment: .firstTextBaseline) {
+                Text(sixStemSeparator.status).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Stop", role: .destructive) { sixStemSeparator.cancel() }
+                    .font(.caption.weight(.semibold))
+            }
+            Text("Keep Music Practice open until it finishes. The screen stays on while it works.")
+                .font(.caption2).foregroundStyle(.secondary)
+        } else if sixStemSeparator.progress >= 1 || sixStemSeparator.status.hasPrefix("Six-stem run") {
+            Text(sixStemSeparator.status).font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     private var metronomeCard: some View {
