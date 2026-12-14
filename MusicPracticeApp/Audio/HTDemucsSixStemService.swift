@@ -236,11 +236,18 @@ final class HTDemucsSixStemService: ObservableObject {
         progress(0.01, "Loading the six-stem model…")
         var errorBuffer = [CChar](repeating: 0, count: 2048)
         let threads = Int32(min(2, max(1, ProcessInfo.processInfo.activeProcessorCount)))
+        // Loading takes several seconds on a phone. A heartbeat records memory while ONNX
+        // Runtime works, so a log that ends during loading shows how memory was moving.
+        let heartbeat = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        heartbeat.schedule(deadline: .now() + 2, repeating: 2)
+        heartbeat.setEventHandler { log.note("still loading the model", memory: MemoryStatus.current()) }
+        heartbeat.resume()
         let session = modelURL.path.withCString { path in
             errorBuffer.withUnsafeMutableBufferPointer { buffer in
                 htd6_create_session(path, threads, buffer.baseAddress, buffer.count)
             }
         }
+        heartbeat.cancel()
         guard let session else {
             let message = String(cString: errorBuffer)
             log.note("model load failed: \(message)")
@@ -248,12 +255,8 @@ final class HTDemucsSixStemService: ObservableObject {
         }
         defer { htd6_destroy_session(session) }
 
-        let afterLoad = MemoryStatus.current()
-        log.note("model loaded (ONNX Runtime \(String(cString: htd6_runtime_version())))", memory: afterLoad)
-        if let freeBytes = afterLoad.availableBytes, freeBytes < SixStemModel.minimumFreeMemoryAfterLoad {
-            throw ExperimentError.notEnoughMemory(freeMB: freeBytes / 1_048_576,
-                                                  neededMB: SixStemModel.minimumFreeMemoryAfterLoad / 1_048_576)
-        }
+        log.note("model loaded (ONNX Runtime \(String(cString: htd6_runtime_version())))",
+                 memory: MemoryStatus.current())
 
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         let fileName = "\(projectID.uuidString)-\(UUID().uuidString)-onnx-guitar.wav"
@@ -287,6 +290,14 @@ final class HTDemucsSixStemService: ObservableObject {
             var chunk = 0
             while true {
                 if cancel.isCancelled { throw CancellationError() }
+                // Each window needs ~700 MB on top of the loaded model. Stopping with a
+                // message is better than iOS terminating the app mid-window.
+                if let freeBytes = MemoryStatus.current().availableBytes,
+                   freeBytes < SixStemModel.minimumFreeMemoryPerWindow {
+                    log.note("window \(chunk + 1): not enough free memory", memory: MemoryStatus.current())
+                    throw ExperimentError.notEnoughMemory(freeMB: freeBytes / 1_048_576,
+                                                          neededMB: SixStemModel.minimumFreeMemoryPerWindow / 1_048_576)
+                }
 
                 input.withUnsafeMutableBufferPointer { buffer in
                     let base = buffer.baseAddress!
@@ -426,10 +437,13 @@ private enum SixStemModel {
         "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx"
     )!
     static let sha256 = "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869"
-    /// The model publisher measured ~1.1 GB peak RAM per 7.8 s window on CPU.
-    /// Below these limits iOS would terminate the app, so the run stops with a message.
+    /// Measured with ONNX Runtime 1.28.2 on arm64, graph optimizations off
+    /// (Diagnostics/six-stem-probe): loading peaks at ~250 MB, and each 7.8 s window
+    /// adds ~700 MB on top of the loaded model, ~1 GB in all. Below these limits iOS
+    /// would terminate the app, so the run stops with a message instead.
     static let minimumFreeMemoryBeforeLoad = 1_150 * 1_048_576
-    static let minimumFreeMemoryAfterLoad = 700 * 1_048_576
+    /// Checked after loading and before every window.
+    static let minimumFreeMemoryPerWindow = 850 * 1_048_576
 }
 
 // MARK: - Errors
@@ -619,7 +633,9 @@ private final class SixStemRunLog: @unchecked Sendable {
         try? Data().write(to: markerURL)
         let log = SixStemRunLog()
         let physicalGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
-        log.note("start · \(deviceModel()) · \(String(format: "%.1f", physicalGB)) GB RAM · \(ProcessInfo.processInfo.operatingSystemVersionString) · song \(songFileName)",
+        let info = Bundle.main.infoDictionary
+        let appVersion = "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+        log.note("start · app \(appVersion) · \(deviceModel()) · \(String(format: "%.1f", physicalGB)) GB RAM · \(ProcessInfo.processInfo.operatingSystemVersionString) · song \(songFileName)",
                  memory: MemoryStatus.current())
         return log
     }

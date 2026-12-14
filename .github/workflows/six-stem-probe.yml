@@ -1,0 +1,48 @@
+name: Six-stem model probe (diagnostics)
+
+# Loads the real htdemucs_6s model through the app's own ONNXRuntimeBridge.c with the same
+# ONNX Runtime version the app links (1.28.2) on Linux arm64, with iOS-sized (512 KB) thread
+# stacks, and compares memory, speed and output with the fully optimized graph.
+# Run it from the Actions tab (or push to a diag/ branch) after changing the model or runtime.
+on:
+  push:
+    branches: ['diag/**']
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    env:
+      ORT: onnxruntime-linux-aarch64-1.28.2
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download ONNX Runtime and the model
+        run: |
+          curl -sSfL -o ort.tgz "https://github.com/microsoft/onnxruntime/releases/download/v1.28.2/$ORT.tgz"
+          tar xzf ort.tgz
+          curl -sSfL -o model.onnx "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx"
+          echo "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869  model.onnx" | sha256sum -c -
+          echo "PROBE machine $(uname -m) | $(nproc) CPUs | $(free -m | awk '/Mem:/{print $2}') MB RAM"
+
+      - name: Build probe variants of the app's bridge
+        run: bash Diagnostics/six-stem-probe/build_variants.sh "$ORT"
+
+      - name: Take a window of real music
+        run: |
+          python3 -m pip install --quiet --break-system-packages onnxruntime==1.28.0 librosa
+          python3 Diagnostics/six-stem-probe/make_window.py window.raw
+
+      - name: Run the app's settings (4 windows) and the optimized reference (1 window), 512 KB stacks
+        run: |
+          echo "PROBE == app"
+          bash -c "ulimit -s 512; exec ./build/probe-app model.onnx 4 512 2 window.raw guitar-app.raw" || echo "PROBE exit $? (app)"
+          echo "PROBE == optimized"
+          bash -c "ulimit -s 512; exec ./build/probe-optimized model.onnx 1 512 2 window.raw guitar-optimized.raw" || echo "PROBE exit $? (optimized)"
+
+      - name: Compare the app's guitar output with the optimized graph
+        run: python3 Diagnostics/six-stem-probe/compare.py window.raw optimized=guitar-optimized.raw app=guitar-app.raw
+
+      - name: All six stems, unoptimized (Python ONNX Runtime)
+        run: python3 Diagnostics/six-stem-probe/stems_check.py model.onnx window.raw guitar-app.raw

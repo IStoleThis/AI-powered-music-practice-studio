@@ -73,7 +73,15 @@ HTD6Session *htd6_create_session(const char *model_path, int intra_op_threads,
     if (!check_status(api, api->SetIntraOpNumThreads(options, intra_op_threads > 0 ? intra_op_threads : 2), error, error_capacity)) goto fail;
     if (!check_status(api, api->SetInterOpNumThreads(options, 1), error, error_capacity)) goto fail;
     if (!check_status(api, api->SetSessionExecutionMode(options, ORT_SEQUENTIAL), error, error_capacity)) goto fail;
-    if (!check_status(api, api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL), error, error_capacity)) goto fail;
+    // Graph optimizations must stay off for this model. Its export holds ~11,600 Constant
+    // nodes feeding Shape/Range/ScatterND chains; constant folding (part of every
+    // optimization level) materializes them, and loading then peaks at ~5.3 GB, far over
+    // the ~3 GB iOS lets an app use on a 6 GB iPhone, so iOS killed the app mid-load.
+    // Unoptimized, loading peaks at ~250 MB and a window at ~1 GB, and the guitar output
+    // matches the optimized graph (max difference ~1e-6). Turning off only ConstantFolding,
+    // or capping its output size, trips an out-of-bounds assertion in ONNX Runtime 1.28.2.
+    // Measured on arm64 with the real model: Diagnostics/six-stem-probe.
+    if (!check_status(api, api->SetSessionGraphOptimizationLevel(options, ORT_DISABLE_ALL), error, error_capacity)) goto fail;
     // iPhone memory limits: the default CPU arena never gives memory back and grows in
     // power-of-two regions, and the memory-pattern planner reserves a second large block
     // from the second window onward. Together they push the footprint past what iOS
