@@ -15,8 +15,7 @@ struct TablatureNote: Identifiable, Codable, Equatable {
 }
 
 /// Converts detected pitches into beginner-friendly standard-tuning positions.
-/// This is deliberately separate from audio transcription: pitch detection and
-/// string/fret inference are different problems.
+/// Simultaneous notes are assigned to different strings when possible.
 enum GuitarTabArranger {
     private struct StringTuning {
         let stringNumber: Int
@@ -37,23 +36,42 @@ enum GuitarTabArranger {
             if $0.startTime == $1.startTime { return $0.midiPitch < $1.midiPitch }
             return $0.startTime < $1.startTime
         }
-        var previousFret: Int?
-        return ordered.map { event in
-            let candidates = tuning.compactMap { string -> GuitarTabPosition? in
-                let fret = event.midiPitch - string.openMIDIPitch
-                guard (0...maximumFret).contains(fret) else { return nil }
-                return GuitarTabPosition(stringNumber: string.stringNumber, fret: fret, midiPitch: event.midiPitch)
-            }
-            let selected = candidates.min { lhs, rhs in
-                func score(_ item: GuitarTabPosition) -> Double {
-                    let lowFret = Double(item.fret) * 0.15
-                    let movement = previousFret.map { Double(abs(item.fret - $0)) } ?? 0
-                    return lowFret + movement
+        let groups = Dictionary(grouping: ordered) {
+            Int(($0.startTime / 0.045).rounded())
+        }
+
+        var result: [TablatureNote] = []
+        var previousPosition: GuitarTabPosition?
+        for groupKey in groups.keys.sorted() {
+            let chord = (groups[groupKey] ?? []).sorted { $0.midiPitch < $1.midiPitch }
+            var occupiedStrings = Set<Int>()
+
+            for event in chord {
+                let candidates = tuning.compactMap { string -> GuitarTabPosition? in
+                    let fret = event.midiPitch - string.openMIDIPitch
+                    guard (0...maximumFret).contains(fret),
+                          !occupiedStrings.contains(string.stringNumber) else { return nil }
+                    return GuitarTabPosition(stringNumber: string.stringNumber, fret: fret, midiPitch: event.midiPitch)
                 }
-                return score(lhs) < score(rhs)
+                let selected = candidates.min { lhs, rhs in
+                    func score(_ item: GuitarTabPosition) -> Double {
+                        let lowFret = Double(item.fret) * 0.15
+                        let fretMovement = previousPosition.map { Double(abs(item.fret - $0.fret)) } ?? 0
+                        let stringMovement = previousPosition.map { Double(abs(item.stringNumber - $0.stringNumber)) * 0.35 } ?? 0
+                        return lowFret + fretMovement + stringMovement
+                    }
+                    return score(lhs) < score(rhs)
+                }
+                if let selected {
+                    occupiedStrings.insert(selected.stringNumber)
+                    previousPosition = selected
+                }
+                result.append(TablatureNote(event: event, position: selected))
             }
-            if let selected { previousFret = selected.fret }
-            return TablatureNote(event: event, position: selected)
+        }
+        return result.sorted {
+            if $0.event.startTime == $1.event.startTime { return $0.event.midiPitch < $1.event.midiPitch }
+            return $0.event.startTime < $1.event.startTime
         }
     }
 }
