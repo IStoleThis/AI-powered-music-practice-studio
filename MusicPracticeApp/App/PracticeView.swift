@@ -19,6 +19,8 @@ struct PracticeView: View {
     @State private var source: PlaybackSource = .fullSong
     @State private var waveform: [Float] = []
     @State private var soloStem: InstrumentStem?
+    @StateObject private var guitarTranscriber = BasicPitchTranscriptionService()
+    @State private var guitarNotes: [GuitarNoteEvent] = []
 
     @State private var metronome = MetronomeEngine()
     @State private var bpm = 80
@@ -39,6 +41,7 @@ struct PracticeView: View {
                             speedCard
                             instrumentsCard.id("mixer")
                             separationCard.id("separation")
+                            if !guitarNotes.isEmpty { GuitarScoreView(events: guitarNotes) }
                             metronomeCard.id("metronome")
                         } else {
                             noSongCard
@@ -197,6 +200,7 @@ struct PracticeView: View {
     private func refreshForCurrentSong() async {
         waveform = []
         soloStem = nil
+        guitarNotes = library.currentSong?.guitarNotes ?? []
         source = library.availableStems.isEmpty ? .fullSong : .stems
         guard let url = library.currentSongURL else { return }
         let samples = await WaveformAnalyzer.envelope(of: url)
@@ -441,6 +445,35 @@ struct PracticeView: View {
             Text(sixStemSeparator.status)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(sixStemSeparator.progress >= 1 ? Color.green : Theme.secondaryText)
+        }
+
+        if library.urlForStem(.guitar) != nil {
+            Button {
+                guard let guitarURL = library.urlForStem(.guitar) else { return }
+                Task {
+                    do {
+                        let events = try await guitarTranscriber.transcribe(audioURL: guitarURL)
+                        guitarNotes = events
+                        library.saveGuitarNotes(events)
+                        if events.isEmpty {
+                            errorMessage = "No clear guitar notes were detected. Try a shorter section with a clean guitar part."
+                        }
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+            } label: {
+                Label(guitarTranscriber.isBusy ? "Transcribing guitar…" : "Create sheet music & tab",
+                      systemImage: guitarTranscriber.isBusy ? "hourglass" : "music.note.list")
+            }
+            .buttonStyle(GradientButtonStyle())
+            .disabled(guitarTranscriber.isBusy || sixStemSeparator.isBusy || separator.isBusy)
+
+            if guitarTranscriber.isBusy {
+                Label(guitarTranscriber.status, systemImage: "waveform")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+            }
         }
     }
 
