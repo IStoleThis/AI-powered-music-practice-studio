@@ -79,7 +79,7 @@ protocol OnDeviceStemSeparationService {
 }
 
 /// A timestamped detected note from a monophonic or polyphonic guitar transcription.
-struct GuitarNoteEvent: Identifiable, Codable, Equatable {
+struct GuitarNoteEvent: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var midiPitch: Int
     var startTime: TimeInterval
