@@ -1,80 +1,337 @@
+import AVFoundation
 import SwiftUI
 
+/// Interactive guitar neck drawn like a chord chart: nut at the top, low E on the left.
+/// Tap a string at any fret to see the note, how to fret it, and hear it.
 struct GuitarFretboardView: View {
-    private let strings = ["E", "A", "D", "G", "B", "e"]
-    private let frets = Array(0...12)
-    @State private var selectedString = 5
-    @State private var selectedFret = 0
+    private struct Position: Equatable {
+        let string: Int  // 0 = low E ... 5 = high e
+        let fret: Int    // 0 = open
+    }
+
+    private static let openMIDI = [40, 45, 50, 55, 59, 64]   // E2 A2 D3 G3 B3 E4
+    private static let stringNames = ["E", "A", "D", "G", "B", "e"]
+    private static let fretCount = 12
+
+    @State private var selection = Position(string: 1, fret: 3)   // C on the A string
+    @State private var showAllNotes = false
+    @State private var playsNotes = true
+    @StateObject private var notePlayer = NotePlayer()
 
     var body: some View {
-        GeometryReader { geometry in
-            let sidePadding: CGFloat = 16
-            let stringLabelWidth: CGFloat = 18
-            let spacing: CGFloat = 3
-            let cellWidth = max(19, min(30, (geometry.size.width - sidePadding * 2 - stringLabelWidth - spacing * 13) / 13))
-
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Tap a string and fret")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    HStack(spacing: spacing) {
-                        Color.clear.frame(width: stringLabelWidth, height: 1)
-                        ForEach(frets, id: \.self) { fret in
-                            Text(fret == 0 ? "0" : "\(fret)")
-                                .font(.system(size: 10, weight: .medium, design: .rounded))
-                                .foregroundStyle(.secondary)
-                                .frame(width: cellWidth)
-                        }
-                    }
-
-                    ForEach(strings.indices.reversed(), id: \.self) { stringIndex in
-                        HStack(spacing: spacing) {
-                            Text(strings[stringIndex])
-                                .font(.caption.bold())
-                                .frame(width: stringLabelWidth)
-                            ForEach(frets, id: \.self) { fret in
-                                Button {
-                                    selectedString = stringIndex
-                                    selectedFret = fret
-                                } label: {
-                                    Circle()
-                                        .fill(selectedString == stringIndex && selectedFret == fret ? Color.orange : Color.gray.opacity(0.35))
-                                        .frame(width: cellWidth, height: cellWidth)
-                                        .overlay {
-                                            if selectedString == stringIndex && selectedFret == fret {
-                                                Circle().stroke(.white, lineWidth: 1.5)
-                                            }
-                                        }
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(fret == 0
-                                    ? "Open \(strings[stringIndex]) string"
-                                    : "\(strings[stringIndex]) string, fret \(fret)")
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(selectedFret == 0 ? "Open \(strings[selectedString]) string" : "\(strings[selectedString]) string · fret \(selectedFret)")
-                            .font(.title3.bold())
-                        Text(selectedFret == 0
-                             ? "Play this string without pressing a fret."
-                             : "Place a fingertip just behind fret \(selectedFret), then pluck the \(strings[selectedString]) string.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    noteCard
+                    neck
+                        .card(padding: 14)
+                    optionsCard
                 }
-                .padding(.horizontal, sidePadding)
-                .padding(.top, 12)
-                .frame(maxWidth: 640)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
             }
+            .background(AppBackground())
+            .navigationTitle("Fretboard")
+            .navigationBarTitleDisplayMode(.inline)
         }
+    }
+
+    // MARK: - Selected note
+
+    private var selectedMIDI: Int { Self.openMIDI[selection.string] + selection.fret }
+
+    private var noteCard: some View {
+        HStack(spacing: 16) {
+            VStack(spacing: 0) {
+                Text(Self.noteLetter(selectedMIDI))
+                    .font(.system(size: 34, weight: .heavy, design: .rounded))
+                Text("\(Self.octave(selectedMIDI))")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .opacity(0.85)
+            }
+            .foregroundStyle(.white)
+            .frame(width: 78, height: 78)
+            .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .shadow(color: Theme.accent.opacity(0.4), radius: 14, y: 6)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(positionTitle)
+                    .font(.rounded(.headline, weight: .bold))
+                Text(instruction)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(String(format: "%@%d · %.1f Hz", Self.noteLetter(selectedMIDI), Self.octave(selectedMIDI),
+                            Self.frequency(selectedMIDI)))
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(Theme.tertiaryText)
+            }
+            Spacer(minLength: 0)
+        }
+        .card()
+        .accessibilityElement(children: .combine)
+    }
+
+    private var positionTitle: String {
+        let name = selection.string == 5 ? "high E" : (selection.string == 0 ? "low E" : Self.stringNames[selection.string])
+        return selection.fret == 0
+            ? "Open \(name) string"
+            : "\(name) string · \(Self.ordinal(selection.fret)) fret"
+    }
+
+    private var instruction: String {
+        switch selection.fret {
+        case 0:
+            return "Pluck the string without pressing any fret."
+        case 1...4:
+            let fingers = ["index", "middle", "ring", "little"]
+            return "Press just behind fret \(selection.fret) with your \(fingers[selection.fret - 1]) finger, then pluck."
+        default:
+            return "Move your hand up so your index finger sits near fret \(selection.fret), then press just behind it."
+        }
+    }
+
+    // MARK: - Neck
+
+    private var neck: some View {
+        GeometryReader { geometry in
+            let labelWidth: CGFloat = 26
+            let width = geometry.size.width - labelWidth
+            let stringSpacing = width / 6
+            let openRow: CGFloat = 44
+            let nut: CGFloat = 9
+            let row = (geometry.size.height - openRow - nut) / CGFloat(Self.fretCount)
+
+            ZStack(alignment: .topLeading) {
+                // Fret numbers.
+                ForEach(1...Self.fretCount, id: \.self) { fret in
+                    Text("\(fret)")
+                        .font(.system(size: 11, weight: [3, 5, 7, 9, 12].contains(fret) ? .heavy : .medium,
+                                      design: .rounded))
+                        .foregroundStyle([3, 5, 7, 9, 12].contains(fret) ? Theme.secondaryText : Theme.tertiaryText)
+                        .frame(width: labelWidth, height: row)
+                        .offset(y: openRow + nut + row * CGFloat(fret - 1))
+                }
+
+                Canvas { context, size in
+                    drawNeck(in: &context, size: size, stringSpacing: stringSpacing,
+                             openRow: openRow, nut: nut, row: row)
+                }
+                .frame(width: width)
+                .offset(x: labelWidth)
+
+                // Tap targets and note bubbles.
+                ForEach(0..<6, id: \.self) { string in
+                    ForEach(0...Self.fretCount, id: \.self) { fret in
+                        let position = Position(string: string, fret: fret)
+                        let isSelected = position == selection
+                        let midi = Self.openMIDI[string] + fret
+                        let center = CGPoint(
+                            x: labelWidth + stringSpacing * (CGFloat(string) + 0.5),
+                            y: fret == 0 ? openRow / 2 : openRow + nut + row * (CGFloat(fret) - 0.5)
+                        )
+                        ZStack {
+                            if isSelected {
+                                Circle()
+                                    .fill(Theme.accentGradient)
+                                    .frame(width: 32, height: 32)
+                                    .shadow(color: Theme.accent.opacity(0.9), radius: 10)
+                                Text(Self.noteLetter(midi))
+                                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(.white)
+                            } else if showAllNotes {
+                                Circle()
+                                    .fill(Self.isNatural(midi) ? Color.white.opacity(0.88) : Color.white.opacity(0.35))
+                                    .frame(width: 24, height: 24)
+                                Text(Self.noteLetter(midi))
+                                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(Color(red: 0.16, green: 0.10, blue: 0.08))
+                            } else if fret == 0 {
+                                Circle()
+                                    .strokeBorder(Color.white.opacity(0.35), lineWidth: 1.5)
+                                    .frame(width: 20, height: 20)
+                            }
+                        }
+                        .frame(width: stringSpacing, height: fret == 0 ? openRow : row)
+                        .contentShape(Rectangle())
+                        .onTapGesture { select(position) }
+                        .accessibilityElement()
+                        .accessibilityLabel(fret == 0
+                            ? "Open \(Self.stringNames[string]) string, \(Self.noteLetter(midi))"
+                            : "\(Self.stringNames[string]) string, fret \(fret), \(Self.noteLetter(midi))")
+                        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                        .position(center)
+                    }
+                }
+
+                // String names under the open row.
+                HStack(spacing: 0) {
+                    ForEach(0..<6, id: \.self) { string in
+                        Text(Self.stringNames[string])
+                            .font(.system(size: 11, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Theme.tertiaryText)
+                            .frame(width: stringSpacing)
+                    }
+                }
+                .offset(x: labelWidth, y: geometry.size.height + 6)
+            }
+        }
+        .frame(height: 620)
+        .padding(.bottom, 20)
+    }
+
+    private func drawNeck(in context: inout GraphicsContext, size: CGSize, stringSpacing: CGFloat,
+                          openRow: CGFloat, nut: CGFloat, row: CGFloat) {
+        let woodTop = openRow
+        let wood = CGRect(x: 2, y: woodTop, width: size.width - 4, height: size.height - woodTop)
+        context.fill(
+            Path(roundedRect: wood, cornerRadius: 10, style: .continuous),
+            with: .linearGradient(
+                Gradient(colors: [Color(red: 0.30, green: 0.18, blue: 0.11),
+                                  Color(red: 0.20, green: 0.11, blue: 0.07),
+                                  Color(red: 0.26, green: 0.15, blue: 0.09)]),
+                startPoint: CGPoint(x: wood.minX, y: 0), endPoint: CGPoint(x: wood.maxX, y: 0))
+        )
+
+        // Nut.
+        context.fill(Path(roundedRect: CGRect(x: 0, y: woodTop, width: size.width, height: nut), cornerRadius: 3),
+                     with: .color(Color(red: 0.95, green: 0.91, blue: 0.82)))
+
+        // Inlay dots.
+        let inlay = Color(red: 0.93, green: 0.90, blue: 0.84).opacity(0.85)
+        for fret in [3, 5, 7, 9, 12] {
+            let y = woodTop + nut + row * (CGFloat(fret) - 0.5)
+            let xs: [CGFloat] = fret == 12
+                ? [stringSpacing * 1.5 + stringSpacing * 0.5, stringSpacing * 3.5 + stringSpacing * 0.5]
+                : [size.width / 2]
+            for x in xs {
+                context.fill(Path(ellipseIn: CGRect(x: x - 6, y: y - 6, width: 12, height: 12)), with: .color(inlay))
+            }
+        }
+
+        // Fret wires.
+        for fret in 1...Self.fretCount {
+            let y = woodTop + nut + row * CGFloat(fret)
+            context.fill(Path(CGRect(x: 2, y: y - 1.5, width: size.width - 4, height: 3)),
+                         with: .linearGradient(Gradient(colors: [Color(white: 0.55), Color(white: 0.92), Color(white: 0.55)]),
+                                               startPoint: CGPoint(x: 0, y: y - 1.5), endPoint: CGPoint(x: 0, y: y + 1.5)))
+        }
+
+        // Strings: wound bronze for E A D, plain steel for G B e.
+        for string in 0..<6 {
+            let x = stringSpacing * (CGFloat(string) + 0.5)
+            let thickness = 3.2 - CGFloat(string) * 0.38
+            let color = string < 3 ? Color(red: 0.86, green: 0.70, blue: 0.48) : Color(white: 0.86)
+            context.fill(Path(CGRect(x: x - thickness / 2, y: 0, width: thickness, height: size.height)),
+                         with: .color(color))
+        }
+    }
+
+    private func select(_ position: Position) {
+        Haptics.selection()
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { selection = position }
+        if playsNotes {
+            notePlayer.play(frequency: Self.frequency(Self.openMIDI[position.string] + position.fret))
+        }
+    }
+
+    // MARK: - Options
+
+    private var optionsCard: some View {
+        VStack(spacing: 12) {
+            Toggle(isOn: $showAllNotes.animation(.easeOut(duration: 0.2))) {
+                Label("Show every note", systemImage: "character.textbox")
+            }
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            Toggle(isOn: $playsNotes) {
+                Label("Play notes when tapped", systemImage: "speaker.wave.2.fill")
+            }
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            HStack {
+                Label("Tuning", systemImage: "tuningfork")
+                Spacer()
+                Text("Standard · E A D G B E")
+                    .foregroundStyle(Theme.secondaryText)
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .tint(Theme.accent)
+        .card()
+    }
+
+    // MARK: - Music helpers
+
+    private static let names = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+
+    private static func noteLetter(_ midi: Int) -> String { names[((midi % 12) + 12) % 12] }
+    private static func octave(_ midi: Int) -> Int { midi / 12 - 1 }
+    private static func isNatural(_ midi: Int) -> Bool { !noteLetter(midi).contains("♯") }
+    private static func frequency(_ midi: Int) -> Double { 440 * pow(2, Double(midi - 69) / 12) }
+
+    private static func ordinal(_ number: Int) -> String {
+        let suffix: String
+        switch number % 100 {
+        case 11, 12, 13: suffix = "th"
+        default:
+            switch number % 10 {
+            case 1: suffix = "st"
+            case 2: suffix = "nd"
+            case 3: suffix = "rd"
+            default: suffix = "th"
+            }
+        }
+        return "\(number)\(suffix)"
+    }
+}
+
+/// Plucked-string synth (Karplus-Strong) so beginners can hear each fretted note.
+@MainActor
+final class NotePlayer: ObservableObject {
+    private let engine = AVAudioEngine()
+    private let player = AVAudioPlayerNode()
+    private var format: AVAudioFormat?
+
+    init() {
+        let output = engine.mainMixerNode.outputFormat(forBus: 0)
+        guard output.sampleRate > 0,
+              let mono = AVAudioFormat(standardFormatWithSampleRate: output.sampleRate, channels: 1) else { return }
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: mono)
+        format = mono
+    }
+
+    func play(frequency: Double) {
+        guard let format, let buffer = Self.pluck(frequency: frequency, format: format) else { return }
+        do {
+            if !engine.isRunning { try engine.start() }
+            player.stop()
+            player.scheduleBuffer(buffer, at: nil, options: [])
+            player.play()
+        } catch {
+            // Sound is a nice-to-have; ignore audio session conflicts.
+        }
+    }
+
+    private static func pluck(frequency: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let sampleRate = format.sampleRate
+        let frames = Int(sampleRate * 1.6)
+        guard frequency > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let data = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        let period = max(2, Int(sampleRate / frequency))
+        var ring = (0..<period).map { _ in Float.random(in: -1...1) }
+        var index = 0
+        for frame in 0..<frames {
+            let next = (index + 1) % period
+            let sample = ring[index]
+            ring[index] = 0.996 * 0.5 * (ring[index] + ring[next])
+            let fadeIn = min(1, Float(frame) / 40)
+            data[frame] = sample * 0.45 * fadeIn
+            index = next
+        }
+        return buffer
     }
 }

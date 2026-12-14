@@ -4,95 +4,53 @@ struct SpotifyView: View {
     @StateObject private var spotify = SpotifyService()
     @State private var query = ""
 
+    private let spotifyGreen = Color(red: 0.12, green: 0.84, blue: 0.38)
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("SPOTIFY", systemImage: "waveform").font(.caption.bold()).tracking(1.5).foregroundStyle(.green)
-                        Text("Find your next practice song").font(.title2.bold())
-                        Text("Browse your playlists and find tracks. To analyze a song, import an audio file you have the right to use.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(20)
-                    .background(LinearGradient(colors: [.green.opacity(0.18), .black.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
+                VStack(alignment: .leading, spacing: 16) {
+                    hero
 
-                    if !spotify.isConnected {
-                        VStack(spacing: 12) {
-                            Image(systemName: "person.crop.circle.badge.checkmark").font(.system(size: 38)).foregroundStyle(.green)
-                            Text("Connect your Spotify account").font(.headline)
-                            Text("Sign in securely with Spotify. Your password is never shared with this app.")
-                                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                            Button { spotify.connect() } label: {
-                                Label("Connect Spotify", systemImage: "link").frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent).tint(.green)
-                        }
-                        .padding(20).frame(maxWidth: .infinity)
-                        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
-                    } else {
-                        HStack {
-                            Label(spotify.displayName ?? "Spotify connected", systemImage: "checkmark.circle.fill")
-                                .foregroundStyle(.green).font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Button("Disconnect") { spotify.disconnect() }.font(.caption)
-                        }
-                        HStack {
-                            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                            TextField("Search songs or artists", text: $query)
-                                .submitLabel(.search)
-                                .onSubmit { Task { await spotify.searchTracks(query) } }
-                            if !query.isEmpty {
-                                Button { query = ""; spotify.clearSearch() } label: { Image(systemName: "xmark.circle.fill") }
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(13).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
+                    if spotify.isConnected {
+                        connectedHeader
+                        searchField
                         if !spotify.searchResults.isEmpty {
-                            sectionTitle("Search results")
-                            ForEach(spotify.searchResults) { track in trackRow(track) }
+                            section("Search results") {
+                                ForEach(spotify.searchResults) { track in trackRow(track) }
+                            }
                         }
                         if !spotify.savedTracks.isEmpty {
-                            sectionTitle("Your liked songs")
-                            ForEach(spotify.savedTracks) { track in trackRow(track) }
-                        }
-                        HStack {
-                            sectionTitle("Your playlists")
-                            Spacer()
-                            Button { Task { try? await spotify.loadInitialData() } } label: { Image(systemName: "arrow.clockwise") }
-                        }
-                        if spotify.playlists.isEmpty {
-                            Text("No playlists loaded yet. Use refresh to try again.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        } else {
-                            ForEach(spotify.playlists) { playlist in
-                                HStack(spacing: 12) {
-                                    artwork(playlist.images?.first?.url)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(playlist.name).font(.subheadline.weight(.semibold))
-                                        Text("\(playlist.tracks?.total ?? 0) tracks").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    if let url = playlist.external_urls?.spotify, let link = URL(string: url) {
-                                        Link(destination: link) { Image(systemName: "arrow.up.right.square") }
-                                    }
-                                }
-                                .padding(10).background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 13))
+                            section("Your liked songs") {
+                                ForEach(spotify.savedTracks) { track in trackRow(track) }
                             }
                         }
+                        playlistsSection
+                    } else {
+                        connectCard
                     }
+
                     if let message = spotify.statusMessage {
-                        Text(message).font(.footnote).foregroundStyle(.secondary)
+                        Label(message, systemImage: "info.circle")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.secondaryText)
                     }
-                    Text("Spotify is used for discovery and playlist browsing only. Protected Spotify audio cannot be imported into the practice engine.")
-                        .font(.caption).foregroundStyle(.secondary)
+
+                    Label("Spotify is for discovery and playlists only. Protected Spotify audio can't be imported for practice — import a file you have the right to use instead.",
+                          systemImage: "lock.shield")
+                        .font(.caption)
+                        .foregroundStyle(Theme.tertiaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 4)
                 }
-                .padding(16).frame(maxWidth: 680).frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
             }
-            .background(Color(red: 0.035, green: 0.045, blue: 0.065))
-            .navigationTitle("Spotify")
+            .background(AppBackground())
+            .navigationTitle("Discover")
             .navigationBarTitleDisplayMode(.inline)
             .task {
                 guard spotify.isConnected else { return }
@@ -105,34 +63,186 @@ struct SpotifyView: View {
         }
     }
 
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+    // MARK: - Sections
+
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Eyebrow(text: "Spotify", color: spotifyGreen)
+            Text("Find your next song to learn")
+                .font(.rounded(.title2, weight: .bold))
+            Text("Browse your playlists and liked songs for ideas, then import the audio you own to practice it.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous)
+                .fill(LinearGradient(colors: [spotifyGreen.opacity(0.28), Theme.violet.opacity(0.10)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous)
+                .strokeBorder(spotifyGreen.opacity(0.25), lineWidth: 1)
+        )
+    }
+
+    private var connectCard: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "person.crop.circle.badge.checkmark")
+                .font(.system(size: 40, weight: .semibold))
+                .foregroundStyle(spotifyGreen)
+            Text("Connect your Spotify account")
+                .font(.rounded(.headline, weight: .bold))
+            Text("Sign in with Spotify's own login page. Your password is never shared with this app.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondaryText)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                Haptics.tap()
+                spotify.connect()
+            } label: {
+                Label("Connect Spotify", systemImage: "link")
+                    .font(.rounded(.headline, weight: .bold))
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(spotifyGreen, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .card(padding: 22)
+    }
+
+    private var connectedHeader: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(spotifyGreen)
+            Text(spotify.displayName ?? "Spotify connected")
+                .font(.rounded(.subheadline, weight: .bold))
+            Spacer()
+            Button("Disconnect") { spotify.disconnect() }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.secondaryText)
+        }
+        .card(padding: 14)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(Theme.secondaryText)
+            TextField("Search songs or artists", text: $query)
+                .submitLabel(.search)
+                .onSubmit { Task { await spotify.searchTracks(query) } }
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    spotify.clearSearch()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .foregroundStyle(Theme.secondaryText)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private var playlistsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Your playlists")
+                    .font(.rounded(.title3, weight: .bold))
+                Spacer()
+                Button {
+                    Task { try? await spotify.loadInitialData() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 15, weight: .bold))
+                }
+                .accessibilityLabel("Refresh playlists")
+            }
+            if spotify.playlists.isEmpty {
+                Text("No playlists loaded yet. Tap refresh to try again.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+            } else {
+                ForEach(spotify.playlists) { playlist in
+                    row(imageURL: playlist.images?.first?.url,
+                        title: playlist.name,
+                        subtitle: "\(playlist.tracks?.total ?? 0) tracks",
+                        link: playlist.external_urls?.spotify)
+                }
+            }
+        }
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.rounded(.title3, weight: .bold))
+            content()
+        }
+    }
+
+    // MARK: - Rows
+
+    private func trackRow(_ track: SpotifyTrack) -> some View {
+        row(imageURL: track.album.images?.last?.url, title: track.name,
+            subtitle: track.artistLine, link: track.external_urls?.spotify)
+    }
+
+    private func row(imageURL: String?, title: String, subtitle: String, link: String?) -> some View {
+        HStack(spacing: 12) {
+            artwork(imageURL)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.rounded(.subheadline, weight: .semibold))
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if let link, let url = URL(string: link) {
+                Link(destination: url) {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(spotifyGreen)
+                        .frame(width: 32, height: 32)
+                        .background(spotifyGreen.opacity(0.14), in: Circle())
+                }
+                .accessibilityLabel("Open in Spotify")
+            }
+        }
+        .padding(10)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(Theme.cardStroke, lineWidth: 1))
     }
 
     @ViewBuilder private func artwork(_ urlString: String?) -> some View {
+        let placeholder = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(Color.white.opacity(0.08))
+            .overlay(Image(systemName: "music.note").foregroundStyle(Theme.secondaryText))
         if let urlString, let url = URL(string: urlString) {
-            AsyncImage(url: url) { image in image.resizable().scaledToFill() } placeholder: {
-                RoundedRectangle(cornerRadius: 8).fill(.white.opacity(0.08)).overlay(Image(systemName: "music.note").foregroundStyle(.secondary))
+            AsyncImage(url: url) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                placeholder
             }
-            .frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 8))
+            .frame(width: 50, height: 50)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         } else {
-            RoundedRectangle(cornerRadius: 8).fill(.white.opacity(0.08))
-                .frame(width: 48, height: 48).overlay(Image(systemName: "music.note").foregroundStyle(.secondary))
+            placeholder.frame(width: 50, height: 50)
         }
-    }
-
-    private func trackRow(_ track: SpotifyTrack) -> some View {
-        HStack(spacing: 12) {
-            artwork(track.album.images?.last?.url)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(track.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(track.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer()
-            if let url = track.external_urls?.spotify, let link = URL(string: url) {
-                Link(destination: link) { Image(systemName: "arrow.up.right.square") }
-            }
-        }
-        .padding(10).background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 13))
     }
 }

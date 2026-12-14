@@ -10,10 +10,21 @@ final class AudioLibrary: ObservableObject {
     @Published private(set) var isStemMixPlaying = false
     @Published private(set) var availableStems: [InstrumentStem] = []
     @Published private(set) var mutedStems: Set<InstrumentStem> = []
+    @Published private(set) var stemVolumes: [InstrumentStem: Float] = [:]
     @Published private(set) var duration: TimeInterval = 0
     @Published private(set) var currentTime: TimeInterval = 0
     @Published var playbackRate: Float = 1.0 {
-        didSet { player?.rate = playbackRate }
+        didSet {
+            player?.rate = playbackRate
+            stemEngine.setRate(playbackRate)
+        }
+    }
+
+    var isAnythingPlaying: Bool { isPlaying || isStemMixPlaying }
+
+    /// File of the song currently loaded for practice.
+    var currentSongURL: URL? {
+        currentSong.map { songsDirectory.appendingPathComponent($0.fileName) }
     }
 
     private var player: AVAudioPlayer?
@@ -217,6 +228,7 @@ final class AudioLibrary: ObservableObject {
             try? stemEngine.load(stems: [:])
             availableStems = []
             mutedStems = []
+            stemVolumes = [:]
         }
     }
 
@@ -283,10 +295,30 @@ final class AudioLibrary: ObservableObject {
 
     func setStemVolume(_ volume: Float, for instrument: InstrumentStem) {
         stemEngine.setVolume(volume, for: instrument)
+        stemVolumes[instrument] = stemEngine.volume(for: instrument)
     }
 
     func stemVolume(for instrument: InstrumentStem) -> Float {
-        stemEngine.volume(for: instrument)
+        stemVolumes[instrument] ?? stemEngine.volume(for: instrument)
+    }
+
+    /// Removes a song, its separated tracks and its library entry from this device.
+    func delete(_ song: SongProject) {
+        if currentSong?.id == song.id {
+            stop()
+            player = nil
+            currentSong = nil
+            duration = 0
+            try? stemEngine.load(stems: [:])
+            availableStems = []
+            mutedStems = []
+            stemVolumes = [:]
+        }
+        for name in [song.fileName] + song.stems.map(\.fileName) {
+            try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(name))
+        }
+        songs.removeAll { $0.id == song.id }
+        saveLibrary()
     }
 
     func setStemMuted(_ muted: Bool, for instrument: InstrumentStem) {
@@ -309,6 +341,8 @@ final class AudioLibrary: ObservableObject {
         availableStems = stemEngine.availableStems
         mutedStems = []
         for stem in availableStems { stemEngine.setVolume(1, for: stem) }
+        stemVolumes = Dictionary(uniqueKeysWithValues: availableStems.map { ($0, Float(1)) })
+        stemEngine.setRate(playbackRate)
         if !availableStems.isEmpty { duration = max(duration, stemEngine.duration) }
     }
 

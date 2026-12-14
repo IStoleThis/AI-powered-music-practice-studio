@@ -1,0 +1,87 @@
+name: UI screenshots
+
+# Runs the app in an iPhone simulator with built-in demo songs (Debug builds only)
+# and captures every main screen, for reviewing design changes without a Mac.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "ui/**"
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build for the simulator
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -project MusicPracticeApp/MusicPracticeApp.xcodeproj \
+            -scheme MusicPracticeApp -sdk iphonesimulator -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
+            ARCHS=arm64 EXCLUDED_ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build \
+            | grep -E "error:|warning: .*(App|Audio|Guitar|Spotify)/|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/dd/Build/Products/Debug-iphonesimulator/MusicPracticeApp.app
+
+      - name: Boot an iPhone simulator
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          devices = json.load(sys.stdin)["devices"]
+          def version(runtime):
+              return [int(x) for x in re.findall(r"\d+", runtime.split("iOS-")[-1])]
+          ios = sorted((k for k in devices if "iOS" in k), key=version)
+          for runtime in reversed(ios):
+              phones = [d for d in devices[runtime] if d["name"].startswith("iPhone")]
+              pro = [d for d in phones if "Pro" in d["name"] and "Max" not in d["name"]]
+              pick = (pro or phones)
+              if pick:
+                  print(pick[-1]["udid"]); print(pick[-1]["name"], runtime, file=sys.stderr); break
+          ')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 9:41 --dataNetwork wifi --wifiBars 3 \
+            --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+          xcrun simctl install "$UDID" build/dd/Build/Products/Debug-iphonesimulator/MusicPracticeApp.app
+
+      - name: Capture screens
+        run: |
+          set -euo pipefail
+          BUNDLE=com.istolethis.musicpractice
+          mkdir -p shots
+          shoot() {
+            local name="$1"; shift
+            xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+            xcrun simctl launch "$UDID" "$BUNDLE" -screenshotDemo YES "$@" >/dev/null
+            sleep 7
+            xcrun simctl io "$UDID" screenshot --type=png "shots/$name.png" >/dev/null
+          }
+          shoot 01-library -screenshotTab library
+          shoot 02-practice -screenshotTab practice
+          shoot 03-practice-mixer -screenshotTab practice -screenshotScroll mixer
+          shoot 04-practice-separation -screenshotTab practice -screenshotScroll separation
+          shoot 05-practice-metronome -screenshotTab practice -screenshotScroll metronome
+          shoot 06-fretboard -screenshotTab guitar
+          shoot 07-discover -screenshotTab spotify
+          shoot 08-library-empty -screenshotTab library -screenshotEmpty YES
+          shoot 09-practice-empty -screenshotTab practice -screenshotEmpty YES
+          ls -la shots
+
+      - name: Print screenshots into the log
+        run: |
+          set -euo pipefail
+          for f in shots/*.png; do
+            jpg="${f%.png}.jpg"
+            sips -Z 1400 -s format jpeg -s formatOptions 70 "$f" --out "$jpg" >/dev/null
+            echo "=====BEGIN $(basename "$jpg")====="
+            base64 -i "$jpg" | fold -w 100
+            echo "=====END $(basename "$jpg")====="
+          done
