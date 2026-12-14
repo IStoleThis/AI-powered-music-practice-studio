@@ -24,10 +24,27 @@ Implemented:
 
 ## Milestone 3 — guitar tablature arrangement foundation
 
-Implemented on the separate guitar-tab feature branch:
+Implemented:
 - Convert timestamped MIDI note events into standard-tuning guitar string/fret positions.
 - Prefer lower frets and smaller hand-position changes.
+- Keep simultaneous chord notes on separate strings where possible.
 - Preserve unplayable notes as unresolved.
+
+## Milestone 5 — guitar audio transcription and score display
+
+In progress on the guitar-audio-transcription branch:
+- Run Spotify Basic Pitch ONNX locally against the dedicated six-stem guitar WAV.
+- Convert note/onset activations into timestamped polyphonic MIDI-pitch events.
+- Persist the events with each song.
+- Display a first-pass treble staff and synchronized guitar tablature.
+- Download the small transcription model on demand; no server-side audio processing.
+
+Known limitations:
+- Basic Pitch is instrument-agnostic, not a guitar-only model.
+- The first note tracker uses simple thresholds and needs tuning against real guitar stems.
+- The score view does not yet fully engrave rhythmic values, rests, beams, key/time signatures, or measures.
+- String/fret choices are estimates; exact fingering cannot always be inferred from pitch alone.
+- First pass reads/resamples the guitar file in memory and is limited to eight minutes.
 
 ## Milestone 4 — on-device source separation integration
 
@@ -44,9 +61,7 @@ Model constraints:
 - Device performance, RAM, thermal behavior, and audio quality still require testing on the iPhone 13 Pro.
 
 Not yet implemented:
-- Dedicated high-quality guitar source separation.
-- Guitar audio transcription and note-event generation.
-- Scrolling tablature and sheet-music renderer.
+- Further guitar transcription accuracy, rhythmic quantization, and full notation engraving.
 - Microphone scoring, note-error detection, and section retry.
 - Lyrics and vocal synchronization.
 - Provider-specific music imports.
