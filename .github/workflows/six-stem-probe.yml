@@ -1,8 +1,8 @@
 name: Six-stem model probe (diagnostics)
 
 # Loads the real htdemucs_6s model through the app's own ONNXRuntimeBridge.c with the same
-# ONNX Runtime version the app links (1.28.2), on Linux arm64 and x64, and reports load time,
-# peak memory and whether iOS-sized (512 KB) thread stacks are enough.
+# ONNX Runtime version the app links (1.28.2) on Linux arm64, with iOS-sized (512 KB) thread
+# stacks, and compares memory, speed and output across session-option variants.
 on:
   push:
     branches: ['diag/**']
@@ -10,54 +10,38 @@ on:
 
 jobs:
   probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04-arm
-            ort: onnxruntime-linux-aarch64-1.28.2
-          - runner: ubuntu-24.04
-            ort: onnxruntime-linux-x64-1.28.2
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
+    env:
+      ORT: onnxruntime-linux-aarch64-1.28.2
     steps:
       - uses: actions/checkout@v4
 
       - name: Download ONNX Runtime and the model
         run: |
-          curl -sSfL -o ort.tgz "https://github.com/microsoft/onnxruntime/releases/download/v1.28.2/${{ matrix.ort }}.tgz"
+          curl -sSfL -o ort.tgz "https://github.com/microsoft/onnxruntime/releases/download/v1.28.2/$ORT.tgz"
           tar xzf ort.tgz
           curl -sSfL -o model.onnx "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx"
           echo "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869  model.onnx" | sha256sum -c -
-          echo "PROBE machine $(uname -m) | $(nproc) CPUs | $(free -m | awk '/Mem:/{print $2}') MB RAM | model $(stat -c %s model.onnx) bytes"
+          echo "PROBE machine $(uname -m) | $(nproc) CPUs | $(free -m | awk '/Mem:/{print $2}') MB RAM"
 
-      - name: Build the probe against the app's bridge (one build per optimization level)
+      - name: Build probe variants of the app's bridge
+        run: bash Diagnostics/six-stem-probe/build_variants.sh "$ORT"
+
+      - name: Take a window of real music
         run: |
-          for level in ORT_ENABLE_ALL ORT_ENABLE_EXTENDED ORT_ENABLE_BASIC ORT_DISABLE_ALL; do
-            mkdir -p "build/$level"
-            cp -r MusicPracticeApp/Audio/ONNXRuntimeHeaders MusicPracticeApp/Audio/ONNXRuntimeBridge.h "build/$level/"
-            sed "s/SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL)/SetSessionGraphOptimizationLevel(options, $level)/" \
-              MusicPracticeApp/Audio/ONNXRuntimeBridge.c > "build/$level/ONNXRuntimeBridge.c"
-            grep -q "SetSessionGraphOptimizationLevel(options, $level)" "build/$level/ONNXRuntimeBridge.c"
-            gcc -O2 -Wall -I"build/$level" Diagnostics/six-stem-probe/probe.c "build/$level/ONNXRuntimeBridge.c" \
-              -L"${{ matrix.ort }}/lib" -lonnxruntime -Wl,-rpath,"$PWD/${{ matrix.ort }}/lib" -lpthread -lm \
-              -o "build/probe-$level"
+          python3 -m pip install --quiet --break-system-packages onnxruntime==1.28.0 librosa
+          python3 Diagnostics/six-stem-probe/make_window.py window.raw
+
+      - name: Run each variant (512 KB stacks for every thread, as on iOS)
+        run: |
+          for v in all none nofold fold1mb; do
+            echo "PROBE == $v"
+            bash -c "ulimit -s 512; exec ./build/probe-$v model.onnx 2 512 2 window.raw guitar-$v.raw" || echo "PROBE exit $? ($v)"
           done
 
-      - name: Inspect the model
-        run: |
-          python3 -m pip install --quiet --break-system-packages onnx numpy
-          python3 Diagnostics/six-stem-probe/inspect_model.py model.onnx
+      - name: Compare guitar outputs with the current app settings
+        run: python3 Diagnostics/six-stem-probe/compare.py window.raw all=guitar-all.raw none=guitar-none.raw nofold=guitar-nofold.raw fold1mb=guitar-fold1mb.raw
 
-      - name: App settings, 512 KB stacks for every thread (as on iOS), load + 2 windows
-        run: bash -c 'ulimit -s 512; exec ./build/probe-ORT_ENABLE_ALL model.onnx 2 512 2' || echo "PROBE exit $? (512 KB stacks, app settings)"
-
-      - name: App settings, 8 MB stacks, load + 2 windows
-        run: ./build/probe-ORT_ENABLE_ALL model.onnx 2 8192 2 || echo "PROBE exit $? (8 MB stacks, app settings)"
-
-      - name: Other optimization levels, 512 KB stacks, load + 1 window
-        run: |
-          for level in ORT_ENABLE_EXTENDED ORT_ENABLE_BASIC ORT_DISABLE_ALL; do
-            echo "PROBE == $level"
-            bash -c "ulimit -s 512; exec ./build/probe-$level model.onnx 1 512 2" || echo "PROBE exit $? ($level, 512 KB stacks)"
-          done
+      - name: All six stems, unoptimized (Python ONNX Runtime)
+        run: python3 Diagnostics/six-stem-probe/stems_check.py model.onnx window.raw guitar-none.raw

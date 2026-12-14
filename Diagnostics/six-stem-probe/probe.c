@@ -2,7 +2,7 @@
 // with a chosen stack size (iOS gives background threads 512 KB), and samples memory
 // while ONNX Runtime works. Prints lines starting with "PROBE" for the CI summary.
 //
-// usage: probe MODEL WINDOWS STACK_KB THREADS
+// usage: probe MODEL WINDOWS STACK_KB THREADS [INPUT.raw OUTPUT.raw]
 #define _GNU_SOURCE
 #include "ONNXRuntimeBridge.h"
 #include <math.h>
@@ -55,6 +55,8 @@ struct job {
     const char *model;
     int windows;
     int threads;
+    const char *input_path;   // optional: 2 x N float32 (left then right)
+    const char *output_path;  // optional: guitar output of the first window
     int ok;
 };
 
@@ -71,10 +73,21 @@ static void *work(void *arg) {
 
     float *input = malloc(sizeof(float) * 2 * N);
     float *output = malloc(sizeof(float) * 2 * N);
-    for (int i = 0; i < N; i++) {
-        float t = (float)i / 44100.0f;
-        input[i] = 0.3f * sinf(2.0f * (float)M_PI * 196.0f * t);          // left
-        input[N + i] = 0.3f * sinf(2.0f * (float)M_PI * 246.9f * t);      // right
+    if (job->input_path) {
+        FILE *file = fopen(job->input_path, "rb");
+        size_t read = file ? fread(input, sizeof(float), 2 * N, file) : 0;
+        if (file) fclose(file);
+        if (read != 2 * N) {
+            printf("PROBE could not read %s (%zu floats)\n", job->input_path, read);
+            htd6_destroy_session(session);
+            return NULL;
+        }
+    } else {
+        for (int i = 0; i < N; i++) {
+            float t = (float)i / 44100.0f;
+            input[i] = 0.3f * sinf(2.0f * (float)M_PI * 196.0f * t);      // left
+            input[N + i] = 0.3f * sinf(2.0f * (float)M_PI * 246.9f * t);  // right
+        }
     }
     for (int w = 0; w < job->windows; w++) {
         memset(error, 0, sizeof error);
@@ -91,6 +104,13 @@ static void *work(void *arg) {
             htd6_destroy_session(session);
             return NULL;
         }
+        if (w == 0 && job->output_path) {
+            FILE *file = fopen(job->output_path, "wb");
+            if (file) {
+                fwrite(output, sizeof(float), 2 * N, file);
+                fclose(file);
+            }
+        }
     }
     htd6_destroy_session(session);
     printf("PROBE destroyed | rss %ldMB\n", status_kb("VmRSS:") / 1024);
@@ -102,10 +122,11 @@ static void *work(void *arg) {
 
 int main(int argc, char **argv) {
     if (argc < 5) {
-        fprintf(stderr, "usage: probe MODEL WINDOWS STACK_KB THREADS\n");
+        fprintf(stderr, "usage: probe MODEL WINDOWS STACK_KB THREADS [INPUT.raw OUTPUT.raw]\n");
         return 2;
     }
-    struct job job = {argv[1], atoi(argv[2]), atoi(argv[4]), 0};
+    struct job job = {argv[1], atoi(argv[2]), atoi(argv[4]),
+                      argc > 5 ? argv[5] : NULL, argc > 6 ? argv[6] : NULL, 0};
     size_t stack_kb = (size_t)atol(argv[3]);
     printf("PROBE start runtime %s | stack %zuKB | intra-op threads %d | windows %d\n",
            htd6_runtime_version(), stack_kb, job.threads, job.windows);
