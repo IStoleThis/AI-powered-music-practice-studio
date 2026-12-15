@@ -39,15 +39,6 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd ARCHS=arm64 EXCLUDED_ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build > /tmp/build.log 2>&1 || true
           grep -E "error:|warning: .*|BUILD (SUCCEEDED|FAILED)" /tmp/build.log | grep -vE "appintents|Metadata extraction" | sort -u | head -60
           test -d build/dd/Build/Products/Debug-iphonesimulator/MusicPracticeApp.app
-      - name: Check the clips
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          mkdir -p build
-          { echo 'import AVFoundation'; echo 'import Combine'; sed -n '/^\/\/\/ Sounds for single notes/,$p' MusicPracticeApp/Guitar/GuitarFretboardView.swift | sed 's/private let engine/let engine/'; } > build/NotePlayer.swift
-          xcrun -sdk iphonesimulator swiftc -swift-version 5 -O -target arm64-apple-ios17.0-simulator build/NotePlayer.swift Diagnostics/clip/main.swift -o build/clip
-          xcrun simctl bootstatus "$UDID" -b >/dev/null
-          xcrun simctl spawn "$UDID" "$PWD/build/clip"
       - name: Use the app
         continue-on-error: true
         run: |

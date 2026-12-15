@@ -27,6 +27,15 @@ final class LiveFretboardTests: XCTestCase {
         XCTAssertTrue(neck.waitForExistence(timeout: 20), "no neck")
     }
 
+    /// Half speed makes the 24-second demo song last 48 seconds; taps are slow while it plays.
+    private func halfSpeed() {
+        app.buttons["Playback speed"].firstMatch.tap()
+        app.buttons["0.5×"].firstMatch.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+    }
+    /// The time on the left of the slider.
+    private var clock: String { app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+:[0-9][0-9]'")).allElementsBoundByIndex.map(\.label).first ?? "?" }
+
     private func shot(_ name: String) {
         let device = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? "phone"
         try? XCUIScreen.main.screenshot().pngRepresentation
@@ -68,12 +77,12 @@ final class LiveFretboardTests: XCTestCase {
     func test2FollowsPlayback() {
         openLive(at: "4.0")
         play.tap()
-        var seen: [String] = []
+        var seen: [String] = [], shown = false
         let start = Date()
         while Date().timeIntervalSince(start) < 6 {
             let now = place
             if seen.last != now { seen.append(now) }
-            if now == "Frets 0 2 2 x x x", seen.count > 1 { shot("playing-chord") }
+            if now == "Frets x 0 2 2 x x", !shown { shot("playing-chord"); shown = true }
         }
         note("while playing: \(seen)")
         XCTAssertTrue(seen.contains("Frets 0 2 2 x x x"))
@@ -96,22 +105,26 @@ final class LiveFretboardTests: XCTestCase {
     }
 
     func test3SoundMenu() {
-        openLive(at: "5.6")
+        openLive(at: "0.1")
         let guitarOnly = app.buttons["Sound: guitar only"].firstMatch
         XCTAssertTrue(guitarOnly.waitForExistence(timeout: 5))
-        play.tap(); Thread.sleep(forTimeInterval: 0.5)
+        halfSpeed()
+        play.tap()
         guitarOnly.tap()
         XCTAssertTrue(app.buttons["Instrument mix"].waitForExistence(timeout: 5))
         shot("sound-menu")
         app.buttons["Instrument mix"].firstMatch.tap()
         let mix = app.buttons["Sound: Instrument mix"].firstMatch
         XCTAssertTrue(mix.waitForExistence(timeout: 5))
-        XCTAssertTrue(pause.exists, "changing the sound must not stop the music")
+        XCTAssertTrue(pause.exists, "changing the sound must not stop the music (at \(clock))")
+        shot("playing-mix")
         mix.tap()
         XCTAssertTrue(app.buttons["Guitar only"].waitForExistence(timeout: 5))
         app.buttons["Guitar only"].firstMatch.tap()
         XCTAssertTrue(guitarOnly.waitForExistence(timeout: 5))
-        pause.tap()
+        XCTAssertTrue(pause.exists, "back to the guitar must not stop the music (at \(clock))")
+        note("after two sound changes: \(clock)")
+        if pause.exists { pause.tap() }
         guitarOnly.tap()
         let rings = app.descendants(matching: .any)["Show the next notes"].firstMatch
         XCTAssertTrue(rings.waitForExistence(timeout: 5))
@@ -119,6 +132,25 @@ final class LiveFretboardTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.6)
         shot("without-next-notes")
         guitarOnly.tap(); _ = rings.waitForExistence(timeout: 5); rings.tap()
+    }
+
+    /// Practice plays the full song; Live plays the guitar alone; Practice gets its song back.
+    func test3bFullSongComesBack() {
+        openLive(at: "0.1")
+        halfSpeed()
+        app.tabBars.buttons["Practice"].firstMatch.tap()
+        let song = app.segmentedControls.buttons["Full song"].firstMatch
+        XCTAssertTrue(song.waitForExistence(timeout: 5))
+        song.tap()
+        play.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        app.tabBars.buttons["Fretboard"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Sound: guitar only"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(pause.exists, "keeps playing on Live (at \(clock))")
+        app.tabBars.buttons["Practice"].firstMatch.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5), "keeps playing back on Practice")
+        XCTAssertTrue(song.isSelected, "the full song is still chosen")
+        pause.tap()
     }
 
     func test4TabsAndModes() {
@@ -164,10 +196,18 @@ final class LiveFretboardTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         Thread.sleep(forTimeInterval: 1.5)
         shot("landscape")
-        app.swipeUp()
-        Thread.sleep(forTimeInterval: 0.8)
-        shot("landscape-scrolled")
+        for button in [play, next, previous, app.buttons["Playback speed"].firstMatch, app.buttons["Sound: guitar only"].firstMatch] {
+            XCTAssertTrue(button.isHittable, "\(button) is out of reach")
+        }
+        next.tap()
+        XCTAssertEqual(place, "Frets 3 x 0 0 x x")
+        play.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        shot("landscape-playing")
         XCUIDevice.shared.orientation = .portrait
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(neck.exists)
+        shot("back-to-portrait")
     }
 
     func test7SetupStates() {
