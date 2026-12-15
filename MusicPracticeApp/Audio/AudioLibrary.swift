@@ -112,6 +112,8 @@ final class AudioLibrary: ObservableObject {
             project.stems.removeAll { $0.instrument == asset.instrument }
             project.stems.append(asset)
         }
+        let replacedInstruments = Set(generated.map(\.instrument))
+        project.sheetMusicArrangements.removeAll { replacedInstruments.contains($0.instrument) }
 
         // Load the newly written files before deleting replaced stems. This keeps
         // the previous working mix intact if a generated file cannot be opened.
@@ -153,6 +155,7 @@ final class AudioLibrary: ObservableObject {
         let previousGuitar = project.stems.filter { $0.instrument == .guitar }
         project.stems.removeAll { $0.instrument == .guitar }
         project.stems.append(contentsOf: generated)
+        project.sheetMusicArrangements.removeAll { $0.instrument == .guitar }
 
         do {
             try loadStemFiles(for: project)
@@ -168,6 +171,60 @@ final class AudioLibrary: ObservableObject {
         for previous in previousGuitar {
             try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
         }
+    }
+
+    /// Transcribes one separated instrument stem and saves its own score arrangement and settings.
+    func generateSheetMusic(for instrument: InstrumentStem,
+                            tempoBPM: Int,
+                            timeNumerator: Int,
+                            timeDenominator: Int,
+                            keySignatureFifths: Int,
+                            using service: InstrumentTranscriptionService) async throws {
+        guard var project = currentSong else {
+            throw NSError(domain: "MusicPractice", code: 5, userInfo: [NSLocalizedDescriptionKey: "Choose a song before creating sheet music."])
+        }
+
+        let existingStem = project.stems.first(where: { $0.instrument == instrument })
+        guard existingStem != nil || instrument == .guitar else {
+            throw NSError(domain: "MusicPractice", code: 8, userInfo: [NSLocalizedDescriptionKey: "Separate this instrument first, then create its sheet music."])
+        }
+        let sourceName = existingStem?.fileName ?? project.fileName
+        let sourceURL = songsDirectory.appendingPathComponent(sourceName)
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+            throw NSError(domain: "MusicPractice", code: 6, userInfo: [NSLocalizedDescriptionKey: "The selected instrument audio is missing. Import or separate it again and retry."])
+        }
+
+        let notes = try await service.transcribe(audioURL: sourceURL, instrument: instrument)
+        guard !notes.isEmpty else {
+            throw NSError(domain: "MusicPractice", code: 7, userInfo: [NSLocalizedDescriptionKey: "No stable notes were found on this track. Try isolating the instrument again or choose a cleaner stem."])
+        }
+        let arrangement = SheetMusicArrangement(
+            instrument: instrument,
+            sourceFileName: sourceName,
+            events: notes,
+            tempoBPM: min(max(tempoBPM, 40), 240),
+            timeNumerator: min(max(timeNumerator, 2), 12),
+            timeDenominator: [2, 4, 8, 16].contains(timeDenominator) ? timeDenominator : 4,
+            keySignatureFifths: instrument == .drums ? 0 : min(max(keySignatureFifths, -7), 7)
+        )
+        project.sheetMusicArrangements.removeAll { $0.instrument == instrument }
+        project.sheetMusicArrangements.append(arrangement)
+        update(project)
+    }
+
+    /// Updates score formatting without rerunning audio analysis.
+    func updateSheetMusicSettings(for instrument: InstrumentStem,
+                                  tempoBPM: Int,
+                                  timeNumerator: Int,
+                                  timeDenominator: Int,
+                                  keySignatureFifths: Int) {
+        guard var project = currentSong,
+              let index = project.sheetMusicArrangements.firstIndex(where: { $0.instrument == instrument }) else { return }
+        project.sheetMusicArrangements[index].tempoBPM = min(max(tempoBPM, 40), 240)
+        project.sheetMusicArrangements[index].timeNumerator = min(max(timeNumerator, 2), 12)
+        project.sheetMusicArrangements[index].timeDenominator = [2, 4, 8, 16].contains(timeDenominator) ? timeDenominator : 4
+        project.sheetMusicArrangements[index].keySignatureFifths = instrument == .drums ? 0 : min(max(keySignatureFifths, -7), 7)
+        update(project)
     }
 
     /// Imports a user-supplied stem and copies it into the app's private song folder.
@@ -192,6 +249,7 @@ final class AudioLibrary: ObservableObject {
             let previousStems = project.stems.filter { $0.instrument == instrument }
             project.stems.removeAll { $0.instrument == instrument }
             project.stems.append(StemAsset(instrument: instrument, fileName: destination.lastPathComponent))
+            project.sheetMusicArrangements.removeAll { $0.instrument == instrument }
             try loadStemFiles(for: project)
             update(project)
             for previous in previousStems {

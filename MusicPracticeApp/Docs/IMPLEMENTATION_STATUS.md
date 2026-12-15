@@ -29,6 +29,17 @@ Implemented on the separate guitar-tab feature branch:
 - Prefer lower frets and smaller hand-position changes.
 - Preserve unplayable notes as unresolved.
 
+## Milestone 3 — per-stem sheet music
+
+Implemented:
+- Select an isolated vocals, guitar, bass, drums, piano, or other stem and save its own score arrangement with the song.
+- Use standard treble, bass, and percussion clefs; place piano parts on a treble-and-bass grand staff.
+- Set tempo, time signature, and key signature; quantize note starts to sixteenths and write standard note values, rests, ties, measures, and barlines.
+- Follow playback with a score cursor and export each instrument as MusicXML 4.0.
+- Write guitar and bass notation one octave above sounding pitch, using standard transposing-instrument notation.
+
+Pitched stems currently follow one dominant note at a time, so guitar and piano chords are not fully transcribed. Drum hits use a lightweight spectral-band onset classifier. Tempo, meter, and key are user-editable rather than inferred. This is a practice draft that still needs listening review.
+
 ## Milestone 4 — on-device source separation integration
 
 In progress:
@@ -45,8 +56,7 @@ Model constraints:
 
 Not yet implemented:
 - Dedicated high-quality guitar source separation.
-- Guitar audio transcription and note-event generation.
-- Scrolling tablature and sheet-music renderer.
+- Polyphonic chord transcription, playable-string tablature, and PDF export.
 - Microphone scoring, note-error detection, and section retry.
 - Lyrics and vocal synchronization.
 - Provider-specific music imports.

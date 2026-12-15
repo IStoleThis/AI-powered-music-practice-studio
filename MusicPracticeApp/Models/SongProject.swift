@@ -1,6 +1,6 @@
 import Foundation
 
-enum InstrumentStem: String, CaseIterable, Identifiable, Codable, Hashable {
+enum InstrumentStem: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
     case vocals, guitar, bass, drums, piano, other
     var id: String { rawValue }
 
@@ -22,17 +22,19 @@ struct SongProject: Identifiable, Codable, Equatable {
     var fileName: String
     var importedAt: Date
     var stems: [StemAsset]
+    var sheetMusicArrangements: [SheetMusicArrangement]
 
-    init(id: UUID = UUID(), title: String, fileName: String, importedAt: Date = .now, stems: [StemAsset] = []) {
+    init(id: UUID = UUID(), title: String, fileName: String, importedAt: Date = .now, stems: [StemAsset] = [], sheetMusicArrangements: [SheetMusicArrangement] = []) {
         self.id = id
         self.title = title
         self.fileName = fileName
         self.importedAt = importedAt
         self.stems = stems
+        self.sheetMusicArrangements = sheetMusicArrangements
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, fileName, importedAt, stems
+        case id, title, fileName, importedAt, stems, guitarNoteEvents, sheetMusicArrangements
     }
 
     init(from decoder: Decoder) throws {
@@ -42,6 +44,21 @@ struct SongProject: Identifiable, Codable, Equatable {
         fileName = try values.decode(String.self, forKey: .fileName)
         importedAt = try values.decode(Date.self, forKey: .importedAt)
         stems = try values.decodeIfPresent([StemAsset].self, forKey: .stems) ?? []
+        if let arrangements = try values.decodeIfPresent([SheetMusicArrangement].self, forKey: .sheetMusicArrangements) {
+            sheetMusicArrangements = arrangements
+        } else if let legacyNotes = try values.decodeIfPresent([InstrumentNoteEvent].self, forKey: .guitarNoteEvents), !legacyNotes.isEmpty {
+            sheetMusicArrangements = [SheetMusicArrangement(
+                instrument: .guitar,
+                sourceFileName: fileName,
+                events: legacyNotes,
+                tempoBPM: 120,
+                timeNumerator: 4,
+                timeDenominator: 4,
+                keySignatureFifths: 0
+            )]
+        } else {
+            sheetMusicArrangements = []
+        }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -51,6 +68,7 @@ struct SongProject: Identifiable, Codable, Equatable {
         try values.encode(fileName, forKey: .fileName)
         try values.encode(importedAt, forKey: .importedAt)
         try values.encode(stems, forKey: .stems)
+        try values.encode(sheetMusicArrangements, forKey: .sheetMusicArrangements)
     }
 }
 
@@ -74,8 +92,8 @@ protocol OnDeviceStemSeparationService {
     func separate(audioURL: URL) async throws -> [StemAsset]
 }
 
-/// A timestamped detected note from a monophonic or polyphonic guitar transcription.
-struct GuitarNoteEvent: Identifiable, Codable, Equatable {
+/// A timestamped note event detected from an isolated instrument recording.
+struct InstrumentNoteEvent: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var midiPitch: Int
     var startTime: TimeInterval
@@ -91,7 +109,33 @@ struct GuitarNoteEvent: Identifiable, Codable, Equatable {
     }
 }
 
-/// A replaceable boundary for converting an isolated guitar recording into note events.
-protocol GuitarTranscriptionService {
-    func transcribe(audioURL: URL) async throws -> [GuitarNoteEvent]
+/// The transcribed notes and editable score settings for one isolated instrument stem.
+struct SheetMusicArrangement: Identifiable, Codable, Equatable, Sendable {
+    var id: InstrumentStem { instrument }
+    var instrument: InstrumentStem
+    var sourceFileName: String
+    var events: [InstrumentNoteEvent]
+    var tempoBPM: Int
+    var timeNumerator: Int
+    var timeDenominator: Int
+    var keySignatureFifths: Int
+    var generatedAt: Date
+
+    init(instrument: InstrumentStem, sourceFileName: String, events: [InstrumentNoteEvent],
+         tempoBPM: Int, timeNumerator: Int, timeDenominator: Int,
+         keySignatureFifths: Int = 0, generatedAt: Date = .now) {
+        self.instrument = instrument
+        self.sourceFileName = sourceFileName
+        self.events = events
+        self.tempoBPM = tempoBPM
+        self.timeNumerator = timeNumerator
+        self.timeDenominator = timeDenominator
+        self.keySignatureFifths = keySignatureFifths
+        self.generatedAt = generatedAt
+    }
+}
+
+/// Replaceable boundary for turning one separated instrument recording into note events.
+protocol InstrumentTranscriptionService: Sendable {
+    func transcribe(audioURL: URL, instrument: InstrumentStem) async throws -> [InstrumentNoteEvent]
 }

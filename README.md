@@ -59,12 +59,15 @@ AltStore signs the app with your Apple ID when it installs it. With a free Apple
 
 **Learn the fretboard.** Tap any string and fret to see the note, which finger to use, and hear it. Turn on *Show every note* to see the whole neck.
 
+**Turn separated tracks into practice scores.** Choose a guitar, bass, vocal, piano, other, or drum stem and create its own measure-based score. Piano uses a treble-and-bass grand staff; guitar and bass use their standard octave notation. Set the tempo, meter, and key, follow the playback cursor, and export a MusicXML file for other notation apps.
+
 **Find songs to learn.** Connect Spotify to browse your playlists and liked songs for ideas, then import audio you own to practice it.
 
 ## Coming next
 
-- Note detection on the guitar track, turned into tabs and finger positions
-- Sheet music for each instrument
+- Guitar tablature with playable string and fret positions
+- Polyphonic chord transcription and automatic tempo/key detection
+- PDF score export
 - Looping a section, with a restart point you choose
 - Listening through the microphone to check your timing and notes
 - Lyrics that scroll with the vocals

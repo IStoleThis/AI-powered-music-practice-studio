@@ -19,6 +19,12 @@ struct PracticeView: View {
     @State private var source: PlaybackSource = .fullSong
     @State private var waveform: [Float] = []
     @State private var soloStem: InstrumentStem?
+    @State private var isBuildingScore = false
+    @State private var selectedSheetInstrument: InstrumentStem = .guitar
+    @State private var scoreTempoBPM = 120
+    @State private var scoreMeterCode = 404
+    @State private var scoreKeyFifths = 0
+    @State private var musicXMLURL: URL?
 
     @State private var metronome = MetronomeEngine()
     @State private var bpm = 80
@@ -37,6 +43,7 @@ struct PracticeView: View {
                             header(song)
                             playerCard
                             speedCard
+                            transcriptionCard(song)
                             instrumentsCard.id("mixer")
                             separationCard.id("separation")
                             metronomeCard.id("metronome")
@@ -68,7 +75,17 @@ struct PracticeView: View {
             soloStem = nil
             if stems.isEmpty { source = .fullSong }
             else if !library.isAnythingPlaying { source = .stems }
+            if !stems.contains(selectedSheetInstrument) {
+                selectedSheetInstrument = stems.first ?? .guitar
+            }
         }
+        .onChange(of: selectedSheetInstrument) { instrument in
+            musicXMLURL = nil
+            loadScoreSettings(for: instrument)
+        }
+        .onChange(of: scoreTempoBPM) { _ in persistScoreSettings() }
+        .onChange(of: scoreMeterCode) { _ in persistScoreSettings() }
+        .onChange(of: scoreKeyFifths) { _ in persistScoreSettings() }
         .onChange(of: source) { newSource in switchSource(to: newSource) }
         .onChange(of: bpm) { newValue in metronome.bpm = newValue }
         .onAppear {
@@ -197,7 +214,12 @@ struct PracticeView: View {
     private func refreshForCurrentSong() async {
         waveform = []
         soloStem = nil
+        musicXMLURL = nil
         source = library.availableStems.isEmpty ? .fullSong : .stems
+        selectedSheetInstrument = library.availableStems.first(where: { $0 == .guitar })
+            ?? library.availableStems.first
+            ?? .guitar
+        loadScoreSettings(for: selectedSheetInstrument)
         guard let url = library.currentSongURL else { return }
         let samples = await WaveformAnalyzer.envelope(of: url)
         withAnimation(.easeOut(duration: 0.35)) { waveform = samples }
@@ -234,6 +256,183 @@ struct PracticeView: View {
 
     private func speedLabel(_ value: Float) -> String {
         String(format: "%g×", value)
+    }
+
+    // MARK: - Sheet music
+
+    private func transcriptionCard(_ song: SongProject) -> some View {
+        let available = library.availableStems.isEmpty ? [InstrumentStem.guitar] : library.availableStems
+        let arrangement = song.sheetMusicArrangements.first(where: { $0.instrument == selectedSheetInstrument })
+        let hasDedicatedStem = song.stems.contains(where: { $0.instrument == selectedSheetInstrument })
+        let meterNumerator = scoreMeterCode / 100
+        let meterDenominator = scoreMeterCode % 100
+
+        VStack(alignment: .leading, spacing: 14) {
+            CardHeader(title: "Sheet music", systemImage: "music.note.list", tint: Theme.accent)
+
+            HStack {
+                Text("Instrument track")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.secondaryText)
+                Spacer()
+                Picker("Instrument track", selection: $selectedSheetInstrument) {
+                    ForEach(available) { instrument in
+                        Text(instrument.title).tag(instrument)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(Theme.accent)
+            }
+
+            Text(hasDedicatedStem
+                 ? "Analyzes the isolated \(selectedSheetInstrument.title.lowercased()) track on this iPhone."
+                 : "No isolated guitar track is attached yet. This pass uses the current audio; separate stems for cleaner results.")
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Stepper(value: $scoreTempoBPM, in: 40...240) {
+                    Text("Quarter-note tempo: \(scoreTempoBPM) BPM")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                .labelsHidden()
+                Text("\(scoreTempoBPM) BPM")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(Theme.accent)
+                    .frame(minWidth: 62)
+            }
+
+            HStack {
+                Picker("Time signature", selection: $scoreMeterCode) {
+                    Text("2/4").tag(204)
+                    Text("3/4").tag(304)
+                    Text("4/4").tag(404)
+                    Text("6/8").tag(608)
+                    Text("12/8").tag(1208)
+                }
+                .pickerStyle(.menu)
+
+                Spacer()
+
+                Picker("Key signature", selection: $scoreKeyFifths) {
+                    ForEach(-7...7, id: \.self) { fifths in
+                        Text(SheetMusicComposer.keyLabel(for: fifths)).tag(fifths)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(selectedSheetInstrument == .drums)
+            }
+            .font(.caption.weight(.semibold))
+
+            Text(selectedSheetInstrument == .drums
+                 ? "Kick, snare, and hi-hat hits are placed on a percussion staff. Review the detected hits."
+                 : "Pitched stems follow one dominant note at a time. Chords and rhythm are estimates; adjust tempo, meter, and key before practicing.")
+                .font(.caption2)
+                .foregroundStyle(Theme.tertiaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                Task {
+                    isBuildingScore = true
+                    defer { isBuildingScore = false }
+                    do {
+                        try await library.generateSheetMusic(
+                            for: selectedSheetInstrument,
+                            tempoBPM: scoreTempoBPM,
+                            timeNumerator: meterNumerator,
+                            timeDenominator: meterDenominator,
+                            keySignatureFifths: scoreKeyFifths,
+                            using: InstrumentAudioTranscriptionService()
+                        )
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+            } label: {
+                Label(isBuildingScore ? "Finding notes…" : (arrangement == nil ? "Build sheet music" : "Rebuild from track"),
+                      systemImage: isBuildingScore ? "hourglass" : "music.note")
+            }
+            .buttonStyle(GradientButtonStyle())
+            .disabled(isBuildingScore)
+
+            if isBuildingScore {
+                ProgressView("Analyzing audio locally")
+                    .tint(Theme.accent)
+                    .font(.caption)
+            }
+
+            if let arrangement {
+                HStack {
+                    Text("\(arrangement.events.count) detected events · \(SheetMusicComposer.keyLabel(for: arrangement.keySignatureFifths)) · \(arrangement.timeNumerator)/\(arrangement.timeDenominator)")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(Theme.tertiaryText)
+                    Spacer()
+                    if hasDedicatedStem {
+                        Button {
+                            soloInstrumentStem(selectedSheetInstrument)
+                        } label: {
+                            Label("Solo", systemImage: soloStem == selectedSheetInstrument ? "headphones" : "speaker.wave.2")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Button {
+                        do {
+                            musicXMLURL = try MusicXMLExporter.writeFile(for: arrangement, songTitle: song.title)
+                        } catch {
+                            errorMessage = "Unable to create the MusicXML score: \(error.localizedDescription)"
+                        }
+                    } label: {
+                        Label("Export", systemImage: "square.and.arrow.up")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if let musicXMLURL {
+                    ShareLink(item: musicXMLURL, preview: SharePreview("\(song.title) — \(selectedSheetInstrument.title)")) {
+                        Label("Share MusicXML file", systemImage: "music.note.list")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .tint(Theme.accent)
+                }
+
+                InstrumentSheetMusicView(arrangement: arrangement, currentTime: library.currentTime)
+                    .padding(.horizontal, -14)
+            }
+        }
+        .card()
+    }
+
+    private func loadScoreSettings(for instrument: InstrumentStem) {
+        guard let arrangement = library.currentSong?.sheetMusicArrangements.first(where: { $0.instrument == instrument }) else {
+            scoreTempoBPM = 120
+            scoreMeterCode = 404
+            scoreKeyFifths = 0
+            return
+        }
+        scoreTempoBPM = arrangement.tempoBPM
+        scoreMeterCode = arrangement.timeNumerator * 100 + arrangement.timeDenominator
+        scoreKeyFifths = arrangement.keySignatureFifths
+    }
+
+    private func persistScoreSettings() {
+        musicXMLURL = nil
+        library.updateSheetMusicSettings(
+            for: selectedSheetInstrument,
+            tempoBPM: scoreTempoBPM,
+            timeNumerator: scoreMeterCode / 100,
+            timeDenominator: scoreMeterCode % 100,
+            keySignatureFifths: scoreKeyFifths
+        )
+    }
+
+    private func soloInstrumentStem(_ instrument: InstrumentStem) {
+        guard library.availableStems.contains(instrument) else { return }
+        toggleSolo(instrument)
+        source = .stems
     }
 
     // MARK: - Instruments
