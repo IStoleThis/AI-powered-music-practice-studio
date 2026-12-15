@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Start booting a simulator and fetch XcodeGen
+      - name: Start booting a simulator
         run: |
           set -euo pipefail
           python3 - <<'PY' >> "$GITHUB_ENV"
@@ -28,10 +28,7 @@ jobs:
               print("SMALL=" + run("create", "Small", small[0]["identifier"], runtime).strip())
           PY
           cat "$GITHUB_ENV"
-          (brew install xcodegen >/tmp/brew.log 2>&1 || tail -5 /tmp/brew.log) &
           xcrun simctl boot "$(grep '^UDID' "$GITHUB_ENV" | cut -d= -f2)"
-          wait
-          which xcodegen
       - name: Build the app
         run: |
           set -euo pipefail
@@ -44,7 +41,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/ui-shots
-          (cd Diagnostics/ui && xcodegen generate)
           xcrun simctl ui "$UDID" appearance dark
           xcrun simctl install "$UDID" build/dd/Build/Products/Debug-iphonesimulator/MusicPracticeApp.app
           xcodebuild test -project Diagnostics/ui/UIProbe.xcodeproj -scheme UIProbe -destination "id=$UDID" -parallel-testing-enabled NO \
