@@ -7,6 +7,8 @@ import Foundation
 import ZIPFoundation
 
 /// Downloads and runs the four-stem HTDemucs Core ML model locally.
+/// Each stem is rebuilt from both model branches: time_output plus the inverse
+/// STFT of freq_output.
 /// This model produces vocals, drums, bass, and other; "other" is never
 /// relabelled as guitar.
 @MainActor
@@ -305,6 +307,102 @@ final class DemucsSeparationService: ObservableObject {
         vDSP_vsmul(result, 1, &scale, &result, 1, vDSP_Length(result.count))
         return result
     }
+    private enum SpectralShape {
+        static let fftSize = 4096
+        static let hop = 1024
+        static let bins = 2048
+        static let frames = 336
+    }
+
+    /// Reads one [2048, 336] plane of a [1, C, 2048, 336] Float16/Float32 tensor,
+    /// row-major by frequency bin, respecting the tensor's strides.
+    private nonisolated static func readPlane(_ array: MLMultiArray, channel: Int) throws -> [Float] {
+        let bins = SpectralShape.bins, frames = SpectralShape.frames
+        let strides = array.strides.map(\.intValue)
+        let base = channel * strides[1]
+        var plane = [Float](repeating: 0, count: bins * frames)
+        switch array.dataType {
+        case .float32:
+            let pointer = array.dataPointer.bindMemory(to: Float.self, capacity: array.count)
+            for bin in 0..<bins { for frame in 0..<frames {
+                plane[bin * frames + frame] = pointer[base + bin * strides[2] + frame * strides[3]]
+            }}
+        case .float16:
+            let pointer = array.dataPointer.assumingMemoryBound(to: UInt16.self)
+            for bin in 0..<bins { for frame in 0..<frames {
+                plane[bin * frames + frame] = Float(Float16(bitPattern: pointer[base + bin * strides[2] + frame * strides[3]]))
+            }}
+        default:
+            throw SeparationError.invalidModel("The model's freq_output tensor could not be read.")
+        }
+        return plane
+    }
+
+    /// Inverse of `computeSpectralInput` for one channel, matching HTDemucs `_ispec`:
+    /// pad 2 empty frames on each side, run a normalized centered iSTFT with a Hann
+    /// window, then drop the 2048 centre padding plus the 1536 spectral padding.
+    /// Follows the model publisher's reference app (john-rocky/CoreML-Models DemucsDemo).
+    private nonisolated static func inverseSpectrogram(real: [Float], imag: [Float], segmentSamples: Int) -> [Float] {
+        let fftSize = SpectralShape.fftSize, hop = SpectralShape.hop
+        let bins = SpectralShape.bins, frames = SpectralShape.frames
+        let paddedFrames = frames + 4
+        let rawLength = (paddedFrames - 1) * hop + fftSize
+        let log2n = vDSP_Length(log2(Float(fftSize)))
+        guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else {
+            return [Float](repeating: 0, count: segmentSamples)
+        }
+        defer { vDSP_destroy_fftsetup(setup) }
+        let window = (0..<fftSize).map { Float(0.5 * (1 - cos(2 * Double.pi * Double($0) / Double(fftSize)))) }
+
+        var output = [Float](repeating: 0, count: rawLength)
+        var windowSum = [Float](repeating: 0, count: rawLength)
+        var re = [Float](repeating: 0, count: bins)
+        var im = [Float](repeating: 0, count: bins)
+        var frameSamples = [Float](repeating: 0, count: fftSize)
+        // vDSP's packed real FFT scales by 2 forward and by N on inverse; the model's
+        // spectrum is torch-normalized (1/sqrt(N)), so undo that with sqrt(N).
+        var inverseScale = Float(sqrt(Double(fftSize))) / Float(2 * fftSize)
+
+        // Padded frames 0, 1 and the last 2 are all zero, so they add nothing.
+        for f in 0..<frames {
+            re[0] = real[f] * 2
+            im[0] = 0 // packed Nyquist bin; HTDemucs drops it
+            for k in 1..<bins {
+                re[k] = real[k * frames + f] * 2
+                im[k] = imag[k * frames + f] * 2
+            }
+            re.withUnsafeMutableBufferPointer { rp in im.withUnsafeMutableBufferPointer { ip in
+                var split = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
+                vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(kFFTDirection_Inverse))
+                frameSamples.withUnsafeMutableBufferPointer { dst in
+                    dst.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: bins) { cp in
+                        vDSP_ztoc(&split, 1, cp, 2, vDSP_Length(bins))
+                    }
+                }
+            }}
+            vDSP_vsmul(frameSamples, 1, &inverseScale, &frameSamples, 1, vDSP_Length(fftSize))
+            vDSP_vmul(frameSamples, 1, window, 1, &frameSamples, 1, vDSP_Length(fftSize))
+            let start = (f + 2) * hop
+            for i in 0..<fftSize {
+                output[start + i] += frameSamples[i]
+                windowSum[start + i] += window[i] * window[i]
+            }
+        }
+        // Every padded frame contributes window^2 to the normaliser, even the empty ones.
+        for f in [0, 1, frames + 2, frames + 3] {
+            let start = f * hop
+            for i in 0..<fftSize { windowSum[start + i] += window[i] * window[i] }
+        }
+
+        let trimStart = fftSize / 2 + hop / 2 * 3
+        var result = [Float](repeating: 0, count: segmentSamples)
+        for i in 0..<segmentSamples {
+            let sum = windowSum[trimStart + i]
+            result[i] = sum > 1e-8 ? output[trimStart + i] / sum : 0
+        }
+        return result
+    }
+
     /// Runs fixed-size 7.8-second model windows with 25% overlap-add.
     /// Only the four stems in the published model contract are returned.
     private nonisolated static func run(
@@ -369,6 +467,22 @@ final class DemucsSeparationService: ObservableObject {
                   separated.dataType == .float16 || separated.dataType == .float32 else {
                 throw SeparationError.invalidModel("The model output did not match the expected Float16/Float32 [1, 8, 343980] time_output tensor.")
             }
+            // HTDemucs is a hybrid model: each stem is the time branch plus the inverse
+            // STFT of the frequency branch. The frequency branch carries most of the
+            // separation (vocals especially), so time_output alone is bleedy and thin.
+            guard let frequency = prediction.featureValue(for: "freq_output")?.multiArrayValue,
+                  frequency.shape.map(\.intValue) == [1, 16, SpectralShape.bins, SpectralShape.frames],
+                  frequency.dataType == .float16 || frequency.dataType == .float32 else {
+                throw SeparationError.invalidModel("The model output did not match the expected Float16/Float32 [1, 16, 2048, 336] freq_output tensor.")
+            }
+            // [stem][channel] -> segmentSamples of frequency-branch audio.
+            let frequencyAudio = try (0..<4).map { stem in
+                try (0..<2).map { channel in
+                    let real = try readPlane(frequency, channel: stem * 4 + channel * 2)
+                    let imag = try readPlane(frequency, channel: stem * 4 + channel * 2 + 1)
+                    return inverseSpectrogram(real: real, imag: imag, segmentSamples: segmentSamples)
+                }
+            }
 
             let sourceFloatPointer = separated.dataType == .float32
                 ? separated.dataPointer.bindMemory(to: Float.self, capacity: separated.count)
@@ -405,8 +519,8 @@ final class DemucsSeparationService: ObservableObject {
                     } else {
                         throw SeparationError.invalidModel("The model output tensor could not be read.")
                     }
-                    outputs[stem][destination] += leftSample * weight
-                    outputs[stem][destination + 1] += rightSample * weight
+                    outputs[stem][destination] += (leftSample + frequencyAudio[stem][0][frame]) * weight
+                    outputs[stem][destination + 1] += (rightSample + frequencyAudio[stem][1][frame]) * weight
                 }
             }
             progress(Double(chunkIndex + 1) / Double(chunkCount))
