@@ -71,25 +71,49 @@ struct LiveFretboardView: View {
 
     private func player(_ timeline: FretboardTimeline) -> some View {
         GeometryReader { geometry in
-            let height = min(max(geometry.size.height, 480), 860)
-            ScrollView {
-                VStack(spacing: 12) {
-                    if library.isGuitarTranscriptionOutdated { outdatedNotes }
-                    nowCard(timeline)
-                    neck(timeline)
-                        .frame(maxHeight: .infinity)
-                        .card(padding: 12)
-                    transport(timeline)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .padding(.bottom, 10)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
+            if geometry.size.width > geometry.size.height {
+                sideBySide(timeline)
+            } else {
+                column(timeline, available: geometry.size.height)
             }
-            .scrollDisabled(height <= geometry.size.height)
         }
+    }
+
+    private func column(_ timeline: FretboardTimeline, available: CGFloat) -> some View {
+        let height = min(max(available, 480), 860)
+        return ScrollView {
+            VStack(spacing: 12) {
+                if library.isGuitarTranscriptionOutdated { outdatedNotes }
+                nowCard(timeline)
+                neck(timeline)
+                    .card(padding: 12)
+                transport(timeline)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+        }
+        .scrollDisabled(height <= available)
+    }
+
+    /// With the phone held sideways, the whole neck and the controls only fit next to each other.
+    private func sideBySide(_ timeline: FretboardTimeline) -> some View {
+        HStack(spacing: 12) {
+            neck(timeline)
+                .card(padding: 12)
+            VStack(spacing: 12) {
+                nowCard(timeline)
+                Spacer(minLength: 0)
+                transport(timeline)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .frame(maxWidth: 1000, maxHeight: 620)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var outdatedNotes: some View {
@@ -121,7 +145,7 @@ struct LiveFretboardView: View {
                     } else if let step {
                         Text(names(of: step, in: timeline))
                     } else {
-                        Image(systemName: "guitars.fill")
+                        InstrumentIcon(stem: .guitar, size: 28, color: .white)
                     }
                 }
                 .font(.system(size: 24, weight: .heavy, design: .rounded))
@@ -355,8 +379,7 @@ struct LiveFretboardView: View {
         ScrollView {
             VStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 14) {
-                    CardHeader(title: "Live fretboard", systemImage: "guitars.fill",
-                               tint: InstrumentStem.guitar.color)
+                    CardHeader(title: "Live fretboard", systemImage: "music.note", tint: InstrumentStem.guitar.color)
                     setupContent
                 }
                 .card()
@@ -498,15 +521,15 @@ private struct NeckLights {
         let wait = step.start - time
         guard !isPlaying || wait < Self.preview else { return }
         // Rings shrink to the size of the note as its moment comes.
-        let closeness = isPlaying ? 1 - min(1, max(0, wait / Self.preview)) : 0.75
+        let closeness = isPlaying ? 1 - min(1, max(0, wait / Self.preview)) : 1
         let size = radius * CGFloat(isPlaying && !reduceMotion ? 1.12 + 0.7 * (1 - closeness) : 1.12)
         var context = context
-        context.opacity = 0.2 + 0.65 * closeness
+        context.opacity = 0.2 + 0.7 * closeness
         for note in step.notes where layout.shows(fret: note.fret) {
             let center = layout.center(string: note.string, fret: note.fret)
             let ring = Path(ellipseIn: CGRect(x: center.x - size, y: center.y - size, width: size * 2, height: size * 2))
             // Dark inside, to keep the string from running through the name.
-            context.fill(ring, with: .color(.black.opacity(0.6)))
+            context.fill(ring, with: .color(Theme.backgroundBottom))
             context.stroke(ring, with: .color(Theme.accentGold), lineWidth: 2)
             context.draw(label(timeline.key.noteName(note.midi), size: radius * 0.8).foregroundColor(Theme.accentGold),
                          at: center)

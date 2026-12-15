@@ -45,7 +45,14 @@ struct SheetMusicCard: View {
             .buttonStyle(GradientButtonStyle())
             HStack(spacing: 10) {
                 Button(action: onShowFretboard) {
-                    Label("Live fretboard", systemImage: "guitars.fill")
+                    Label {
+                        Text("Live fretboard")
+                    } icon: {
+                        Image("TabFretboard")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(height: 17)
+                    }
                 }
                 Button(action: detect) {
                     Label("Detect again", systemImage: "arrow.clockwise")
