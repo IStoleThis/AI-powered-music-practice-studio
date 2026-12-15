@@ -1,0 +1,23 @@
+name: UIProbe
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  UIProbe:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: probe.ui
+        GENERATE_INFOPLIST_FILE: YES
+        USES_XCTRUNNER: YES
+        CODE_SIGN_IDENTITY: "-"
+        SWIFT_VERSION: "5.0"
+schemes:
+  UIProbe:
+    build:
+      targets:
+        UIProbe: [test]
+    test:
+      targets: [UIProbe]

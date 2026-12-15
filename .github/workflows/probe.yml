@@ -1,0 +1,90 @@
+name: Live fretboard probe (temporary)
+on:
+  push:
+    branches: ["probe/**"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start booting a simulator and fetch XcodeGen
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, re, subprocess
+          run = lambda *a: subprocess.run(["xcrun", "simctl", *a], capture_output=True, text=True, check=True).stdout
+          devices = json.loads(run("list", "devices", "available", "-j"))["devices"]
+          version = lambda r: [int(x) for x in re.findall(r"\d+", r.split("iOS-")[-1])]
+          ios = sorted((k for k in devices if "iOS" in k and devices[k]), key=version)
+          runtime = ios[-1]
+          pro = [d for d in devices[runtime] if "Pro" in d["name"] and "Max" not in d["name"] and d["name"].startswith("iPhone")]
+          print("UDID=" + pro[-1]["udid"])
+          types = json.loads(run("list", "devicetypes", "-j"))["devicetypes"]
+          small = [t for t in types if t["name"].startswith("iPhone SE (3rd")]
+          if small:
+              print("SMALL=" + run("create", "Small", small[0]["identifier"], runtime).strip())
+          PY
+          cat "$GITHUB_ENV"
+          (brew install xcodegen >/tmp/brew.log 2>&1 || tail -5 /tmp/brew.log) &
+          xcrun simctl boot "$(grep '^UDID' "$GITHUB_ENV" | cut -d= -f2)"
+          wait
+          which xcodegen
+      - name: Build the app
+        run: |
+          set -euo pipefail
+          xcodebuild -project MusicPracticeApp/MusicPracticeApp.xcodeproj -scheme MusicPracticeApp -sdk iphonesimulator -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd ARCHS=arm64 EXCLUDED_ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build > /tmp/build.log 2>&1 || true
+          grep -E "error:|warning: .*|BUILD (SUCCEEDED|FAILED)" /tmp/build.log | grep -vE "appintents|Metadata extraction" | sort -u | head -60
+          test -d build/dd/Build/Products/Debug-iphonesimulator/MusicPracticeApp.app
+      - name: Check the clips
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          { echo 'import AVFoundation'; echo 'import Combine'; sed -n '/^\/\/\/ Sounds for single notes/,$p' MusicPracticeApp/Guitar/GuitarFretboardView.swift | sed 's/private let engine/let engine/'; } > build/NotePlayer.swift
+          xcrun -sdk iphonesimulator swiftc -swift-version 5 -O -target arm64-apple-ios17.0-simulator build/NotePlayer.swift Diagnostics/clip/main.swift -o build/clip
+          xcrun simctl bootstatus "$UDID" -b >/dev/null
+          xcrun simctl spawn "$UDID" "$PWD/build/clip"
+      - name: Use the app
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ui-shots
+          (cd Diagnostics/ui && xcodegen generate)
+          xcrun simctl ui "$UDID" appearance dark
+          xcrun simctl install "$UDID" build/dd/Build/Products/Debug-iphonesimulator/MusicPracticeApp.app
+          xcodebuild test -project Diagnostics/ui/UIProbe.xcodeproj -scheme UIProbe -destination "id=$UDID" -parallel-testing-enabled NO \
+            -derivedDataPath build/ui > /tmp/ui.log 2>&1 || true
+          grep -E "CHECK|error:|Test Case.*(passed|failed)|Executed|TEST (SUCCEEDED|FAILED)" /tmp/ui.log | sort -u | head -80 || tail -60 /tmp/ui.log
+      - name: Use the app on a small phone
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          [ -n "${SMALL:-}" ] || { echo "no small iPhone"; exit 0; }
+          xcrun simctl shutdown "$UDID" || true
+          xcrun simctl boot "$SMALL"; xcrun simctl bootstatus "$SMALL" -b >/dev/null
+          xcrun simctl ui "$SMALL" appearance dark
+          xcrun simctl install "$SMALL" build/dd/Build/Products/Debug-iphonesimulator/MusicPracticeApp.app
+          xcodebuild test -project Diagnostics/ui/UIProbe.xcodeproj -scheme UIProbe -destination "id=$SMALL" -parallel-testing-enabled NO \
+            -only-testing:UIProbe/LiveFretboardTests/test1StepsThroughTheSong -only-testing:UIProbe/LiveFretboardTests/test6Landscape \
+            -derivedDataPath build/ui > /tmp/ui-small.log 2>&1 || true
+          grep -E "CHECK|error:|Test Case.*(passed|failed)|Executed|TEST (SUCCEEDED|FAILED)" /tmp/ui-small.log | sort -u | head -40 || tail -40 /tmp/ui-small.log
+      - name: Crash reports
+        if: always()
+        run: |
+          ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i MusicPractice | head -3 | while read -r f; do
+            echo "== $f"; head -c 6000 ~/Library/Logs/DiagnosticReports/"$f"; echo; done || true
+      - name: Print screenshots into the log
+        if: always()
+        run: |
+          for f in /tmp/ui-shots/*.png; do
+            [ -f "$f" ] || continue
+            jpg="${f%.png}.jpg"
+            sips -Z 1300 -s format jpeg -s formatOptions 65 "$f" --out "$jpg" >/dev/null
+            echo "=====BEGIN $(basename "$jpg")====="
+            base64 -i "$jpg" | fold -w 100
+            echo "=====END $(basename "$jpg")====="
+          done
