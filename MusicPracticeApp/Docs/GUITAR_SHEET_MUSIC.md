@@ -1,8 +1,9 @@
-# Guitar sheet music and tab
+# Guitar sheet music, tab and live fretboard
 
 The Practice screen's **Sheet music & tab** card finds the notes in the song's guitar track and
 writes them out as standard notation, tab, or both. The score follows the song while it plays:
 the notes being played light up and the page scrolls along. Tapping a note jumps the song there.
+The same notes also play on the neck in the Fretboard tab (see [Live fretboard](#live-fretboard)).
 
 Everything runs on the iPhone. On a desktop CPU the note model needs about 11 seconds for a
 2½-minute song; it hasn't been timed on an iPhone yet.
@@ -52,6 +53,31 @@ score opens instantly next time. If the guitar track is replaced, the card asks 
 
 These settings are saved with the notes. Detecting again keeps the key, tempo and time signature you chose.
 
+## Live fretboard
+
+The Fretboard tab has two modes. **Explore** is the note finder: tap a fret to hear it. **Live** plays
+the current song's guitar part on the neck:
+
+- Each note and chord lights up on its string and fret as it is heard. Gold rings close in on the ones that come next.
+- The sound is the extracted guitar track by itself. The **Guitar** menu can switch to what the
+  Practice screen plays, or turn the rings off. Leaving the tab brings the Practice choice and the mixer's
+  levels and mutes back.
+- The back and forward buttons move one note or chord at a time. While paused, each step plays that moment
+  of the guitar recording.
+- The card at the top names the chord, its frets and the chord after it.
+
+| Part | Code | Notes |
+|---|---|---|
+| Notes on the neck | `Transcription/FretboardTimeline.swift` | The strings and frets of the tab, with the times that were really played instead of the written rhythm. A string sounds one note at a time, and a note is let go when the hand has to reach too far for the next one. The neck shows 12 frets and slides only when a whole passage is higher up. Single notes out of view are marked at the edge. |
+| Chord names | `Transcription/ChordTrack.swift` | The pitch classes sounding in each beat are matched with major, minor and power chords. A Viterbi search keeps the name steady between beats. Beats without a clear chord get no name. |
+| Sound | `Audio/StemPlaybackEngine.swift`, `NotePlayer` in `Guitar/GuitarFretboardView.swift` | Guitar only is a solo in the stem engine. Single steps are clips read from the guitar track. |
+| Screen | `Guitar/LiveFretboardView.swift`, `Guitar/FretboardNeck.swift` | The lights are drawn at up to 60 frames a second from `AudioLibrary.playbackPosition`. |
+
+`playbackPosition` is the place in the song that is being heard, so it allows for every delay after the
+players: their start, the time-pitch unit (93 ms at normal speed, also while bypassed) and the speaker or
+headphones as reported by iOS. In the simulator it matched the recorded output to within 0.1 ms at normal
+speed, and to within 35 ms at 0.5× to 1.5×.
+
 ## Limits
 
 - Notes are only as clean as the guitar track. Bleed from other instruments shows up as extra notes.
@@ -60,6 +86,9 @@ These settings are saved with the notes. Detecting again keeps the key, tempo an
 - Fast strums may be written as chords, or split into several close notes.
 - The key is a statistical estimate. Modal or chromatic songs can get the relative major or minor.
 - Bends, slides, hammer-ons and other techniques are not detected.
+- Chord names on the live fretboard are limited to major, minor and power chords. Sevenths and other
+  extensions are shown as the plain chord underneath.
+- With Bluetooth headphones the lights depend on the delay iOS reports for them. This hasn't been tested on a device.
 
 ## Checks
 
@@ -69,7 +98,8 @@ These settings are saved with the notes. Detecting again keeps the key, tempo an
   package's default settings. The app's guitar settings found 2,100 notes, 83.4 BPM and F♯ major on that
   recording, and wrote 53 bars of score.
 - The **UI screenshots** workflow opens the score in the simulator in each layout, plays it, and runs a
-  real detection on the demo song's guitar track.
+  real detection on the demo song's guitar track. It also captures the live fretboard paused, playing and
+  before there are notes.
 
 ## Credits
 

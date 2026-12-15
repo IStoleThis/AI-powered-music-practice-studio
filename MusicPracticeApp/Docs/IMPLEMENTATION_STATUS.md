@@ -64,4 +64,15 @@ Implemented (details in GUITAR_SHEET_MUSIC.md):
 
 Not yet validated:
 - Detection time, memory use and accuracy on a physical iPhone with real songs.
-- Cursor latency: the stem engine starts playback about 80 ms after its clock, so the cursor may run slightly ahead with stems.
+
+## Milestone 6 — live fretboard
+
+Implemented (details in GUITAR_SHEET_MUSIC.md):
+- Live mode in the Fretboard tab: the neck lights up the guitar part's notes and chords as the song plays, with rings for the next ones.
+- Guitar-only playback of the extracted track, independent of the mixer's levels and mutes.
+- Stepping through the part one note or chord at a time, hearing each from the recording.
+- Chord names (major, minor, power) from the detected notes.
+- Playback clock corrected for the start delay, the time-pitch unit and the output route. The score's cursor uses it too.
+
+Not yet validated:
+- The lights against the sound on a physical iPhone, especially over Bluetooth.
