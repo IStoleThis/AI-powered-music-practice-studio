@@ -8,6 +8,7 @@ struct SheetMusicCard: View {
     /// Another model is running; detection waits so the two don't compete for memory.
     var isSeparating: Bool
     let onOpen: () -> Void
+    let onShowFretboard: () -> Void
     let onShowSeparation: () -> Void
     let onError: (String) -> Void
 
@@ -32,40 +33,28 @@ struct SheetMusicCard: View {
 
     @ViewBuilder private var content: some View {
         if transcriber.isBusy {
-            explanation("Listening to the guitar track for notes, the beat and the key. It runs privately on this iPhone and can take a minute or so.")
-            VStack(alignment: .leading, spacing: 8) {
-                ProgressView(value: min(max(transcriber.progress, 0), 1))
-                    .tint(Theme.accent)
-                HStack(alignment: .firstTextBaseline) {
-                    Text(transcriber.status)
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(2)
-                    Spacer()
-                    Button("Stop", role: .destructive) { transcriber.cancel() }
-                        .font(.caption.weight(.bold))
-                }
-            }
+            TranscriptionProgress(transcriber: transcriber)
         } else if let transcription = library.guitarTranscription {
             summary(transcription)
             if library.isGuitarTranscriptionOutdated {
-                Label("The guitar track changed since these notes were found. Detect again to update them.",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(Theme.accent)
-                    .fixedSize(horizontal: false, vertical: true)
+                OutdatedNotesLabel()
             }
             Button(action: onOpen) {
                 Label("Open sheet music", systemImage: "music.note")
             }
             .buttonStyle(GradientButtonStyle())
-            Button(action: detect) {
-                Label("Detect again", systemImage: "arrow.clockwise")
+            HStack(spacing: 10) {
+                Button(action: onShowFretboard) {
+                    Label("Live fretboard", systemImage: "guitars.fill")
+                }
+                Button(action: detect) {
+                    Label("Detect again", systemImage: "arrow.clockwise")
+                }
+                .disabled(isSeparating || library.guitarStemURL == nil)
             }
             .buttonStyle(GlassButtonStyle(compact: true))
-            .disabled(isSeparating || library.guitarStemURL == nil)
         } else if library.guitarStemURL != nil {
-            explanation("Find the notes in the guitar track, then read them as notation or tab that follows the song as it plays.")
+            explanation("Find the notes in the guitar track, then follow the song in notation, in tab or on the live fretboard.")
             Button(action: detect) {
                 Label("Detect guitar notes", systemImage: "waveform.and.magnifyingglass")
             }
@@ -119,17 +108,43 @@ struct SheetMusicCard: View {
     }
 
     private func detect() {
-        Task {
-            do {
-                try await library.transcribeGuitar(using: transcriber)
-                Haptics.success()
-            } catch is CancellationError {
-                // Stopped with the Stop button.
-            } catch {
-                onError(error.localizedDescription)
-            }
-            if DemoContent.flag("screenshotDetect") {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { DemoContent.markReady() }
+        library.detectGuitarNotes(using: transcriber, onError: onError)
+    }
+}
+
+/// Shown when the notes come from an earlier version of the guitar track.
+struct OutdatedNotesLabel: View {
+    var body: some View {
+        Label("The guitar track changed since these notes were found. Detect again to update them.",
+              systemImage: "exclamationmark.triangle.fill")
+            .font(.caption)
+            .foregroundStyle(Theme.accent)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// What note detection is doing, with a way to stop it.
+struct TranscriptionProgress: View {
+    @ObservedObject var transcriber: GuitarTranscriber
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Listening to the guitar track for notes, the beat and the key. It runs privately on this iPhone and can take a minute or so.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 8) {
+                ProgressView(value: min(max(transcriber.progress, 0), 1))
+                    .tint(Theme.accent)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(transcriber.status)
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("Stop", role: .destructive) { transcriber.cancel() }
+                        .font(.caption.weight(.bold))
+                }
             }
         }
     }

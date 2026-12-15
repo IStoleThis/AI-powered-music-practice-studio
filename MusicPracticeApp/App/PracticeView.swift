@@ -1,12 +1,5 @@
 import SwiftUI
 
-/// What the main play button plays.
-enum PlaybackSource: String, CaseIterable, Identifiable {
-    case fullSong, stems
-    var id: String { rawValue }
-    var title: String { self == .fullSong ? "Full song" : "Instrument mix" }
-}
-
 struct PracticeView: View {
     @ObservedObject var library: AudioLibrary
     @ObservedObject var separator: DemucsSeparationService
@@ -17,10 +10,10 @@ struct PracticeView: View {
     let onImport: () -> Void
     let onImportStem: (InstrumentStem) -> Void
 
-    @State private var source: PlaybackSource = .fullSong
     @State private var waveform: [Float] = []
     @State private var soloStem: InstrumentStem?
     @State private var showingSheetMusic = false
+    @AppStorage(FretboardMode.storageKey) private var fretboardMode: FretboardMode = .explore
 
     @State private var metronome = MetronomeEngine()
     @State private var bpm = 80
@@ -72,15 +65,12 @@ struct PracticeView: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .fullScreenCover(isPresented: $showingSheetMusic) {
-            SheetMusicView(library: library, onTogglePlayback: togglePlayback)
+            SheetMusicView(library: library)
         }
         .task(id: library.currentSong?.id) { await refreshForCurrentSong() }
-        .onChange(of: library.availableStems) { stems in
-            soloStem = nil
-            if stems.isEmpty { source = .fullSong }
-            else if !library.isAnythingPlaying { source = .stems }
-        }
-        .onChange(of: source) { newSource in switchSource(to: newSource) }
+        // Loading tracks clears every mute, and with it the solo.
+        .onChange(of: library.availableStems) { _ in soloStem = nil }
+        .onChange(of: library.currentSong?.id) { _ in soloStem = nil }
         .onChange(of: bpm) { newValue in metronome.bpm = newValue }
         .onAppear {
             metronome.bpm = bpm
@@ -127,7 +117,7 @@ struct PracticeView: View {
     private var playerCard: some View {
         VStack(spacing: 16) {
             if !library.availableStems.isEmpty {
-                Picker("Play", selection: $source) {
+                Picker("Play", selection: $library.source) {
                     ForEach(PlaybackSource.allCases) { option in
                         Text(option.title).tag(option)
                     }
@@ -188,27 +178,11 @@ struct PracticeView: View {
 
     private func togglePlayback() {
         Haptics.tap()
-        if source == .stems && !library.availableStems.isEmpty {
-            library.toggleStemMixPlayback()
-        } else {
-            library.playPause()
-        }
-    }
-
-    /// Hands playback over between the full song and the stem mix at the same position.
-    private func switchSource(to newSource: PlaybackSource) {
-        guard isPlaying else { return }
-        if newSource == .stems, library.isPlaying, !library.availableStems.isEmpty {
-            library.toggleStemMixPlayback()
-        } else if newSource == .fullSong, library.isStemMixPlaying {
-            library.playPause()
-        }
+        library.togglePlayback()
     }
 
     private func refreshForCurrentSong() async {
         waveform = []
-        soloStem = nil
-        source = library.availableStems.isEmpty ? .fullSong : .stems
         guard let url = library.currentSongURL else { return }
         let samples = await WaveformAnalyzer.envelope(of: url)
         withAnimation(.easeOut(duration: 0.35)) { waveform = samples }
@@ -222,6 +196,10 @@ struct PracticeView: View {
             transcriber: transcriber,
             isSeparating: separator.isBusy || sixStemSeparator.isBusy,
             onOpen: { showingSheetMusic = true },
+            onShowFretboard: {
+                fretboardMode = .live
+                selectedTab = DemoContent.Tab.guitar.rawValue
+            },
             onShowSeparation: {
                 withAnimation { proxy.scrollTo("separation", anchor: .top) }
             },
@@ -307,7 +285,7 @@ struct PracticeView: View {
                         )
                     }
                 }
-                if source == .fullSong {
+                if library.source == .fullSong {
                     Label("Switch to Instrument mix above to hear these levels.", systemImage: "info.circle")
                         .font(.caption)
                         .foregroundStyle(Theme.tertiaryText)

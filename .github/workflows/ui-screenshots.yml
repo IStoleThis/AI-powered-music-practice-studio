@@ -92,6 +92,12 @@ jobs:
           shoot 11-sheet-music-both -screenshotTab practice -screenshotSheet YES -sheetMusicLayout both
           shoot 12-sheet-music-tab -screenshotTab practice -screenshotSheet YES -sheetMusicLayout tab
           shoot 13-sheet-music-playing -screenshotTab practice -screenshotSheet YES -screenshotSheetPlay YES -sheetMusicLayout notation
+          # The live fretboard: stopped on a chord, in a run of single notes, playing, and before there is anything to play.
+          shoot 15-live-fretboard-chord -screenshotTab guitar -fretboardMode live -screenshotTime 6
+          shoot 16-live-fretboard-note -screenshotTab guitar -fretboardMode live
+          shoot 17-live-fretboard-playing -screenshotTab guitar -fretboardMode live -screenshotLivePlay YES
+          shoot 18-live-fretboard-no-notes -screenshotTab guitar -fretboardMode live -screenshotNoNotes YES
+          shoot 19-live-fretboard-empty -screenshotTab guitar -fretboardMode live -screenshotEmpty YES
           # Runs the real note detection (Basic Pitch through ONNX Runtime) on the demo guitar track.
           WAIT=360 shoot 14-sheet-music-detected -screenshotTab practice -screenshotScroll sheetmusic -screenshotDetect YES
           DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)

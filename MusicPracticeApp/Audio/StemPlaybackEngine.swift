@@ -21,8 +21,15 @@ final class StemPlaybackEngine: ObservableObject {
     private var files: [InstrumentStem: AVAudioFile] = [:]
     private var volumes: [InstrumentStem: Float] = [:]
     private var mutedStems: Set<InstrumentStem> = []
+    private var soloStem: InstrumentStem?
+    /// The players are at `playbackAnchor` in the song when the system uptime is `uptimeAnchor`.
     private var playbackAnchor: TimeInterval = 0
     private var uptimeAnchor: TimeInterval = 0
+    /// Where in the song playing last started.
+    private var startPosition: TimeInterval = 0
+    /// Time between the players and the listener. The time-pitch unit holds back about 0.1 s
+    /// of sound, also while it is bypassed, and wireless headphones add a delay of their own.
+    private var latency: TimeInterval = 0
     private var needsScheduling = true
     private var progressTimer: Timer?
 
@@ -37,18 +44,40 @@ final class StemPlaybackEngine: ObservableObject {
         timePitch.bypass = true
     }
 
+    /// Position in the song of the sound that is heard at this moment. `currentTime` is the
+    /// same clock, refreshed on a timer.
+    var position: TimeInterval {
+        guard isPlaying else { return currentTime }
+        return min(duration, max(startPosition, playerPosition - latency * Double(rate)))
+    }
+
+    private var playerPosition: TimeInterval {
+        playbackAnchor + max(0, ProcessInfo.processInfo.systemUptime - uptimeAnchor) * Double(rate)
+    }
+
+    private func updateLatency() {
+        latency = timePitch.auAudioUnit.latency + Self.outputLatency
+    }
+
+    /// Delay of the current speaker or headphones. Bluetooth adds the most.
+    static var outputLatency: TimeInterval {
+        let latency = AVAudioSession.sharedInstance().outputLatency
+        return latency.isFinite ? min(max(0, latency), 0.5) : 0
+    }
+
     /// Playback speed for the stem mix (0.5x-1.5x in the UI); pitch is preserved.
     func setRate(_ newRate: Float) {
         let bounded = min(max(newRate, 0.25), 2)
         if isPlaying {
-            // Re-anchor the clock so the position stays continuous across the change.
-            let now = ProcessInfo.processInfo.systemUptime
-            playbackAnchor = min(duration, playbackAnchor + (now - uptimeAnchor) * Double(rate))
-            uptimeAnchor = now
+            // Re-anchor the clock so the position stays continuous across the change. Right
+            // after play() the sound may still be about to start, at an anchor just ahead.
+            playbackAnchor = playerPosition
+            uptimeAnchor = max(uptimeAnchor, ProcessInfo.processInfo.systemUptime)
         }
         rate = bounded
         timePitch.rate = bounded
         timePitch.bypass = abs(bounded - 1) < 0.001
+        updateLatency()
     }
 
     /// Loads the supplied stem files. Missing stems are allowed; only supplied stems appear.
@@ -87,18 +116,24 @@ final class StemPlaybackEngine: ObservableObject {
             scheduleAll(from: currentTime)
             needsScheduling = false
         }
-        let startTime = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: ProcessInfo.processInfo.systemUptime + 0.08))
+        // A moment ahead, so that every player is ready to start on the same sample.
+        let start = ProcessInfo.processInfo.systemUptime + 0.08
+        let startTime = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: start))
         players.values.forEach { $0.play(at: startTime) }
         playbackAnchor = currentTime
-        uptimeAnchor = ProcessInfo.processInfo.systemUptime
+        uptimeAnchor = start
+        startPosition = currentTime
+        updateLatency()
         isPlaying = true
         startProgressTimer()
     }
 
     func pause() {
         guard isPlaying else { return }
-        currentTime = min(duration, playbackAnchor + (ProcessInfo.processInfo.systemUptime - uptimeAnchor) * Double(rate))
-        players.values.forEach { $0.pause() }
+        currentTime = position
+        // Stopped rather than paused: what was still on its way to the listener is played again.
+        players.values.forEach { $0.stop() }
+        needsScheduling = true
         isPlaying = false
         progressTimer?.invalidate()
     }
@@ -122,14 +157,25 @@ final class StemPlaybackEngine: ObservableObject {
     }
 
     func setVolume(_ volume: Float, for instrument: InstrumentStem) {
-        let bounded = min(max(volume, 0), 1)
-        volumes[instrument] = bounded
-        players[instrument]?.volume = mutedStems.contains(instrument) ? 0 : bounded
+        volumes[instrument] = min(max(volume, 0), 1)
+        players[instrument]?.volume = outputVolume(of: instrument)
     }
 
     func setMuted(_ muted: Bool, for instrument: InstrumentStem) {
         if muted { mutedStems.insert(instrument) } else { mutedStems.remove(instrument) }
-        players[instrument]?.volume = muted ? 0 : (volumes[instrument] ?? 1)
+        players[instrument]?.volume = outputVolume(of: instrument)
+    }
+
+    /// Plays one stem on its own at full level. The mixer's levels and mutes are kept and
+    /// apply again when this is nil.
+    func setSolo(_ instrument: InstrumentStem?) {
+        soloStem = instrument
+        for (stem, player) in players { player.volume = outputVolume(of: stem) }
+    }
+
+    private func outputVolume(of instrument: InstrumentStem) -> Float {
+        if let soloStem { return instrument == soloStem ? 1 : 0 }
+        return mutedStems.contains(instrument) ? 0 : (volumes[instrument] ?? 1)
     }
 
     func volume(for instrument: InstrumentStem) -> Float {
@@ -141,10 +187,7 @@ final class StemPlaybackEngine: ObservableObject {
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isPlaying else { return }
-                self.currentTime = min(
-                    self.duration,
-                    self.playbackAnchor + (ProcessInfo.processInfo.systemUptime - self.uptimeAnchor) * Double(self.rate)
-                )
+                self.currentTime = self.position
                 if self.currentTime >= self.duration {
                     self.players.values.forEach { $0.stop() }
                     self.needsScheduling = true
@@ -164,7 +207,7 @@ final class StemPlaybackEngine: ObservableObject {
             let remainingFrames = file.length - startFrame
             guard remainingFrames > 0 else { continue }
             let frameCount = AVAudioFrameCount(min(remainingFrames, AVAudioFramePosition(UInt32.max)))
-            player.volume = mutedStems.contains(instrument) ? 0 : (volumes[instrument] ?? 1)
+            player.volume = outputVolume(of: instrument)
             player.scheduleSegment(file, startingFrame: startFrame, frameCount: frameCount, at: nil)
         }
     }

@@ -83,11 +83,7 @@ enum ScoreBuilder {
         let key = transcription.key
         let s = options.subdivisions
         let barSlots = beatsPerBar * s
-
-        let notes = transcription.notes
-            .filter { $0.end > $0.start && $0.midi >= 0 && $0.midi < 128 }
-            .sorted { $0.start != $1.start ? $0.start < $1.start : $0.midi < $1.midi }
-        let grid = BeatGrid(beats: transcription.effectiveBeats, fallbackStart: notes.first?.start ?? 0)
+        let grid = Self.grid(for: transcription)
         let offsetSlots = ((settings.barOffset % beatsPerBar) + beatsPerBar) % beatsPerBar * s
 
         func slot(_ time: Double) -> Int { Int((grid.position(of: time) * Double(s)).rounded()) }
@@ -95,20 +91,8 @@ enum ScoreBuilder {
         func bar(ofSlot value: Int) -> Int { floorDiv(value - offsetSlots, barSlots) }
         func barStart(_ index: Int) -> Int { index * barSlots + offsetSlots }
 
-        // 1. Snap notes to the grid and group the ones that start together into chords.
-        var groups: [Int: [QuantizedNote]] = [:]
-        for note in notes {
-            let onset = slot(note.start)
-            let release = max(onset + 1, slot(note.end))
-            groups[onset, default: []].append(QuantizedNote(midi: note.midi, onset: onset, release: release,
-                                                            amplitude: note.amplitude))
-        }
-        let onsets = groups.keys.sorted()
-        var chords: [Chord] = []
-        for onset in onsets {
-            let cleaned = clean(groups[onset]!, options: options)
-            if !cleaned.isEmpty { chords.append(Chord(onset: onset, notes: cleaned)) }
-        }
+        // 1. Notes that start together, each with a string and fret.
+        let chords = Self.chords(in: transcription, options: options)
 
         let tuningLowFirst = GuitarFingering.standardTuning
         let document = { (bars: [ScoreDocument.Bar], count: Int) in
@@ -123,27 +107,7 @@ enum ScoreBuilder {
                                       subdivisions: s, time: time(ofSlot:))], 0)
         }
 
-        // 2. Strings and frets for every chord.
-        let positions = GuitarFingering.assign(chords.map { chord in
-            GuitarFingering.ChordInput(pitches: chord.notes.map(\.midi), weights: chord.notes.map(\.amplitude),
-                                       time: time(ofSlot: chord.onset))
-        })
-        for index in chords.indices {
-            chords[index].positions = positions[index]
-        }
-        chords = chords.compactMap { chord in
-            var kept = chord
-            let pairs = zip(chord.notes, chord.positions).filter { $0.1 != nil }
-            kept.notes = pairs.map(\.0)
-            kept.positions = pairs.map(\.1)
-            return kept.notes.isEmpty ? nil : kept
-        }
-        guard !chords.isEmpty else {
-            return document([emptyBar(startSlot: barStart(0), barSlots: barSlots, beatsPerBar: beatsPerBar,
-                                      subdivisions: s, time: time(ofSlot:))], 0)
-        }
-
-        // 3. Written lengths: legato up to the next chord unless the notes clearly stopped early.
+        // 2. Written lengths: legato up to the next chord unless the notes clearly stopped early.
         var events: [Event] = []
         for (index, chord) in chords.enumerated() {
             let held = chord.notes.map { $0.release - chord.onset }.max() ?? 1
@@ -159,7 +123,7 @@ enum ScoreBuilder {
             }
         }
 
-        // 4. Lay the events into bars.
+        // 3. Lay the events into bars.
         let firstBar = bar(ofSlot: chords[0].onset)
         let lastEvent = events[events.count - 1]
         let lastBar = bar(ofSlot: lastEvent.start + lastEvent.length - 1)
@@ -182,7 +146,7 @@ enum ScoreBuilder {
                                                   time: time(ofSlot: absolute), notes: [])
                     if let chord {
                         beat.notes = zip(chords[chord].notes, chords[chord].positions).map { note, position in
-                            ScoreDocument.Note(string: position!.string + 1, fret: position!.fret, midi: note.midi,
+                            ScoreDocument.Note(string: position.string + 1, fret: position.fret, midi: note.midi,
                                                tied: tied, confidence: (note.amplitude * 100).rounded() / 100)
                         }
                         tied = true
@@ -202,7 +166,7 @@ enum ScoreBuilder {
         let end = barStart(lastBar + 1)
         if cursor < end { place(start: cursor, length: end - cursor, chord: nil, continuing: false) }
 
-        // 5. Bars with sync points on every beat.
+        // 4. Bars with sync points on every beat.
         var bars: [ScoreDocument.Bar] = []
         for (offset, beats) in barBeats.enumerated() {
             let start = barStart(firstBar + offset)
@@ -217,20 +181,65 @@ enum ScoreBuilder {
         return document(bars, chords.reduce(0) { $0 + $1.notes.count })
     }
 
-    // MARK: - Pieces
+    // MARK: - Chords
 
     struct QuantizedNote: Sendable {
         var midi: Int
+        /// Grid steps where the note starts and stops.
         var onset: Int
         var release: Int
+        /// The same in seconds, as it was really played.
+        var start: Double
+        var end: Double
         var amplitude: Double
     }
 
-    private struct Chord {
+    /// Notes that start together, with the string and fret chosen for each of them.
+    struct Chord: Sendable {
         var onset: Int
         var notes: [QuantizedNote]
-        var positions: [GuitarFingering.Position?] = []
+        var positions: [GuitarFingering.Position]
     }
+
+    /// The part as single notes and chords on the neck, in order. The written score and the
+    /// live fretboard are both made from this, so they always show the same strings and frets.
+    static func chords(in transcription: GuitarTranscription, options: Options = Options()) -> [Chord] {
+        let s = Double(options.subdivisions)
+        let grid = Self.grid(for: transcription)
+        func slot(_ time: Double) -> Int { Int((grid.position(of: time) * s).rounded()) }
+
+        var groups: [Int: [QuantizedNote]] = [:]
+        for note in usableNotes(transcription) {
+            let onset = slot(note.start)
+            let release = max(onset + 1, slot(note.end))
+            groups[onset, default: []].append(QuantizedNote(midi: note.midi, onset: onset, release: release,
+                                                            start: note.start, end: note.end,
+                                                            amplitude: note.amplitude))
+        }
+        let cleaned = groups.keys.sorted().map { (onset: $0, notes: clean(groups[$0]!, options: options)) }
+            .filter { !$0.notes.isEmpty }
+        let positions = GuitarFingering.assign(cleaned.map { chord in
+            GuitarFingering.ChordInput(pitches: chord.notes.map(\.midi), weights: chord.notes.map(\.amplitude),
+                                       time: grid.time(at: Double(chord.onset) / s))
+        })
+        return zip(cleaned, positions).compactMap { chord, positions in
+            // Notes that can't be played along with the rest of their chord have no position.
+            let kept = zip(chord.notes, positions).compactMap { note, position in position.map { (note, $0) } }
+            return kept.isEmpty ? nil : Chord(onset: chord.onset, notes: kept.map(\.0), positions: kept.map(\.1))
+        }
+    }
+
+    private static func usableNotes(_ transcription: GuitarTranscription) -> [DetectedNote] {
+        transcription.notes
+            .filter { $0.end > $0.start && $0.midi >= 0 && $0.midi < 128 }
+            .sorted { $0.start != $1.start ? $0.start < $1.start : $0.midi < $1.midi }
+    }
+
+    private static func grid(for transcription: GuitarTranscription) -> BeatGrid {
+        BeatGrid(beats: transcription.effectiveBeats, fallbackStart: usableNotes(transcription).first?.start ?? 0)
+    }
+
+    // MARK: - Pieces
 
     private struct Event {
         var start: Int
@@ -244,6 +253,8 @@ enum ScoreBuilder {
         for note in notes {
             if var existing = byPitch[note.midi] {
                 existing.release = max(existing.release, note.release)
+                existing.start = min(existing.start, note.start)
+                existing.end = max(existing.end, note.end)
                 existing.amplitude = max(existing.amplitude, note.amplitude)
                 byPitch[note.midi] = existing
             } else {

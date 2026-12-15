@@ -44,9 +44,15 @@ struct ContentView: View {
             .tabItem { Label("Practice", systemImage: "play.circle.fill") }
             .tag(DemoContent.Tab.practice.rawValue)
 
-            GuitarFretboardView()
-                .tabItem { Label("Fretboard", image: "TabFretboard") }
-                .tag(DemoContent.Tab.guitar.rawValue)
+            GuitarFretboardView(
+                library: library,
+                transcriber: transcriber,
+                isSeparating: separator.isBusy || sixStemSeparator.isBusy,
+                selectedTab: $selectedTab,
+                errorMessage: $errorMessage
+            )
+            .tabItem { Label("Fretboard", image: "TabFretboard") }
+            .tag(DemoContent.Tab.guitar.rawValue)
 
             SpotifyView()
                 .tabItem { Label("Discover", systemImage: "sparkle.magnifyingglass") }
@@ -71,7 +77,7 @@ struct ContentView: View {
         .onAppear {
             if DemoContent.isActive, !DemoContent.showsEmptyLibrary, let first = library.songs.first {
                 try? library.load(first)
-                library.seek(to: library.duration * 0.36)
+                library.seek(to: DemoContent.startTime ?? library.duration * 0.36)
             }
             if DemoContent.isActive, !DemoContent.marksReadyLater {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { DemoContent.markReady() }

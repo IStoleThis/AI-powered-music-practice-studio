@@ -1,13 +1,10 @@
 import SwiftUI
-import UIKit
 
 /// Full-screen score for the current song's guitar part. The score follows the song as it
 /// plays (the notes being played light up), a tap on a note jumps there, and the reader can
 /// switch between notation, tab or both.
 struct SheetMusicView: View {
     @ObservedObject var library: AudioLibrary
-    /// Plays or pauses with the source chosen on the Practice screen.
-    let onTogglePlayback: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @AppStorage("sheetMusicLayout") private var layout: ScoreLayout = .both
@@ -27,7 +24,7 @@ struct SheetMusicView: View {
                         document: document,
                         layout: layout,
                         zoom: zoom,
-                        playback: ScorePlayback(time: library.currentTime, isPlaying: library.isAnythingPlaying,
+                        playback: ScorePlayback(time: library.playbackPosition, isPlaying: library.isAnythingPlaying,
                                                 rate: library.playbackRate),
                         onSeek: { library.seek(to: $0) },
                         onRendered: {
@@ -59,13 +56,14 @@ struct SheetMusicView: View {
         .onChange(of: library.currentSong?.id) { _ in dismiss() }
         .onChange(of: library.isAnythingPlaying) { playing in
             // Reading along with both hands on the guitar: keep the screen on while music plays.
-            UIApplication.shared.isIdleTimerDisabled = playing
+            KeepAwake.set(.sheetMusic, playing)
         }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onDisappear { KeepAwake.set(.sheetMusic, false) }
         .onAppear {
+            KeepAwake.set(.sheetMusic, library.isAnythingPlaying)
             if DemoContent.flag("screenshotSheetPlay") {
                 library.seek(to: 3)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { onTogglePlayback() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { library.togglePlayback() }
             }
         }
     }
@@ -242,25 +240,12 @@ struct SheetMusicView: View {
                 CircleIconButton(systemImage: "gobackward.5", size: 42, accessibilityLabel: "Back 5 seconds") {
                     library.seek(to: library.currentTime - 5)
                 }
-                Button {
-                    Haptics.tap()
-                    onTogglePlayback()
-                } label: {
-                    Image(systemName: library.isAnythingPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(.white)
-                        .offset(x: library.isAnythingPlaying ? 0 : 2)
-                        .frame(width: 60, height: 60)
-                        .background(Theme.accentGradient, in: Circle())
-                        .shadow(color: Theme.accent.opacity(0.45), radius: 12, y: 5)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(library.isAnythingPlaying ? "Pause" : "Play")
+                PlayPauseButton(isPlaying: library.isAnythingPlaying) { library.togglePlayback() }
                 CircleIconButton(systemImage: "goforward.5", size: 42, accessibilityLabel: "Forward 5 seconds") {
                     library.seek(to: library.currentTime + 5)
                 }
                 Spacer(minLength: 0)
-                speedMenu
+                SpeedMenu(rate: $library.playbackRate)
                     .frame(width: 44, alignment: .trailing)
             }
         }
@@ -268,21 +253,5 @@ struct SheetMusicView: View {
         .padding(.top, 10)
         .padding(.bottom, 6)
         .background(Theme.backgroundBottom.opacity(0.85).ignoresSafeArea(edges: .bottom))
-    }
-
-    private var speedMenu: some View {
-        Menu {
-            Picker("Speed", selection: Binding(get: { library.playbackRate }, set: { library.playbackRate = $0 })) {
-                ForEach([Float(0.5), 0.6, 0.75, 0.9, 1.0], id: \.self) { rate in
-                    Text(String(format: "%g×", rate)).tag(rate)
-                }
-            }
-        } label: {
-            Text(String(format: "%g×", library.playbackRate))
-                .font(.rounded(.subheadline, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(Theme.accent)
-        }
-        .accessibilityLabel("Playback speed")
     }
 }

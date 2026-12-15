@@ -34,7 +34,13 @@ enum DemoContent {
     /// Screens that signal readiness themselves once their content has loaded (the sheet music
     /// page after drawing, note detection after finishing) instead of after a fixed delay.
     static var marksReadyLater: Bool {
-        flag("screenshotDetect") || flag("screenshotSheet")
+        flag("screenshotDetect") || flag("screenshotSheet") || flag("screenshotLivePlay")
+    }
+
+    /// Where in the first sample song to start, in seconds.
+    static var startTime: Double? {
+        guard isActive, UserDefaults.standard.object(forKey: "screenshotTime") != nil else { return nil }
+        return UserDefaults.standard.double(forKey: "screenshotTime")
     }
 
     /// Tells the screenshot workflow that the first screen has finished drawing.
@@ -84,8 +90,9 @@ enum DemoContent {
             mainWithStems.stems.append(StemAsset(instrument: instrument, fileName: name))
         }
         projects.append(mainWithStems)
-        // Notes for the sheet music screens. Left out when the screenshot run detects them itself.
-        if !flag("screenshotDetect"),
+        // Notes for the sheet music and live fretboard screens. Left out when the screenshot run
+        // detects them itself or shows a guitar track without notes.
+        if !flag("screenshotDetect"), !flag("screenshotNoNotes"),
            let data = try? JSONEncoder().encode(demoTranscription(guitarFile: "demo-morning-riff-guitar.wav")) {
             try? data.write(to: songs.appendingPathComponent(AudioLibrary.transcriptionFileName(for: main.id)))
         }

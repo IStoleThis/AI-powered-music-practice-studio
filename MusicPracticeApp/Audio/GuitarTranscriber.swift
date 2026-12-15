@@ -1,6 +1,5 @@
 import AVFoundation
 import Foundation
-import UIKit
 
 /// Writes down what the isolated guitar track plays: the notes come from Spotify's Basic Pitch
 /// model (bundled with the app, run on this iPhone by ONNX Runtime); the beat, key and bar
@@ -26,9 +25,9 @@ final class GuitarTranscriber: ObservableObject {
         progress = 0
         status = "Reading the guitar track…"
         cancelFlag.reset()
-        UIApplication.shared.isIdleTimerDisabled = true
+        KeepAwake.set(.noteDetection, true)
         defer {
-            UIApplication.shared.isIdleTimerDisabled = false
+            KeepAwake.set(.noteDetection, false)
             isBusy = false
         }
 

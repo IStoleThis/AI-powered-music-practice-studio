@@ -157,7 +157,7 @@ final class HTDemucsSixStemService: ObservableObject {
     private func beginKeepingAppActive() {
         // A run takes minutes; without this the phone auto-locks, iOS suspends the app,
         // and a suspended app holding ~1 GB is the first one the system terminates.
-        UIApplication.shared.isIdleTimerDisabled = true
+        KeepAwake.set(.separation, true)
         let center = NotificationCenter.default
         lifecycleObservers = [
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification,
@@ -191,7 +191,7 @@ final class HTDemucsSixStemService: ObservableObject {
     }
 
     private func endKeepingAppActive() {
-        UIApplication.shared.isIdleTimerDisabled = false
+        KeepAwake.set(.separation, false)
         for observer in lifecycleObservers {
             NotificationCenter.default.removeObserver(observer)
         }

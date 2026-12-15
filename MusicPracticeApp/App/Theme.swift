@@ -335,6 +335,22 @@ enum Haptics {
     }
 }
 
+// MARK: - Keeping the screen on
+
+/// Keeps the screen on for as long as anything needs it. Music that stops must not let the
+/// phone lock, and iOS suspend the app, while a model is still working.
+@MainActor
+enum KeepAwake {
+    enum Reason { case separation, noteDetection, sheetMusic, fretboard }
+
+    private static var reasons: Set<Reason> = []
+
+    static func set(_ reason: Reason, _ isNeeded: Bool) {
+        if isNeeded { reasons.insert(reason) } else { reasons.remove(reason) }
+        UIApplication.shared.isIdleTimerDisabled = !reasons.isEmpty
+    }
+}
+
 // MARK: - Formatting
 
 enum TimeFormat {
