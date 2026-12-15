@@ -62,18 +62,12 @@ AltStore signs the app with your Apple ID when it installs it. With a free Apple
 
 **Learn the fretboard.** Tap any string and fret to see the note, which finger to use, and hear it. Turn on *Show every note* to see the whole neck.
 
-**Find songs to learn.** Connect Spotify to browse your playlists and liked songs for ideas, then import audio you own to practice it.
-
 ## Coming next
 
 - Sheet music for the other instruments
 - Looping a section, with a restart point you choose
 - Listening through the microphone to check your timing and notes
 - Lyrics that scroll with the vocals
-
-## Privacy
-
-Songs, separated tracks, detected notes and settings stay in the app's own storage on your iPhone. The separation models are downloaded once, verified against a pinned checksum, and run locally. The note detection model is small and ships inside the app. Spotify is used only after you connect it, through Spotify's own sign-in page.
 
 ## Building from source
 
