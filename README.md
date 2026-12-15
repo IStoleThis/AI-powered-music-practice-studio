@@ -20,6 +20,7 @@
   <img src="MusicPracticeApp/Docs/Screenshots/2-practice.jpg" width="200" alt="Practice: waveform, transport and speed">
   <img src="MusicPracticeApp/Docs/Screenshots/3-instruments.jpg" width="200" alt="Instrument mixer with mute and solo">
   <img src="MusicPracticeApp/Docs/Screenshots/4-fretboard.jpg" width="200" alt="Interactive fretboard">
+  <img src="MusicPracticeApp/Docs/Screenshots/5-sheet-music.jpg" width="200" alt="Guitar sheet music and tab following the song">
 </p>
 
 ## Install
