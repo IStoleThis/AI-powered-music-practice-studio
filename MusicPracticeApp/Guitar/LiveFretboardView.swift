@@ -320,7 +320,7 @@ struct LiveFretboardView: View {
     }
 
     private var soundMenu: some View {
-        Menu {
+        SteadyMenu(value: [prefersGuitarOnly, library.isGuitarOnly, library.source == .stems, showsNext]) {
             Picker("Sound", selection: $prefersGuitarOnly) {
                 Text("Guitar only").tag(true)
                 Text(library.source.title).tag(false)
@@ -336,6 +336,8 @@ struct LiveFretboardView: View {
                     Image(systemName: "music.note")
                 }
                 Text(soundTitle)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
             .font(.rounded(.subheadline, weight: .bold))
             .foregroundStyle(library.isGuitarOnly ? InstrumentStem.guitar.color : Theme.secondaryText)

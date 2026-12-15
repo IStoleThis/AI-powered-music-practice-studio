@@ -172,6 +172,28 @@ struct GlassButtonStyle: ButtonStyle {
     }
 }
 
+/// A menu that is rebuilt only when `value` changes. Screens that follow the song redraw ten
+/// times a second, and an open menu that is rebuilt that often never settles.
+struct SteadyMenu<Value: Equatable & Sendable, Content: View, MenuLabel: View>: View {
+    let value: Value
+    @ViewBuilder var content: () -> Content
+    @ViewBuilder var label: () -> MenuLabel
+
+    var body: some View {
+        Snapshot(value: value, content: content, label: label).equatable()
+    }
+
+    private struct Snapshot: View, Equatable {
+        let value: Value
+        var content: () -> Content
+        var label: () -> MenuLabel
+
+        nonisolated static func == (old: Snapshot, new: Snapshot) -> Bool { old.value == new.value }
+
+        var body: some View { Menu(content: content, label: label) }
+    }
+}
+
 /// Round icon button used around the play button and in the metronome.
 struct CircleIconButton: View {
     let systemImage: String

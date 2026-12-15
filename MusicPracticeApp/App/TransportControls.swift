@@ -29,7 +29,7 @@ struct SpeedMenu: View {
     @Binding var rate: Float
 
     var body: some View {
-        Menu {
+        SteadyMenu(value: rate) {
             Picker("Speed", selection: $rate) {
                 ForEach([Float(0.5), 0.6, 0.75, 0.9, 1.0], id: \.self) { rate in
                     Text(String(format: "%g×", rate)).tag(rate)

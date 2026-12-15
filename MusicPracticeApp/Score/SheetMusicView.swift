@@ -145,8 +145,14 @@ struct SheetMusicView: View {
         library.updateScoreSettings(updated)
     }
 
+    /// Everything the settings menu shows.
+    private struct MenuState: Equatable, Sendable {
+        var transcription: GuitarTranscription?
+        var zoom: Double
+    }
+
     private var settingsMenu: some View {
-        Menu {
+        SteadyMenu(value: MenuState(transcription: library.guitarTranscription, zoom: zoom)) {
             if let transcription = library.guitarTranscription {
                 Section("Time signature") {
                     Picker("Time signature", selection: Binding(get: { settings.beatsPerBar },

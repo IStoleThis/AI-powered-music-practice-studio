@@ -245,7 +245,7 @@ struct PracticeView: View {
     private var instrumentsCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             CardHeader(title: "Instruments", systemImage: "slider.horizontal.3", tint: Theme.violet) {
-                Menu {
+                SteadyMenu(value: 0) {  // always the same
                     Section("Add your own track") {
                         ForEach(InstrumentStem.allCases) { stem in
                             Button(stem.title) { onImportStem(stem) }
