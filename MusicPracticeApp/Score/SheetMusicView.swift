@@ -1,0 +1,288 @@
+import SwiftUI
+import UIKit
+
+/// Full-screen score for the current song's guitar part. The score follows the song as it
+/// plays (the notes being played light up), a tap on a note jumps there, and the reader can
+/// switch between notation, tab or both.
+struct SheetMusicView: View {
+    @ObservedObject var library: AudioLibrary
+    /// Plays or pauses with the source chosen on the Practice screen.
+    let onTogglePlayback: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("sheetMusicLayout") private var layout: ScoreLayout = .both
+    @AppStorage("sheetMusicZoom") private var zoom = 1.0
+    @State private var document: ScoreDocument?
+    @State private var isRendered = false
+    @State private var renderError: String?
+
+    private let zoomSteps = [0.8, 0.9, 1.0, 1.15, 1.3, 1.5]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            ZStack {
+                if let document {
+                    ScoreWebView(
+                        document: document,
+                        layout: layout,
+                        zoom: zoom,
+                        playback: ScorePlayback(time: library.currentTime, isPlaying: library.isAnythingPlaying,
+                                                rate: library.playbackRate),
+                        onSeek: { library.seek(to: $0) },
+                        onRendered: {
+                            withAnimation(.easeOut(duration: 0.2)) { isRendered = true }
+                            if DemoContent.isActive {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { DemoContent.markReady() }
+                            }
+                        },
+                        onError: { renderError = $0 }
+                    )
+                    .opacity(isRendered ? 1 : 0)
+                }
+                if let renderError {
+                    messageView(renderError, systemImage: "exclamationmark.triangle")
+                } else if library.guitarTranscription == nil {
+                    messageView("Detect the guitar's notes on the Practice screen first.", systemImage: "music.note")
+                } else if !isRendered {
+                    ProgressView("Writing out the score…")
+                        .tint(Theme.accent)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            transport
+        }
+        .background(AppBackground())
+        .preferredColorScheme(.dark)
+        .task(id: library.guitarTranscription) { rebuild() }
+        .onChange(of: library.currentSong?.id) { _ in dismiss() }
+        .onChange(of: library.isAnythingPlaying) { playing in
+            // Reading along with both hands on the guitar: keep the screen on while music plays.
+            UIApplication.shared.isIdleTimerDisabled = playing
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onAppear {
+            if DemoContent.flag("screenshotSheetPlay") {
+                library.seek(to: 3)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { onTogglePlayback() }
+            }
+        }
+    }
+
+    // MARK: - Score
+
+    private func rebuild() {
+        guard let transcription = library.guitarTranscription, let song = library.currentSong else {
+            document = nil
+            return
+        }
+        // Rebuilt whenever a score setting changes; this takes a few milliseconds.
+        document = ScoreBuilder.build(transcription, title: song.title, songDuration: library.duration)
+    }
+
+    private func messageView(_ text: String, systemImage: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+            Text(text)
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(Theme.secondaryText)
+        }
+        .padding(32)
+    }
+
+    // MARK: - Top bar
+
+    private var topBar: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                CircleIconButton(systemImage: "xmark", size: 36, accessibilityLabel: "Close sheet music") {
+                    dismiss()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(library.currentSong?.title ?? "Sheet music")
+                        .font(.rounded(.headline, weight: .bold))
+                        .lineLimit(1)
+                    if let summary {
+                        Text(summary)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                settingsMenu
+            }
+            Picker("Show", selection: $layout) {
+                ForEach(ScoreLayout.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+    }
+
+    private var summary: String? {
+        guard let transcription = library.guitarTranscription else { return nil }
+        let settings = transcription.settings
+        return "\(transcription.key.name) · \(Int(transcription.tempoBPM.rounded())) BPM · \(settings.beatsPerBar)/4"
+    }
+
+    // MARK: - Settings
+
+    private var settings: ScoreSettings {
+        library.guitarTranscription?.settings ?? ScoreSettings()
+    }
+
+    private func change(_ edit: (inout ScoreSettings) -> Void) {
+        var updated = settings
+        edit(&updated)
+        Haptics.selection()
+        library.updateScoreSettings(updated)
+    }
+
+    private var settingsMenu: some View {
+        Menu {
+            if let transcription = library.guitarTranscription {
+                Section("Time signature") {
+                    Picker("Time signature", selection: Binding(get: { settings.beatsPerBar },
+                                                                set: { value in change { $0.beatsPerBar = value } })) {
+                        ForEach([2, 3, 4], id: \.self) { beats in
+                            Text("\(beats)/4").tag(beats)
+                        }
+                    }
+                }
+                Section("Bar lines") {
+                    Button {
+                        change { $0.barOffset -= 1 }
+                    } label: {
+                        Label("Move one beat earlier", systemImage: "arrow.left")
+                    }
+                    Button {
+                        change { $0.barOffset += 1 }
+                    } label: {
+                        Label("Move one beat later", systemImage: "arrow.right")
+                    }
+                    if settings.barOffset != transcription.detectedBarOffset {
+                        Button {
+                            change { $0.barOffset = transcription.detectedBarOffset }
+                        } label: {
+                            Label("Back to detected", systemImage: "arrow.uturn.backward")
+                        }
+                    }
+                }
+                Section("Tempo") {
+                    Picker("Tempo", selection: Binding(get: { settings.tempoMultiplier },
+                                                       set: { value in change { $0.tempoMultiplier = value } })) {
+                        let detected = BeatGrid.tempoBPM(of: transcription.beats)
+                        Text("As detected (\(Int(detected.rounded())) BPM)").tag(1.0)
+                        Text("Half time (\(Int((detected / 2).rounded())) BPM)").tag(0.5)
+                        Text("Double time (\(Int((detected * 2).rounded())) BPM)").tag(2.0)
+                    }
+                }
+                Section("Key") {
+                    Menu {
+                        Picker("Key", selection: Binding(get: { settings.keyOverride },
+                                                         set: { value in change { $0.keyOverride = value } })) {
+                            Text("Detected: \(transcription.detectedKey.name)").tag(MusicalKey?.none)
+                            ForEach(MusicalKey.all, id: \.self) { key in
+                                Text(key.name).tag(MusicalKey?.some(key))
+                            }
+                        }
+                    } label: {
+                        Label("Key: \(transcription.key.name)", systemImage: "music.quarternote.3")
+                    }
+                }
+            }
+            Section("Size") {
+                Button {
+                    zoom = zoomSteps.last(where: { $0 < zoom - 0.001 }) ?? zoom
+                } label: {
+                    Label("Smaller", systemImage: "textformat.size.smaller")
+                }
+                .disabled(zoom <= zoomSteps.first! + 0.001)
+                Button {
+                    zoom = zoomSteps.first(where: { $0 > zoom + 0.001 }) ?? zoom
+                } label: {
+                    Label("Larger", systemImage: "textformat.size.larger")
+                }
+                .disabled(zoom >= zoomSteps.last! - 0.001)
+            }
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(Color.white.opacity(0.09), in: Circle())
+        }
+        .accessibilityLabel("Score settings")
+    }
+
+    // MARK: - Transport
+
+    private var transport: some View {
+        VStack(spacing: 10) {
+            Slider(value: Binding(get: { library.currentTime },
+                                  set: { library.seek(to: $0) }),
+                   in: 0...max(library.duration, 1))
+                .tint(Theme.accent)
+                .accessibilityLabel("Song position")
+            HStack(spacing: 14) {
+                Text(TimeFormat.clock(library.currentTime))
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(Theme.secondaryText)
+                    .frame(width: 44, alignment: .leading)
+                Spacer(minLength: 0)
+                CircleIconButton(systemImage: "gobackward.5", size: 42, accessibilityLabel: "Back 5 seconds") {
+                    library.seek(to: library.currentTime - 5)
+                }
+                Button {
+                    Haptics.tap()
+                    onTogglePlayback()
+                } label: {
+                    Image(systemName: library.isAnythingPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(.white)
+                        .offset(x: library.isAnythingPlaying ? 0 : 2)
+                        .frame(width: 60, height: 60)
+                        .background(Theme.accentGradient, in: Circle())
+                        .shadow(color: Theme.accent.opacity(0.45), radius: 12, y: 5)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(library.isAnythingPlaying ? "Pause" : "Play")
+                CircleIconButton(systemImage: "goforward.5", size: 42, accessibilityLabel: "Forward 5 seconds") {
+                    library.seek(to: library.currentTime + 5)
+                }
+                Spacer(minLength: 0)
+                speedMenu
+                    .frame(width: 44, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+        .background(Theme.backgroundBottom.opacity(0.85).ignoresSafeArea(edges: .bottom))
+    }
+
+    private var speedMenu: some View {
+        Menu {
+            Picker("Speed", selection: Binding(get: { library.playbackRate }, set: { library.playbackRate = $0 })) {
+                ForEach([Float(0.5), 0.6, 0.75, 0.9, 1.0], id: \.self) { rate in
+                    Text(String(format: "%g×", rate)).tag(rate)
+                }
+            }
+        } label: {
+            Text(String(format: "%g×", library.playbackRate))
+                .font(.rounded(.subheadline, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(Theme.accent)
+        }
+        .accessibilityLabel("Playback speed")
+    }
+}

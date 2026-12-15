@@ -11,6 +11,7 @@ struct PracticeView: View {
     @ObservedObject var library: AudioLibrary
     @ObservedObject var separator: DemucsSeparationService
     @ObservedObject var sixStemSeparator: HTDemucsSixStemService
+    @ObservedObject var transcriber: GuitarTranscriber
     @Binding var selectedTab: Int
     @Binding var errorMessage: String?
     let onImport: () -> Void
@@ -19,6 +20,7 @@ struct PracticeView: View {
     @State private var source: PlaybackSource = .fullSong
     @State private var waveform: [Float] = []
     @State private var soloStem: InstrumentStem?
+    @State private var showingSheetMusic = false
 
     @State private var metronome = MetronomeEngine()
     @State private var bpm = 80
@@ -37,6 +39,7 @@ struct PracticeView: View {
                             header(song)
                             playerCard
                             speedCard
+                            sheetMusicCard(proxy).id("sheetmusic")
                             instrumentsCard.id("mixer")
                             separationCard.id("separation")
                             metronomeCard.id("metronome")
@@ -58,10 +61,18 @@ struct PracticeView: View {
                             proxy.scrollTo(target, anchor: .top)
                         }
                     }
+                    if DemoContent.flag("screenshotSheet") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            if library.guitarTranscription != nil { showingSheetMusic = true }
+                        }
+                    }
                 }
             }
             .navigationTitle("Practice")
             .navigationBarTitleDisplayMode(.inline)
+        }
+        .fullScreenCover(isPresented: $showingSheetMusic) {
+            SheetMusicView(library: library, onTogglePlayback: togglePlayback)
         }
         .task(id: library.currentSong?.id) { await refreshForCurrentSong() }
         .onChange(of: library.availableStems) { stems in
@@ -201,6 +212,21 @@ struct PracticeView: View {
         guard let url = library.currentSongURL else { return }
         let samples = await WaveformAnalyzer.envelope(of: url)
         withAnimation(.easeOut(duration: 0.35)) { waveform = samples }
+    }
+
+    // MARK: - Sheet music
+
+    private func sheetMusicCard(_ proxy: ScrollViewProxy) -> some View {
+        SheetMusicCard(
+            library: library,
+            transcriber: transcriber,
+            isSeparating: separator.isBusy || sixStemSeparator.isBusy,
+            onOpen: { showingSheetMusic = true },
+            onShowSeparation: {
+                withAnimation { proxy.scrollTo("separation", anchor: .top) }
+            },
+            onError: { errorMessage = $0 }
+        )
     }
 
     // MARK: - Speed

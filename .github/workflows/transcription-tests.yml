@@ -1,0 +1,37 @@
+name: Transcription tests
+
+# Unit tests for the note, beat, key and score code in MusicPracticeApp/Transcription. That code
+# is plain Swift (no iOS frameworks), so it builds and tests on Linux with Package.swift.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "MusicPracticeApp/Transcription/**"
+      - "TranscriptionTests/**"
+      - "Package.swift"
+      - ".github/workflows/transcription-tests.yml"
+  push:
+    branches:
+      - "feature/**"
+      - main
+    paths:
+      - "MusicPracticeApp/Transcription/**"
+      - "TranscriptionTests/**"
+      - "Package.swift"
+      - ".github/workflows/transcription-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: Run tests
+        run: swift test

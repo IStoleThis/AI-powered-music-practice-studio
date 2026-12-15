@@ -1,0 +1,3 @@
+# Swift Package Manager (Package.swift builds the transcription code for `swift test`)
+.build/
+.swiftpm/

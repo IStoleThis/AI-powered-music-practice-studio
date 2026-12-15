@@ -44,7 +44,7 @@ jobs:
             -scheme MusicPracticeApp -sdk iphonesimulator -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
             ARCHS=arm64 EXCLUDED_ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build \
-            | grep -E "error:|warning: .*(App|Audio|Guitar|Spotify)/|BUILD (SUCCEEDED|FAILED)" || true
+            | grep -E "error:|warning: .*(App|Audio|Guitar|Spotify|Score|Transcription)/|BUILD (SUCCEEDED|FAILED)" || true
           test -d build/dd/Build/Products/Debug-iphonesimulator/MusicPracticeApp.app
 
       - name: Wait for the simulator and install
@@ -70,8 +70,9 @@ jobs:
               sleep 1
               rm -f "$data/Documents/screenshot-ready"
               xcrun simctl launch "$UDID" "$BUNDLE" -screenshotDemo YES "$@" >/dev/null
-              # Wait for the app's ready marker (written 1.5 s after the first screen appears).
-              for _ in $(seq 1 60); do [ -f "$data/Documents/screenshot-ready" ] && break; sleep 0.5; done
+              # Wait for the app's ready marker (written 1.5 s after the first screen appears,
+              # or when a slower screen such as note detection has finished). WAIT is in half seconds.
+              for _ in $(seq 1 "${WAIT:-60}"); do [ -f "$data/Documents/screenshot-ready" ] && break; sleep 0.5; done
               [ -f "$data/Documents/screenshot-ready" ] && break
               echo "warning: $name attempt $attempt never signalled ready"
             done
@@ -87,6 +88,25 @@ jobs:
           shoot 07-discover -screenshotTab spotify
           shoot 08-library-empty -screenshotTab library -screenshotEmpty YES
           shoot 09-practice-empty -screenshotTab practice -screenshotEmpty YES
+          shoot 10-sheet-music-card -screenshotTab practice -screenshotScroll sheetmusic
+          shoot 11-sheet-music-both -screenshotTab practice -screenshotSheet YES -sheetMusicLayout both
+          shoot 12-sheet-music-tab -screenshotTab practice -screenshotSheet YES -sheetMusicLayout tab
+          shoot 13-sheet-music-playing -screenshotTab practice -screenshotSheet YES -screenshotSheetPlay YES -sheetMusicLayout notation
+          # Runs the real note detection (Basic Pitch through ONNX Runtime) on the demo guitar track.
+          WAIT=360 shoot 14-sheet-music-detected -screenshotTab practice -screenshotScroll sheetmusic -screenshotDetect YES
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)
+          for notes in "$DATA"/Documents/Songs/*-guitar-notes.json; do
+            [ -f "$notes" ] || { echo "warning: note detection saved no notes"; continue; }
+            python3 - "$notes" <<'PY' || echo "warning: couldn't read $notes"
+          import json, sys
+          t = json.load(open(sys.argv[1]))
+          notes = t["notes"]
+          pitches = sorted({n["p"] for n in notes})
+          print(f"detected {len(notes)} notes, pitches {pitches[:12]}{'…' if len(pitches) > 12 else ''}")
+          print(f"{len(t['beats'])} beats, key {t['detectedKey']} (confidence {t['keyConfidence']:.2f}), "
+                f"{t['detectedBeatsPerBar']}/4, bar offset {t['detectedBarOffset']}")
+          PY
+          done
           ls -la shots
 
       - name: Print screenshots into the log
