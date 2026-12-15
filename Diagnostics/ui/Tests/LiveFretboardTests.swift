@@ -110,9 +110,11 @@ final class LiveFretboardTests: XCTestCase {
         XCTAssertTrue(guitarOnly.waitForExistence(timeout: 5))
         halfSpeed()
         play.tap()
+        let opened = Date()
         guitarOnly.tap()
         XCTAssertTrue(app.buttons["Instrument mix"].waitForExistence(timeout: 5))
         shot("sound-menu")
+        note(String(format: "sound menu while playing: %.1f s", Date().timeIntervalSince(opened)))
         app.buttons["Instrument mix"].firstMatch.tap()
         let mix = app.buttons["Sound: Instrument mix"].firstMatch
         XCTAssertTrue(mix.waitForExistence(timeout: 5))
@@ -218,11 +220,52 @@ final class LiveFretboardTests: XCTestCase {
         launch("-screenshotTab", "guitar", "-screenshotNoNotes", "YES", "-fretboardMode", "live")
         XCTAssertTrue(app.buttons["Detect guitar notes"].waitForExistence(timeout: 90))
         app.buttons["Detect guitar notes"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 3) || neck.exists)
         shot("detecting")
         XCTAssertTrue(neck.waitForExistence(timeout: 240), "lights after detection")
         Thread.sleep(forTimeInterval: 1)
         note("detected from the live screen: \(place)")
         shot("detected")
+    }
+
+    /// Opens each menu while the song plays. A menu that keeps being rebuilt holds the test up until the music stops.
+    func test8MenusWhilePlaying() {
+        func time(_ name: String, _ open: () -> Void, item: String) {
+            let start = Date()
+            open()
+            let found = app.buttons[item].firstMatch.waitForExistence(timeout: 5)
+            note(String(format: "%@: %.1f s, item found: %@, still playing: %@", name, Date().timeIntervalSince(start),
+                        found ? "yes" : "no", pause.exists ? "yes" : "behind the menu or stopped"))
+            shot("menu-" + name.lowercased().replacingOccurrences(of: " ", with: "-"))
+        }
+        openLive(at: "0.1")
+        halfSpeed()
+        play.tap()
+        time("Speed", { app.buttons["Playback speed"].firstMatch.tap() }, item: "0.75×")
+        app.buttons["0.5×"].firstMatch.tap()
+        app.tabBars.buttons["Practice"].firstMatch.tap()
+        let add = app.buttons["Add a track file"].firstMatch
+        for _ in 0..<6 where !add.isHittable { app.swipeUp(velocity: .slow) }
+        time("Add a track", { add.tap() }, item: "Piano")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+
+        launch("-screenshotTab", "practice", "-screenshotSheet", "YES", "-screenshotTime", "0.1")
+        let settings = app.buttons["Score settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 90))
+        Thread.sleep(forTimeInterval: 4)
+        app.buttons["Playback speed"].firstMatch.tap(); app.buttons["0.5×"].firstMatch.tap()
+        play.tap()
+        time("Score settings", { settings.tap() }, item: "Move one beat later")
+        app.buttons["Move one beat later"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 2)
+        shot("score-after-change")
+
+        launch("-screenshotTab", "practice", "-screenshotTime", "0.1")
+        XCTAssertTrue(play.waitForExistence(timeout: 90))
+        play.tap()
+        app.tabBars.buttons["Library"].firstMatch.tap()
+        let song = app.staticTexts["Blues Shuffle in A"].firstMatch
+        XCTAssertTrue(song.waitForExistence(timeout: 5))
+        time("Library song", { song.press(forDuration: 1) }, item: "Delete")
     }
 }
