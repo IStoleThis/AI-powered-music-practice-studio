@@ -342,6 +342,28 @@ final class ScoreBuilderTests: XCTestCase {
         XCTAssertEqual(decoded, document)
     }
 
+    /// ScoreWeb/score.js reads the document by these names; renaming one breaks the score page.
+    func testJSONHasTheFieldsTheScorePageReads() throws {
+        let notes = [note(64, beat: 0, beats: 2), note(67, beat: 2, beats: 4)]
+        let document = ScoreBuilder.build(transcription(notes), title: "Fields", songDuration: 20)
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(document.json.utf8)) as? [String: Any])
+        for key in ["title", "tempo", "beatsPerBar", "beatUnit", "keyFifths", "keyMinor", "tuning", "duration", "bars"] {
+            XCTAssertNotNil(root[key], "document.\(key)")
+        }
+        let bars = try XCTUnwrap(root["bars"] as? [[String: Any]])
+        let tiedBar = try XCTUnwrap(bars.last)
+        for key in ["beats", "sync", "start", "end"] { XCTAssertNotNil(tiedBar[key], "bar.\(key)") }
+        let sync = try XCTUnwrap((tiedBar["sync"] as? [[String: Any]])?.first)
+        XCTAssertNotNil(sync["ratio"] as? Double, "sync.ratio")
+        XCTAssertNotNil(sync["time"] as? Double, "sync.time")
+        let beat = try XCTUnwrap((tiedBar["beats"] as? [[String: Any]])?.first)
+        for key in ["duration", "dots", "rest", "time", "notes"] { XCTAssertNotNil(beat[key], "beat.\(key)") }
+        let tiedNote = try XCTUnwrap((beat["notes"] as? [[String: Any]])?.first)
+        XCTAssertNotNil(tiedNote["string"] as? Int, "note.string")
+        XCTAssertNotNil(tiedNote["fret"] as? Int, "note.fret")
+        XCTAssertEqual(tiedNote["tied"] as? Bool, true, "note.tied")
+    }
+
     func testNoNotesStillGivesOneEmptyBar() {
         let document = ScoreBuilder.build(transcription([]), title: "Empty", songDuration: 20)
         XCTAssertEqual(document.bars.count, 1)
