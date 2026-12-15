@@ -212,7 +212,12 @@ struct LiveFretboardView: View {
                                         showsNext: showsNext, reduceMotion: reduceMotion)
                 ZStack {
                     FretboardNeck(firstFret: layout.firstFret)
-                    Canvas { context, _ in lights.draw(in: &context, layout: layout) }
+                    // Larger than the neck, so that glows and rings on open strings aren't cut off.
+                    Canvas { context, _ in
+                        context.translateBy(x: NeckLights.margin, y: NeckLights.margin)
+                        lights.draw(in: &context, layout: layout)
+                    }
+                    .padding(-NeckLights.margin)
                     if let tapped {
                         tapMark(tapped, in: timeline)
                             .position(layout.center(string: tapped.string, fret: tapped.fret))
@@ -429,12 +434,15 @@ private struct NeckLights {
     let showsNext: Bool
     let reduceMotion: Bool
 
+    /// Room around the neck for glows.
+    static let margin: CGFloat = 24
     /// How long before they are played the next notes appear, and how long a light takes to go out.
     private static let preview = 1.0
     private static let fade = 0.18
 
     func draw(in context: inout GraphicsContext, layout: NeckLayout) {
-        let radius = min(16, max(8, min(layout.row, layout.stringSpacing) * 0.46))
+        // On small screens a little taller than the fret, so the names stay readable.
+        let radius = min(16, max(11, min(layout.row, layout.stringSpacing) * 0.46))
         let index = timeline.stepIndex(at: time)
         if showsNext { drawNext(after: index, radius: radius, in: context, layout: layout) }
 
@@ -497,8 +505,10 @@ private struct NeckLights {
         for note in step.notes where layout.shows(fret: note.fret) {
             let center = layout.center(string: note.string, fret: note.fret)
             let ring = Path(ellipseIn: CGRect(x: center.x - size, y: center.y - size, width: size * 2, height: size * 2))
+            // Dark inside, to keep the string from running through the name.
+            context.fill(ring, with: .color(.black.opacity(0.6)))
             context.stroke(ring, with: .color(Theme.accentGold), lineWidth: 2)
-            context.draw(label(timeline.key.noteName(note.midi), size: radius * 0.72).foregroundColor(Theme.accentGold),
+            context.draw(label(timeline.key.noteName(note.midi), size: radius * 0.8).foregroundColor(Theme.accentGold),
                          at: center)
         }
     }
