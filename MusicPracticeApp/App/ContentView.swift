@@ -11,6 +11,7 @@ struct ContentView: View {
     @StateObject private var library = AudioLibrary()
     @StateObject private var separator = DemucsSeparationService()
     @StateObject private var sixStemSeparator = HTDemucsSixStemService()
+    @StateObject private var transcriber = GuitarTranscriber()
     @State private var selectedTab = DemoContent.initialTab.rawValue
     @State private var showingImporter = false
     /// What the open Files picker is importing. Kept apart from `showingImporter` and never
@@ -34,6 +35,7 @@ struct ContentView: View {
                 library: library,
                 separator: separator,
                 sixStemSeparator: sixStemSeparator,
+                transcriber: transcriber,
                 selectedTab: $selectedTab,
                 errorMessage: $errorMessage,
                 onImport: { requestImport(.song) },
@@ -71,7 +73,7 @@ struct ContentView: View {
                 try? library.load(first)
                 library.seek(to: library.duration * 0.36)
             }
-            if DemoContent.isActive {
+            if DemoContent.isActive, !DemoContent.marksReadyLater {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { DemoContent.markReady() }
             }
         }

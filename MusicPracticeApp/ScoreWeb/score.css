@@ -1,0 +1,63 @@
+/* Score page shown inside the app's sheet music screen. The page is transparent so the app's
+   background shows through; notation is drawn in light colours (see score.js). */
+
+:root {
+    --accent: #ff7845;
+    --accent-soft: rgba(255, 120, 69, 0.13);
+    --text: #eeebf7;
+    --muted: rgba(238, 235, 247, 0.6);
+}
+
+html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--text);
+    font: 15px -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "Segoe UI", sans-serif;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+
+/* A browser opening the page directly (development) gets the app's background colour. */
+body.standalone {
+    background: linear-gradient(#1c1438, #08060f) fixed;
+    min-height: 100vh;
+}
+
+#score {
+    min-height: 60vh;
+    padding-bottom: 40vh; /* room to scroll the last system up to the reading position */
+}
+
+#message {
+    padding: 48px 24px;
+    text-align: center;
+    color: var(--muted);
+}
+
+/* Bar that is playing. */
+.at-cursor-bar {
+    background: var(--accent-soft);
+    border-radius: 6px;
+}
+
+/* Line that sweeps through the bar with the music. */
+.at-cursor-beat {
+    background: var(--accent);
+    width: 3px;
+    border-radius: 2px;
+    box-shadow: 0 0 10px rgba(255, 120, 69, 0.8);
+}
+
+/* Notes being played right now. */
+.at-highlight * {
+    fill: #ffb067;
+    stroke: #ffb067;
+}
+
+.at-selection div {
+    background: rgba(255, 120, 69, 0.2);
+}

@@ -171,3 +171,120 @@ void htd6_destroy_session(HTD6Session *session) {
     }
     free(session);
 }
+
+// MARK: - Basic Pitch
+
+#define BP_SAMPLES 43844
+#define BP_FRAMES 172
+#define BP_PITCHES 88
+
+struct BPSession {
+    const OrtApi *api;
+    OrtSession *session;
+    OrtMemoryInfo *memory_info;
+};
+
+BPSession *bp_create_session(const char *model_path, int intra_op_threads,
+                             char *error, size_t error_capacity) {
+    pthread_once(&g_env_once, create_env_once);
+    if (!g_env || !g_api) {
+        set_error(error, error_capacity, g_env_error[0] ? g_env_error : "ONNX Runtime could not start");
+        return NULL;
+    }
+    const OrtApi *api = g_api;
+
+    BPSession *result = (BPSession *)calloc(1, sizeof(BPSession));
+    if (!result) { set_error(error, error_capacity, "Unable to allocate ONNX session"); return NULL; }
+    result->api = api;
+
+    // The model is small (230 KB, a few MB of activations per window), so ONNX Runtime's
+    // normal graph optimizations and memory arena are fine here.
+    OrtSessionOptions *options = NULL;
+    if (!check_status(api, api->CreateSessionOptions(&options), error, error_capacity)) goto fail;
+    if (!check_status(api, api->SetIntraOpNumThreads(options, intra_op_threads > 0 ? intra_op_threads : 2), error, error_capacity)) goto fail;
+    if (!check_status(api, api->SetInterOpNumThreads(options, 1), error, error_capacity)) goto fail;
+    if (!check_status(api, api->SetSessionExecutionMode(options, ORT_SEQUENTIAL), error, error_capacity)) goto fail;
+    if (!check_status(api, api->AddSessionConfigEntry(options, "session.intra_op.allow_spinning", "0"), error, error_capacity)) goto fail;
+    if (!check_status(api, api->CreateSession(g_env, model_path, options, &result->session), error, error_capacity)) goto fail;
+    api->ReleaseSessionOptions(options);
+    options = NULL;
+
+    if (!check_status(api, api->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &result->memory_info), error, error_capacity)) goto fail;
+    return result;
+
+fail:
+    if (options) api->ReleaseSessionOptions(options);
+    bp_destroy_session(result);
+    return NULL;
+}
+
+static int bp_copy_output(const OrtApi *api, OrtValue *value, float *destination,
+                          char *error, size_t error_capacity) {
+    OrtTensorTypeAndShapeInfo *info = NULL;
+    ONNXTensorElementDataType type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    size_t count = 0;
+    float *data = NULL;
+    int ok = 0;
+    if (!check_status(api, api->GetTensorTypeAndShape(value, &info), error, error_capacity)) goto done;
+    if (!check_status(api, api->GetTensorElementType(info, &type), error, error_capacity)) goto done;
+    if (!check_status(api, api->GetTensorShapeElementCount(info, &count), error, error_capacity)) goto done;
+    if (type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || count != (size_t)BP_FRAMES * BP_PITCHES) {
+        set_error(error, error_capacity, "Basic Pitch output was not a float32 [1, 172, 88] tensor");
+        goto done;
+    }
+    if (!check_status(api, api->GetTensorMutableData(value, (void **)&data), error, error_capacity)) goto done;
+    if (!data) { set_error(error, error_capacity, "Basic Pitch returned no output data"); goto done; }
+    memcpy(destination, data, count * sizeof(float));
+    ok = 1;
+done:
+    if (info) api->ReleaseTensorTypeAndShapeInfo(info);
+    return ok;
+}
+
+int bp_run(BPSession *session, const float *input, size_t input_count,
+           float *notes, float *onsets, size_t output_count, char *error, size_t error_capacity) {
+    if (!session || !session->session || !input || !notes || !onsets ||
+        input_count != BP_SAMPLES || output_count != (size_t)BP_FRAMES * BP_PITCHES) {
+        set_error(error, error_capacity, "Invalid Basic Pitch buffer dimensions");
+        return 0;
+    }
+
+    const OrtApi *api = session->api;
+    const int64_t input_shape[] = {1, BP_SAMPLES, 1};
+    const char *input_names[] = {"serving_default_input_2:0"};
+    // Output :1 is the note activation and :2 the onset activation, as in basic_pitch/inference.py.
+    // The pitch contour (:0) is not needed for notes and is not requested.
+    const char *output_names[] = {"StatefulPartitionedCall:1", "StatefulPartitionedCall:2"};
+    OrtValue *input_value = NULL;
+    OrtValue *outputs[2] = {NULL, NULL};
+    int ok = 0;
+
+    if (!check_status(api, api->CreateTensorWithDataAsOrtValue(
+            session->memory_info, (void *)input, input_count * sizeof(float),
+            input_shape, 3, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &input_value),
+            error, error_capacity)) return 0;
+
+    if (!check_status(api, api->Run(session->session, NULL, input_names,
+                                    (const OrtValue * const *)&input_value, 1,
+                                    output_names, 2, outputs),
+                      error, error_capacity)) goto done;
+
+    if (!bp_copy_output(api, outputs[0], notes, error, error_capacity)) goto done;
+    if (!bp_copy_output(api, outputs[1], onsets, error, error_capacity)) goto done;
+    ok = 1;
+
+done:
+    if (outputs[0]) api->ReleaseValue(outputs[0]);
+    if (outputs[1]) api->ReleaseValue(outputs[1]);
+    if (input_value) api->ReleaseValue(input_value);
+    return ok;
+}
+
+void bp_destroy_session(BPSession *session) {
+    if (!session) return;
+    if (session->api) {
+        if (session->memory_info) session->api->ReleaseMemoryInfo(session->memory_info);
+        if (session->session) session->api->ReleaseSession(session->session);
+    }
+    free(session);
+}

@@ -45,10 +45,23 @@ Model constraints:
 
 Not yet implemented:
 - Dedicated high-quality guitar source separation.
-- Guitar audio transcription and note-event generation.
-- Scrolling tablature and sheet-music renderer.
 - Microphone scoring, note-error detection, and section retry.
 - Lyrics and vocal synchronization.
 - Provider-specific music imports.
 
 The source-separation model evaluation is documented in SOURCE_SEPARATION_MODEL_EVALUATION.md. CI simulator success does not replace physical-device validation.
+
+## Milestone 5 — guitar sheet music and tab
+
+Implemented (details in GUITAR_SHEET_MUSIC.md):
+- On-device note detection on the guitar track with Spotify's Basic Pitch model (bundled, 230 KB) through ONNX Runtime.
+- Beat tracking on the full song, downbeat estimation, and key detection with confidence.
+- Score building: sixteenth-note quantisation on the tracked beat grid, chords, rests, ties across bar lines, overtone removal.
+- String and fret assignment for every note (Viterbi search over playable positions).
+- Full-screen score drawn with alphaTab in notation, tab, or both, following playback with a cursor and highlighted notes. Tapping a note seeks there.
+- Score settings: time signature, bar-line shift, half/double tempo, key override and size, saved with the notes.
+- Unit tests for the transcription code (`swift test`, run in CI on Linux).
+
+Not yet validated:
+- Detection time, memory use and accuracy on a physical iPhone with real songs.
+- Cursor latency: the stem engine starts playback about 80 ms after its clock, so the cursor may run slightly ahead with stems.

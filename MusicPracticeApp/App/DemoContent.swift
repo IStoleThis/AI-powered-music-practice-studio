@@ -31,6 +31,12 @@ enum DemoContent {
         }
     }
 
+    /// Screens that signal readiness themselves once their content has loaded (the sheet music
+    /// page after drawing, note detection after finishing) instead of after a fixed delay.
+    static var marksReadyLater: Bool {
+        flag("screenshotDetect") || flag("screenshotSheet")
+    }
+
     /// Tells the screenshot workflow that the first screen has finished drawing.
     static func markReady() {
         #if DEBUG
@@ -45,7 +51,7 @@ enum DemoContent {
         isActive && UserDefaults.standard.bool(forKey: key)
     }
 
-    /// Practice-screen section to scroll to: "mixer", "separation" or "metronome".
+    /// Practice-screen section to scroll to: "sheetmusic", "mixer", "separation" or "metronome".
     static var scrollTarget: String? {
         isActive ? UserDefaults.standard.string(forKey: "screenshotScroll") : nil
     }
@@ -78,6 +84,11 @@ enum DemoContent {
             mainWithStems.stems.append(StemAsset(instrument: instrument, fileName: name))
         }
         projects.append(mainWithStems)
+        // Notes for the sheet music screens. Left out when the screenshot run detects them itself.
+        if !flag("screenshotDetect"),
+           let data = try? JSONEncoder().encode(demoTranscription(guitarFile: "demo-morning-riff-guitar.wav")) {
+            try? data.write(to: songs.appendingPathComponent(AudioLibrary.transcriptionFileName(for: main.id)))
+        }
 
         let others: [(String, Double, Int)] = [
             ("Blues Shuffle in A", 1, 0),
@@ -101,6 +112,45 @@ enum DemoContent {
             try? data.write(to: songs.appendingPathComponent("library.json"), options: .atomic)
         }
         #endif
+    }
+
+    /// A short riff in E minor at 96 BPM: two bass-string riffs, power chords and a fast lick.
+    private static func demoTranscription(guitarFile: String) -> GuitarTranscription {
+        let beat = 0.625
+        let start = 0.5
+        let beats = (0..<38).map { start + Double($0) * beat }
+        var notes: [DetectedNote] = []
+        func add(_ pitches: [Int], at position: Double, beats length: Double, amplitude: Double = 0.75) {
+            let time = start + position * beat
+            for pitch in pitches {
+                notes.append(DetectedNote(midi: pitch, start: time, end: time + length * beat * 0.92, amplitude: amplitude))
+            }
+        }
+        let riffA = [40, 40, 43, 40, 45, 40, 47, 45]
+        let riffB = [40, 40, 43, 40, 50, 47, 45, 43]
+        let lick = [64, 62, 59, 57, 59, 57, 55, 52]
+        for bar in 0..<9 {
+            let first = Double(bar * 4)
+            switch bar % 4 {
+            case 0:
+                for (index, pitch) in riffA.enumerated() { add([pitch], at: first + Double(index) * 0.5, beats: 0.5) }
+            case 1:
+                for (index, pitch) in riffB.enumerated() { add([pitch], at: first + Double(index) * 0.5, beats: 0.5) }
+            case 2:
+                add([40, 47, 52], at: first, beats: 2, amplitude: 0.85)
+                add([43, 50, 55], at: first + 2, beats: 1, amplitude: 0.8)
+                add([45, 52, 57], at: first + 3, beats: 1, amplitude: 0.8)
+            default:
+                for (index, pitch) in lick.enumerated() { add([pitch], at: first + Double(index) * 0.25, beats: 0.25) }
+                add([55], at: first + 2, beats: 1)
+                add([52], at: first + 3, beats: 1)
+            }
+        }
+        let key = KeyDetector.estimate(notes)
+        return GuitarTranscription(sourceFileName: guitarFile, notes: notes, beats: beats,
+                                   detectedKey: key?.key ?? MusicalKey(tonic: 4, mode: .minor),
+                                   keyConfidence: key?.confidence ?? 0.5,
+                                   detectedBeatsPerBar: 4, detectedBarOffset: 0)
     }
 
     private enum ToneShape { case song, phrases, strums, pulse, hits, pad }

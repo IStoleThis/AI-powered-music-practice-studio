@@ -13,6 +13,8 @@ final class AudioLibrary: ObservableObject {
     @Published private(set) var stemVolumes: [InstrumentStem: Float] = [:]
     @Published private(set) var duration: TimeInterval = 0
     @Published private(set) var currentTime: TimeInterval = 0
+    /// Notes, beat and key detected in the current song's guitar track, if any.
+    @Published private(set) var guitarTranscription: GuitarTranscription?
     @Published var playbackRate: Float = 1.0 {
         didSet {
             player?.rate = playbackRate
@@ -31,7 +33,7 @@ final class AudioLibrary: ObservableObject {
     private var progressTimer: Timer?
     private let stemEngine = StemPlaybackEngine()
 
-    private var songsDirectory: URL {
+    var songsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Songs", isDirectory: true)
     }
@@ -221,6 +223,7 @@ final class AudioLibrary: ObservableObject {
         currentSong = refreshed
         duration = newPlayer.duration
         currentTime = 0
+        guitarTranscription = readTranscription(for: refreshed.id)
         do {
             try loadStemFiles(for: refreshed)
         } catch {
@@ -313,10 +316,12 @@ final class AudioLibrary: ObservableObject {
             availableStems = []
             mutedStems = []
             stemVolumes = [:]
+            guitarTranscription = nil
         }
         for name in [song.fileName] + song.stems.map(\.fileName) {
             try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(name))
         }
+        try? FileManager.default.removeItem(at: transcriptionURL(for: song.id))
         songs.removeAll { $0.id == song.id }
         saveLibrary()
     }
@@ -328,6 +333,73 @@ final class AudioLibrary: ObservableObject {
 
     func isStemMuted(_ instrument: InstrumentStem) -> Bool {
         mutedStems.contains(instrument)
+    }
+
+    // MARK: - Guitar notes
+
+    /// File of the current song's guitar track, if it has one on disk.
+    var guitarStemURL: URL? {
+        guard let stem = currentSong?.stems.last(where: { $0.instrument == .guitar }) else { return nil }
+        let url = songsDirectory.appendingPathComponent(stem.fileName)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// True when the saved notes were detected in a guitar track that has since been replaced.
+    var isGuitarTranscriptionOutdated: Bool {
+        guard let transcription = guitarTranscription, let url = guitarStemURL else { return false }
+        return transcription.sourceFileName != url.lastPathComponent
+    }
+
+    /// Detects the notes in the current song's guitar track and saves them with the song.
+    func transcribeGuitar(using transcriber: GuitarTranscriber) async throws {
+        guard let song = currentSong else {
+            throw NSError(domain: "MusicPractice", code: 5, userInfo: [NSLocalizedDescriptionKey: "Choose a song first."])
+        }
+        guard let guitarURL = guitarStemURL else {
+            throw NSError(domain: "MusicPractice", code: 6, userInfo: [NSLocalizedDescriptionKey: "This song has no guitar track yet. Isolate the guitar (or add a guitar track file) first."])
+        }
+        let songURL = songsDirectory.appendingPathComponent(song.fileName)
+        var result = try await transcriber.transcribe(guitarURL: guitarURL, songURL: songURL)
+        // Detecting again keeps the reader's key, tempo and time signature choices.
+        if let previous = readTranscription(for: song.id) {
+            result.settings.keyOverride = previous.settings.keyOverride
+            result.settings.tempoMultiplier = previous.settings.tempoMultiplier
+            if previous.settings.beatsPerBar != previous.detectedBeatsPerBar {
+                result.settings.beatsPerBar = previous.settings.beatsPerBar
+            }
+        }
+        writeTranscription(result, for: song.id)
+        if currentSong?.id == song.id { guitarTranscription = result }
+    }
+
+    /// Saves changes to how the score is laid out (time signature, bar lines, tempo, key).
+    func updateScoreSettings(_ settings: ScoreSettings) {
+        guard var transcription = guitarTranscription, let song = currentSong,
+              transcription.settings != settings else { return }
+        transcription.settings = settings
+        guitarTranscription = transcription
+        writeTranscription(transcription, for: song.id)
+    }
+
+    /// The detected notes are kept next to the song's audio, one file per song.
+    nonisolated static func transcriptionFileName(for songID: UUID) -> String {
+        "\(songID.uuidString)-guitar-notes.json"
+    }
+
+    private func transcriptionURL(for songID: UUID) -> URL {
+        songsDirectory.appendingPathComponent(Self.transcriptionFileName(for: songID))
+    }
+
+    private func readTranscription(for songID: UUID) -> GuitarTranscription? {
+        guard let data = try? Data(contentsOf: transcriptionURL(for: songID)),
+              let decoded = try? JSONDecoder().decode(GuitarTranscription.self, from: data),
+              decoded.format == GuitarTranscription.currentFormat else { return nil }
+        return decoded
+    }
+
+    private func writeTranscription(_ transcription: GuitarTranscription, for songID: UUID) {
+        guard let data = try? JSONEncoder().encode(transcription) else { return }
+        try? data.write(to: transcriptionURL(for: songID), options: .atomic)
     }
 
     private func loadStemFiles(for project: SongProject) throws {
