@@ -55,7 +55,7 @@ struct ContentView: View {
         }
         .tint(Theme.accent)
         .onAppear { UIApplication.shared.isIdleTimerDisabled = keepScreenAwake }
-        .onChange(of: keepScreenAwake) { _, value in UIApplication.shared.isIdleTimerDisabled = value }
+        .onChange(of: keepScreenAwake) { value in UIApplication.shared.isIdleTimerDisabled = value }
         .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: [.audio, .mp3, .wav, .mpeg4Audio, .aiff],
