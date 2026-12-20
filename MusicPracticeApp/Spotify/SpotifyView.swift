@@ -9,6 +9,7 @@ struct SpotifyView: View {
     @State private var downloadStatus: String?
     @State private var selectedSection = "Search"
     @State private var selectedPlaylist: SpotifyPlaylist?
+    @State private var loadingPlaylistID: String?
     @State private var searchTask: Task<Void, Never>?
 
     private let spotifyGreen = Color(red: 0.12, green: 0.84, blue: 0.38)
@@ -32,8 +33,15 @@ struct SpotifyView: View {
                             searchField
                             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 section("Search results") {
-                                    if spotify.searchResults.isEmpty {
-                                        Text("No matching songs yet.")
+                                    if spotify.isSearching {
+                                        HStack(spacing: 8) {
+                                            ProgressView()
+                                            Text("Searching Spotify…")
+                                                .font(.footnote)
+                                                .foregroundStyle(Theme.secondaryText)
+                                        }
+                                    } else if spotify.searchResults.isEmpty {
+                                        Text(spotify.statusMessage ?? "No matching songs found. Try another title or artist.")
                                             .font(.footnote)
                                             .foregroundStyle(Theme.secondaryText)
                                     } else {
@@ -84,10 +92,17 @@ struct SpotifyView: View {
                 NavigationStack {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("\(playlist.tracks?.total ?? spotify.playlistTracks.count) songs")
+                            Text("\(playlist.itemCount ?? spotify.playlistTracks.count) songs")
                                 .font(.footnote)
                                 .foregroundStyle(Theme.secondaryText)
-                            ForEach(spotify.playlistTracks) { track in trackRow(track) }
+                            if spotify.playlistTracks.isEmpty {
+                                Text("No readable tracks were returned for this playlist. Spotify may restrict the contents of playlists you don't own or collaborate on.")
+                                    .font(.footnote)
+                                    .foregroundStyle(Theme.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                ForEach(spotify.playlistTracks) { track in trackRow(track) }
+                            }
                         }
                         .padding(16)
                     }
@@ -245,6 +260,8 @@ struct SpotifyView: View {
                 ForEach(spotify.playlists) { playlist in
                     Button {
                         Task {
+                            loadingPlaylistID = playlist.id
+                            defer { loadingPlaylistID = nil }
                             do {
                                 try await spotify.loadPlaylistTracks(playlist)
                                 selectedPlaylist = playlist
@@ -259,14 +276,18 @@ struct SpotifyView: View {
                                 Text(playlist.name)
                                     .font(.rounded(.subheadline, weight: .semibold))
                                     .lineLimit(1)
-                                Text("\(playlist.tracks?.total ?? 0) tracks")
+                                Text("\(playlist.itemCount ?? 0) tracks")
                                     .font(.caption)
                                     .foregroundStyle(Theme.secondaryText)
                             }
                             Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(Theme.secondaryText)
+                            if loadingPlaylistID == playlist.id {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(Theme.secondaryText)
+                            }
                         }
                         .padding(10)
                         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
