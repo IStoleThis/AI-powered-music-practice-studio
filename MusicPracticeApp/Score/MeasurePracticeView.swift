@@ -11,11 +11,34 @@ struct MeasurePracticeView: View {
     @StateObject private var notePlayer = NotePlayer()
 
     private var transcription: GuitarTranscription? { library.guitarTranscription }
-    private var document: ScoreDocument? {
-        guard let transcription, let song = library.currentSong else { return nil }
-        return ScoreBuilder.build(transcription, title: song.title, songDuration: library.duration)
-    }
+    // Cache the score instead of rebuilding it every time playback progress changes.
+    // AudioLibrary publishes currentTime frequently, which otherwise made ScoreBuilder
+    // run repeatedly while the user was simply viewing or playing the lesson.
+    @State private var document: ScoreDocument?
+    @State private var isBuildingLesson = false
     private var bars: [ScoreDocument.Bar] { document?.bars ?? [] }
+
+    private func rebuildDocument() {
+        guard let transcription, let song = library.currentSong else {
+            document = nil
+            return
+        }
+        isBuildingLesson = true
+        let title = song.title
+        let duration = library.duration
+        DispatchQueue.global(qos: .userInitiated).async {
+            let built = ScoreBuilder.build(transcription, title: title, songDuration: duration)
+            DispatchQueue.main.async {
+                document = built
+                isBuildingLesson = false
+                if let matching = built.bars.firstIndex(where: {
+                    library.currentTime >= $0.start && library.currentTime < $0.end
+                }) {
+                    measureIndex = matching
+                }
+            }
+        }
+    }
     private var currentBar: ScoreDocument.Bar? {
         guard !bars.isEmpty else { return nil }
         return bars[min(max(measureIndex, 0), bars.count - 1)]
@@ -40,8 +63,8 @@ struct MeasurePracticeView: View {
                 } else {
                     VStack(spacing: 12) {
                         Image(systemName: "guitars").font(.largeTitle).foregroundStyle(Theme.accent)
-                        Text("No guitar lesson yet").font(.headline)
-                        Text("Detect the guitar part on the Practice screen to build a measure-by-measure lesson.")
+                        Text(isBuildingLesson ? "Preparing your lesson…" : "No guitar lesson yet").font(.headline)
+                        Text(isBuildingLesson ? "Organizing the detected notes into measures." : "Detect the guitar part on the Practice screen to build a measure-by-measure lesson.")
                             .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(Theme.secondaryText)
                     }.frame(maxWidth: .infinity).padding(32)
                 }
@@ -52,10 +75,16 @@ struct MeasurePracticeView: View {
         }
         .onAppear {
             if originalGuitarMuteState == nil { originalGuitarMuteState = library.isStemMuted(.guitar) }
-            if let matching = bars.firstIndex(where: { library.currentTime >= $0.start && library.currentTime < $0.end }) {
-                measureIndex = matching
-            }
+            if document == nil { rebuildDocument() }
             syncGuitarStemMute()
+        }
+        .onChange(of: library.currentSong?.id) { _ in
+            document = nil
+            measureIndex = 0
+            rebuildDocument()
+        }
+        .onChange(of: library.guitarTranscription?.notes.count) { _ in
+            rebuildDocument()
         }
         .onChange(of: library.isStemMixPlaying) { _ in syncGuitarStemMute() }
         .onChange(of: karplusPlayback) { _ in syncGuitarStemMute() }
