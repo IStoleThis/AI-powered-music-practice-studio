@@ -49,8 +49,12 @@ struct SheetMusicView: View {
         .onChange(of: library.isAnythingPlaying) { playing in
             UIApplication.shared.isIdleTimerDisabled = playing
         }
+        .onChange(of: showLesson) { enabled in
+            if enabled { muteNonGuitarStemsForLesson() }
+        }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onAppear {
+            if showLesson { muteNonGuitarStemsForLesson() }
             if DemoContent.flag("screenshotSheetPlay") {
                 library.seek(to: 3)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { onTogglePlayback() }
@@ -100,6 +104,14 @@ struct SheetMusicView: View {
             .frame(height: 390)
         }
         .card()
+    }
+
+    /// Lesson mode focuses the mix on guitar while keeping the user's manual
+    /// instrument controls available for bringing other tracks back in.
+    private func muteNonGuitarStemsForLesson() {
+        for stem in library.availableStems where stem != .guitar {
+            library.setStemMuted(true, for: stem)
+        }
     }
 
     private var instrumentMixCard: some View {
