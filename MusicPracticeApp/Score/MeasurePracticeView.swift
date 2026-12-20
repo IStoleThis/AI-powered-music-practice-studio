@@ -129,11 +129,6 @@ struct MeasurePracticeView: View {
                 activeLessonNoteIDs.removeAll()
             }
         }
-        .onChange(of: measureIndex) { _ in
-            lastPlaybackTime = nil
-            activeLessonNoteIDs.removeAll()
-            notePlayer.stopAll()
-        }
         .onDisappear {
             notePlayer.stopAll()
             activeLessonNoteIDs.removeAll()
@@ -231,31 +226,40 @@ struct MeasurePracticeView: View {
 
     private func goToMeasure(_ index: Int) {
         guard index >= 0, index < bars.count else { return }
+        // A user-requested jump is an intentional break in the phrase. Stop any
+        // sustained notes before seeking; automatic measure changes do not do this.
+        notePlayer.stopAll()
+        activeLessonNoteIDs.removeAll()
         measureIndex = index
         library.seek(to: bars[index].start)
         lastPlaybackTime = bars[index].start
     }
 
     private func handlePlaybackTime(_ time: Double) {
-        guard let bar = currentBar else { return }
-        // Check the repeat boundary before auto-following the song position. Playback
-        // progress is published in intervals, so a tick can land more than 50 ms past
-        // the bar end; handling the out-of-range case first would advance the UI to the
-        // next measure and bypass the repeat check entirely.
-        if repeatMeasure && library.isAnythingPlaying && time >= bar.end - 0.04 {
+        guard !bars.isEmpty else { return }
+
+        // Repeat the currently selected measure before following the song into the
+        // next one. The progress publisher can cross a boundary by a full tick.
+        if repeatMeasure,
+           library.isAnythingPlaying,
+           let selectedBar = currentBar,
+           time >= selectedBar.end - 0.04 {
             notePlayer.stopAll()
             activeLessonNoteIDs.removeAll()
-            library.seek(to: bar.start)
-            lastPlaybackTime = bar.start
+            library.seek(to: selectedBar.start)
+            lastPlaybackTime = selectedBar.start
             return
         }
-        if time < bar.start - 0.05 || time > bar.end + 0.05 {
-            if let matching = bars.firstIndex(where: { time >= $0.start && time < $0.end }) {
-                measureIndex = matching
-            }
-            lastPlaybackTime = time
-            return
+
+        // Resolve the measure for this playback tick immediately. Previously this
+        // branch changed measureIndex and returned, so note playback waited for a
+        // second progress tick and the previous measure's notes were stopped by the
+        // measureIndex observer. That produced a gap/cut at every bar line.
+        if let matching = bars.firstIndex(where: { time >= $0.start && time < $0.end }),
+           matching != measureIndex {
+            measureIndex = matching
         }
+
         guard karplusPlayback, library.isAnythingPlaying else {
             notePlayer.stopAll()
             activeLessonNoteIDs.removeAll()
@@ -263,23 +267,20 @@ struct MeasurePracticeView: View {
             return
         }
 
-        // Schedule the tones from the generated score, not the source transcription.
-        // The score's quantized onsets, written durations and ties are now the single
-        // source of truth for both what the learner sees and what the app plays.
-        let previous = lastPlaybackTime ?? max(bar.start - 0.02, 0)
+        let previous = lastPlaybackTime ?? max((currentBar?.start ?? time) - 0.02, 0)
         if time < previous - 0.08 {
+            // Seeking or restarting playback should not leave old notes sounding.
             notePlayer.stopAll()
             activeLessonNoteIDs.removeAll()
         }
 
-        let notesInBar = scorePlaybackNotes.filter {
-            $0.start < bar.end && $0.end > bar.start
-        }
-        let desired = Set(notesInBar.compactMap { note -> Int? in
+        // Evaluate the complete score, not just the visible bar. This preserves a
+        // tied/sustained note whose written duration crosses a measure boundary.
+        let desired = Set(scorePlaybackNotes.compactMap { note -> Int? in
             note.start <= time && note.end > time ? note.id : nil
         })
 
-        for note in notesInBar where desired.contains(note.id) && !activeLessonNoteIDs.contains(note.id) {
+        for note in scorePlaybackNotes where desired.contains(note.id) && !activeLessonNoteIDs.contains(note.id) {
             let frequency = 440 * pow(2, Double(note.midi - 69) / 12)
             notePlayer.start(frequency: frequency, key: note.id)
         }
