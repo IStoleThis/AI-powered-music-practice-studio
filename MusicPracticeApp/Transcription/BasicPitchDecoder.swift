@@ -205,7 +205,7 @@ enum BasicPitch {
                 let shorterDuration = min(candidate.duration, note.duration)
                 guard shorterDuration > 0 else { return false }
                 let overlapRatio = overlap / shorterDuration
-                return overlapRatio >= 0.35 && abs(candidate.start - note.start) <= 0.14
+                return overlapRatio >= 0.35 && abs(candidate.start - note.start) <= 0.25
             }) else {
                 result.append(note)
                 continue
