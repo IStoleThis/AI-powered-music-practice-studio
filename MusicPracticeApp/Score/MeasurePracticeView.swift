@@ -19,24 +19,37 @@ struct MeasurePracticeView: View {
     @State private var isBuildingLesson = false
     private var bars: [ScoreDocument.Bar] { document?.bars ?? [] }
 
-    /// Basic Pitch can split one held pitch into adjacent/overlapping activation regions.
-    /// Join only those tiny same-pitch fragments; distinct repeated attacks remain separate.
-    private var lessonPlaybackNotes: [DetectedNote] {
-        let sorted = (transcription?.notes ?? [])
-            .filter { $0.end > $0.start && $0.midi >= 0 && $0.midi < 128 }
-            .sorted { $0.start == $1.start ? $0.midi < $1.midi : $0.start < $1.start }
-        var merged: [DetectedNote] = []
-        for note in sorted {
-            if let last = merged.indices.last,
-               merged[last].midi == note.midi,
-               note.start <= merged[last].end + 0.025 {
-                merged[last].end = max(merged[last].end, note.end)
-                merged[last].amplitude = max(merged[last].amplitude, note.amplitude)
-            } else {
-                merged.append(note)
+    private struct ScorePlaybackNote {
+        let id: Int
+        let midi: Int
+        let start: Double
+        var end: Double
+    }
+
+    /// Playback is derived only from the generated score. Each written beat supplies
+    /// its own timing; tied notes extend the prior event instead of being attacked again.
+    private var scorePlaybackNotes: [ScorePlaybackNote] {
+        var events: [(midi: Int, start: Double, end: Double)] = []
+        for bar in bars {
+            let beats = bar.beats.sorted { $0.time < $1.time }
+            for (index, beat) in beats.enumerated() where !beat.rest {
+                let beatEnd = index + 1 < beats.count ? beats[index + 1].time : bar.end
+                guard beatEnd > beat.time else { continue }
+                for note in beat.notes {
+                    if note.tied,
+                       let previous = events.indices.last(where: {
+                           events[$0].midi == note.midi && events[$0].end >= beat.time - 0.08
+                       }) {
+                        events[previous].end = max(events[previous].end, beatEnd)
+                    } else {
+                        events.append((note.midi, beat.time, beatEnd))
+                    }
+                }
             }
         }
-        return merged
+        return events.sorted { $0.start == $1.start ? $0.midi < $1.midi : $0.start < $1.start }
+            .enumerated().map { ScorePlaybackNote(id: $0.offset, midi: $0.element.midi,
+                                                  start: $0.element.start, end: $0.element.end) }
     }
 
     private func rebuildDocument() {
@@ -155,8 +168,8 @@ struct MeasurePracticeView: View {
                 .tint(Theme.accent)
             Toggle(isOn: $karplusPlayback) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Label("Karplus guitar notes", systemImage: "guitars")
-                    Text("Play detected notes using the app's plucked-string guitar tone.")
+                    Label("Play generated score notes", systemImage: "guitars")
+                    Text("Play the pitches and note lengths shown in the generated sheet music.")
                         .font(.caption).foregroundStyle(Theme.secondaryText)
                 }
             }.tint(Theme.accent)
@@ -184,7 +197,7 @@ struct MeasurePracticeView: View {
 
     private var notesCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            CardHeader(title: "Play these notes", systemImage: "music.note.list", tint: InstrumentStem.guitar.color) {
+            CardHeader(title: "Notes from the generated score", systemImage: "music.note.list", tint: InstrumentStem.guitar.color) {
                 Text("LOW E → HIGH E").font(.system(size: 9, weight: .heavy)).foregroundStyle(Theme.secondaryText)
             }
             if barNotes.isEmpty {
@@ -250,26 +263,25 @@ struct MeasurePracticeView: View {
             return
         }
 
-        // The lesson must honor each detected note's release time. The previous code
-        // played a 1.6-second one-shot pluck at every score onset, so held notes could
-        // sound like a stream of short repeated attacks. Sustain each detected pitch
-        // only for its actual [start, end) interval.
+        // Schedule the tones from the generated score, not the source transcription.
+        // The score's quantized onsets, written durations and ties are now the single
+        // source of truth for both what the learner sees and what the app plays.
         let previous = lastPlaybackTime ?? max(bar.start - 0.02, 0)
         if time < previous - 0.08 {
             notePlayer.stopAll()
             activeLessonNoteIDs.removeAll()
         }
 
-        let notesInBar = lessonPlaybackNotes.enumerated().filter {
-            $0.element.start < bar.end && $0.element.end > bar.start
+        let notesInBar = scorePlaybackNotes.filter {
+            $0.start < bar.end && $0.end > bar.start
         }
-        let desired = Set(notesInBar.compactMap { index, note -> Int? in
-            note.start <= time && note.end > time ? index : nil
+        let desired = Set(notesInBar.compactMap { note -> Int? in
+            note.start <= time && note.end > time ? note.id : nil
         })
 
-        for (index, note) in notesInBar where desired.contains(index) && !activeLessonNoteIDs.contains(index) {
+        for note in notesInBar where desired.contains(note.id) && !activeLessonNoteIDs.contains(note.id) {
             let frequency = 440 * pow(2, Double(note.midi - 69) / 12)
-            notePlayer.start(frequency: frequency, key: index)
+            notePlayer.start(frequency: frequency, key: note.id)
         }
         for index in activeLessonNoteIDs.subtracting(desired) {
             notePlayer.stop(key: index)
