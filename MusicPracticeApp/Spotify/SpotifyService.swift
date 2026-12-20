@@ -16,6 +16,7 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
     @Published private(set) var playlists: [SpotifyPlaylist] = []
     @Published private(set) var savedTracks: [SpotifyTrack] = []
     @Published private(set) var searchResults: [SpotifyTrack] = []
+    @Published private(set) var playlistTracks: [SpotifyTrack] = []
     @Published var statusMessage: String?
     @Published var isLoading = false
 
@@ -84,6 +85,11 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
     }
 
     func clearSearch() { searchResults = [] }
+
+    func loadPlaylistTracks(_ playlist: SpotifyPlaylist) async throws {
+        let data = try await apiData(path: "/playlists/\(playlist.id)/tracks?limit=100")
+        playlistTracks = try JSONDecoder().decode(SpotifyPlaylistItemsPage.self, from: data).items.compactMap { $0.track }
+    }
 
     func loadInitialData() async throws {
         try await loadAccount()
@@ -279,6 +285,8 @@ struct SpotifyPlaylist: Decodable, Identifiable {
 }
 struct SpotifyPlaylistTrackCount: Decodable { let total: Int? }
 struct SpotifySavedTrackPage: Decodable { let items: [SpotifySavedTrack] }
+struct SpotifyPlaylistItemsPage: Decodable { let items: [SpotifyPlaylistItem] }
+struct SpotifyPlaylistItem: Decodable { let track: SpotifyTrack? }
 struct SpotifySavedTrack: Decodable { let track: SpotifyTrack }
 struct SpotifyTrackPageEnvelope: Decodable { let tracks: SpotifyTrackPage }
 struct SpotifyTrackPage: Decodable { let items: [SpotifyTrack] }
