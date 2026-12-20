@@ -22,8 +22,9 @@ struct MeasurePracticeView: View {
     }
     private var barNotes: [(time: Double, note: ScoreDocument.Note)] {
         guard let currentBar else { return [] }
-        return currentBar.beats.flatMap { beat in beat.notes.map { (beat.time, $0) } }
-            .sorted { $0.time < $1.time }
+        return currentBar.beats.flatMap { beat in
+            beat.notes.filter { !$0.tied }.map { (beat.time, $0) }
+        }.sorted { $0.time < $1.time }
     }
 
     var body: some View {
