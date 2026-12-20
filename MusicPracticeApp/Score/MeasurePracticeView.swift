@@ -37,7 +37,7 @@ struct MeasurePracticeView: View {
                 guard beatEnd > beat.time else { continue }
                 for note in beat.notes {
                     if note.tied,
-                       let previous = events.indices.last(where: { events[$0].midi == note.midi }) {
+                       let previous = events.indices.last(where: { events[$0].midi == note.midi && events[$0].end >= beat.time - 0.08 }) {
                         events[previous].end = max(events[previous].end, beatEnd)
                     } else {
                         events.append((note.midi, beat.time, beatEnd))
