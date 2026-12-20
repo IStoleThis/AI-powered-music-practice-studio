@@ -28,7 +28,7 @@ struct SheetMusicView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if showScore { scorePanel }
-                    if showFretboard { LiveGuitarFretboardCard(library: library) }
+                    if showFretboard { LiveGuitarFretboardCard(library: library, document: document) }
                     if showLesson {
                         MeasurePracticeView(library: library)
                             .frame(minHeight: 360)
@@ -290,6 +290,7 @@ struct SheetMusicView: View {
 /// Follows the detected guitar notes against the same playback clock as the song.
 private struct LiveGuitarFretboardCard: View {
     @ObservedObject var library: AudioLibrary
+    let document: ScoreDocument?
 
     fileprivate struct Position: Identifiable {
         let midi: Int
@@ -298,25 +299,62 @@ private struct LiveGuitarFretboardCard: View {
         var id: String { "\(midi)-\(string)-\(fret)" }
     }
 
-    private static let openMIDI = [40, 45, 50, 55, 59, 64]
+    private struct ScoreNote {
+        let midi: Int
+        let string: Int
+        let fret: Int
+        let start: Double
+        var end: Double
+    }
+
     private static let stringNames = ["Low E", "A", "D", "G", "B", "High E"]
+    @State private var scoreNotes: [ScoreNote] = []
     private static let noteNames = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
 
-    private var notes: [DetectedNote] { library.guitarTranscription?.notes ?? [] }
-    private var currentNotes: [DetectedNote] {
-        notes.filter { $0.start <= library.currentTime && $0.end > library.currentTime }
-            .sorted { $0.amplitude > $1.amplitude }
+    /// Use the exact string/fret assignment and written timing from the score document.
+    /// Tied notes are extended across beats and bar lines without creating a new attack.
+    private func rebuildScoreNotes() {
+        guard let document else { scoreNotes = []; return }
+        var events: [ScoreNote] = []
+        for bar in document.bars {
+            let beats = bar.beats.sorted { $0.time < $1.time }
+            for (index, beat) in beats.enumerated() where !beat.rest {
+                let beatEnd = index + 1 < beats.count ? beats[index + 1].time : bar.end
+                guard beatEnd > beat.time else { continue }
+                for note in beat.notes {
+                    if note.tied,
+                       let previous = events.indices.last(where: {
+                           events[$0].midi == note.midi &&
+                           events[$0].string == note.string &&
+                           events[$0].fret == note.fret &&
+                           events[$0].end >= beat.time - 0.08
+                       }) {
+                        events[previous].end = max(events[previous].end, beatEnd)
+                    } else {
+                        events.append(ScoreNote(midi: note.midi, string: note.string, fret: note.fret,
+                                                start: beat.time, end: beatEnd))
+                    }
+                }
+            }
+        }
+        scoreNotes = events.sorted { $0.start < $1.start }
     }
-    private var nextNote: DetectedNote? {
-        notes.filter { $0.start > library.currentTime }
-            .min { $0.start < $1.start }
+
+    private var currentNotes: [ScoreNote] {
+        scoreNotes.filter { $0.start <= library.currentTime && $0.end > library.currentTime }
     }
-    private var shownNotes: [DetectedNote] {
-        let source = currentNotes.isEmpty ? Array(nextNote.map { [$0] } ?? []) : currentNotes
-        var seen = Set<Int>()
-        return source.filter { seen.insert($0.midi).inserted }.prefix(5).map { $0 }
+
+    private var nextNote: ScoreNote? {
+        scoreNotes.filter { $0.start > library.currentTime }.min { $0.start < $1.start }
     }
-    private var positions: [Position] { shownNotes.compactMap(position(for:)) }
+
+    private var shownNotes: [ScoreNote] {
+        currentNotes.isEmpty ? Array(nextNote.map { [$0] } ?? []) : currentNotes
+    }
+
+    private var positions: [Position] {
+        shownNotes.map { Position(midi: $0.midi, string: $0.string - 1, fret: $0.fret) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -327,12 +365,12 @@ private struct LiveGuitarFretboardCard: View {
                     .foregroundStyle(currentNotes.isEmpty ? Theme.secondaryText : InstrumentStem.guitar.color)
             }
 
-            if library.guitarTranscription == nil {
-                Label("Detect guitar notes to see finger positions follow the song.", systemImage: "waveform.and.magnifyingglass")
+            if document == nil {
+                Label("Generate the guitar sheet music to see its exact finger positions here.", systemImage: "music.note")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondaryText)
             } else if positions.isEmpty {
-                Label("No more detected guitar notes at this point in the song.", systemImage: "checkmark.circle")
+                Label("No more written guitar notes at this point in the song.", systemImage: "checkmark.circle")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondaryText)
             } else {
@@ -355,7 +393,8 @@ private struct LiveGuitarFretboardCard: View {
                     .frame(height: 174)
 
                 VStack(alignment: .leading, spacing: 5) {
-                    ForEach(positions) { position in
+                    ForEach(Array(positions.enumerated()), id: \.offset) { item in
+                        let position = item.element
                         HStack(spacing: 7) {
                             Text(Self.noteName(position.midi))
                                 .font(.caption.weight(.heavy))
@@ -372,28 +411,13 @@ private struct LiveGuitarFretboardCard: View {
                 }
             }
 
-            Text("Suggested positions from the detected notes · standard tuning")
+            Text("String and fret positions come directly from the generated sheet music.")
                 .font(.caption2)
                 .foregroundStyle(Theme.tertiaryText)
         }
         .card()
-    }
-
-    private func position(for note: DetectedNote) -> Position? {
-        let candidates = Self.openMIDI.enumerated().flatMap { string, open in
-            (0...12).compactMap { fret -> Position? in
-                open + fret == note.midi ? Position(midi: note.midi, string: string, fret: fret) : nil
-            }
-        }
-        return candidates.min { lhs, rhs in
-            Self.positionScore(lhs) < Self.positionScore(rhs)
-        }
-    }
-
-    private static func positionScore(_ position: Position) -> Int {
-        // Favor a comfortable low-to-mid neck position, but avoid defaulting to
-        // an open string when a nearby fretted position is equally practical.
-        position.fret == 0 ? 1 : abs(position.fret - 3)
+        .onAppear { rebuildScoreNotes() }
+        .onChange(of: document) { _ in rebuildScoreNotes() }
     }
 
     private static func noteName(_ midi: Int) -> String {
