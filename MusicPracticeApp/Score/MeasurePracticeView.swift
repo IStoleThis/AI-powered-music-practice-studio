@@ -169,7 +169,7 @@ struct MeasurePracticeView: View {
                 }
             }.tint(Theme.accent)
             if karplusPlayback && !library.isStemMixPlaying {
-                Text("For the generated guitar to replace the extracted guitar, start Stem Mix playback. With regular playback, the generated notes will play alongside the original track.")
+                Text("Generated score notes play in Stem Mix mode, where the extracted guitar can be muted. Switch to Stem Mix to hear the generated guitar without doubling the original.")
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
             }
@@ -260,7 +260,7 @@ struct MeasurePracticeView: View {
             measureIndex = matching
         }
 
-        guard karplusPlayback, library.isAnythingPlaying else {
+        guard karplusPlayback, library.isStemMixPlaying, library.isAnythingPlaying else {
             notePlayer.stopAll()
             activeLessonNoteIDs.removeAll()
             lastPlaybackTime = time
