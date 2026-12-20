@@ -339,9 +339,9 @@ final class NotePlayer: ObservableObject {
     }
 
     func start(frequency: Double, key: Int) {
-        // Reuse the original fretboard's Karplus-Strong pluck timbre for chord mode.
-        // Looping that same string model keeps the tone consistent between both modes.
-        guard let format, let buffer = Self.pluck(frequency: frequency, format: format) else { return }
+        // Sustain mode uses a stable, periodic string waveform rather than looping
+        // the original pluck's attack and decay. The result rings continuously until stopped.
+        guard let format, let buffer = Self.sustainedString(frequency: frequency, format: format) else { return }
         do {
             if !engine.isRunning { try engine.start() }
             let player = AVAudioPlayerNode()
@@ -381,6 +381,36 @@ final class NotePlayer: ObservableObject {
         } catch {
             // Sound is a nice-to-have; ignore audio session conflicts.
         }
+    }
+
+    /// Builds one seamless steady-state cycle of a Karplus-Strong string.
+    /// Unlike the pluck buffer, this contains no attack/decay envelope to repeat.
+    private static func sustainedString(frequency: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let sampleRate = format.sampleRate
+        guard frequency > 0 else { return nil }
+        let period = max(2, Int((sampleRate / frequency).rounded()))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(period)),
+              let data = buffer.floatChannelData?[0] else { return nil }
+
+        var ring = (0..<period).map { _ in Float.random(in: -1...1) }
+        var index = 0
+
+        // Let the initial noise settle into a stable string resonance before capturing
+        // exactly one period. The captured cycle can then loop without replaying a pluck.
+        for _ in 0..<(period * 120) {
+            let next = (index + 1) % period
+            ring[index] = 0.9998 * 0.5 * (ring[index] + ring[next])
+            index = next
+        }
+
+        for frame in 0..<period {
+            let next = (index + 1) % period
+            data[frame] = ring[index] * 0.42
+            ring[index] = 0.9998 * 0.5 * (ring[index] + ring[next])
+            index = next
+        }
+        buffer.frameLength = AVAudioFrameCount(period)
+        return buffer
     }
 
     /// Original Karplus-Strong plucked-string sound used by the fretboard before chord mode.
