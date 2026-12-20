@@ -38,6 +38,7 @@ struct PracticeView: View {
                         if let song = library.currentSong {
                             header(song)
                             playerCard
+                            liveFretboardCard
                             speedCard
                             sheetMusicCard(proxy).id("sheetmusic")
                             instrumentsCard.id("mixer")
@@ -634,6 +635,203 @@ struct PracticeView: View {
         }
         .frame(maxWidth: .infinity)
         .card(padding: 22)
+    }
+}
+
+// MARK: - Live guitar guidance
+
+/// Follows the detected guitar notes against the same playback clock as the song.
+private struct LiveGuitarFretboardCard: View {
+    @ObservedObject var library: AudioLibrary
+
+    private struct Position: Identifiable {
+        let midi: Int
+        let string: Int
+        let fret: Int
+        var id: String { "\(midi)-\(string)-\(fret)" }
+    }
+
+    private static let openMIDI = [40, 45, 50, 55, 59, 64]
+    private static let stringNames = ["Low E", "A", "D", "G", "B", "High E"]
+    private static let noteNames = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+
+    private var notes: [DetectedNote] { library.guitarTranscription?.notes ?? [] }
+    private var currentNotes: [DetectedNote] {
+        notes.filter { $0.start <= library.currentTime && $0.end > library.currentTime }
+            .sorted { $0.amplitude > $1.amplitude }
+    }
+    private var nextNote: DetectedNote? {
+        notes.filter { $0.start > library.currentTime }
+            .min { $0.start < $1.start }
+    }
+    private var shownNotes: [DetectedNote] {
+        let source = currentNotes.isEmpty ? Array(nextNote.map { [$0] } ?? []) : currentNotes
+        var seen = Set<Int>()
+        return source.filter { seen.insert($0.midi).inserted }.prefix(5).map { $0 }
+    }
+    private var positions: [Position] { shownNotes.compactMap(position(for:)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            CardHeader(title: "Live fretboard", systemImage: "guitars", tint: InstrumentStem.guitar.color) {
+                Text(currentNotes.isEmpty ? "UP NEXT" : "LIVE")
+                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .tracking(1)
+                    .foregroundStyle(currentNotes.isEmpty ? Theme.secondaryText : InstrumentStem.guitar.color)
+            }
+
+            if library.guitarTranscription == nil {
+                Label("Detect guitar notes to see finger positions follow the song.", systemImage: "waveform.and.magnifyingglass")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondaryText)
+            } else if positions.isEmpty {
+                Label("No more detected guitar notes at this point in the song.", systemImage: "checkmark.circle")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondaryText)
+            } else {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(currentNotes.isEmpty ? "Get ready" : "Play these notes")
+                        .font(.subheadline.weight(.bold))
+                    Spacer()
+                    if currentNotes.isEmpty, let nextNote {
+                        Text(String(format: "in %.1fs", max(0, nextNote.start - library.currentTime)))
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Theme.secondaryText)
+                    } else {
+                        Text("\(currentNotes.count) active")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                }
+
+                LiveFretboardNeck(positions: positions, isUpcoming: currentNotes.isEmpty)
+                    .frame(height: 174)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(positions) { position in
+                        HStack(spacing: 7) {
+                            Text(Self.noteName(position.midi))
+                                .font(.caption.weight(.heavy))
+                                .foregroundStyle(Theme.accent)
+                                .frame(width: 30, alignment: .leading)
+                            Text("\(Self.stringNames[position.string]) string · \(position.fret == 0 ? "open" : "fret \(position.fret)")")
+                                .font(.caption.weight(.semibold))
+                            Spacer()
+                            Text(Self.fingerHint(position.fret))
+                                .font(.caption2)
+                                .foregroundStyle(Theme.secondaryText)
+                        }
+                    }
+                }
+            }
+
+            Text("Suggested positions from the detected notes · standard tuning")
+                .font(.caption2)
+                .foregroundStyle(Theme.tertiaryText)
+        }
+        .card()
+    }
+
+    private func position(for note: DetectedNote) -> Position? {
+        let candidates = Self.openMIDI.enumerated().flatMap { string, open in
+            (0...12).compactMap { fret -> Position? in
+                open + fret == note.midi ? Position(midi: note.midi, string: string, fret: fret) : nil
+            }
+        }
+        return candidates.min { lhs, rhs in
+            Self.positionScore(lhs) < Self.positionScore(rhs)
+        }
+    }
+
+    private static func positionScore(_ position: Position) -> Int {
+        // Favor a comfortable low-to-mid neck position, but avoid defaulting to
+        // an open string when a nearby fretted position is equally practical.
+        abs(position.fret - 3) + (position.fret == 0 ? 1 : 0)
+    }
+
+    private static func noteName(_ midi: Int) -> String {
+        "\(noteNames[((midi % 12) + 12) % 12])\(midi / 12 - 1)"
+    }
+
+    private static func fingerHint(_ fret: Int) -> String {
+        switch fret {
+        case 0: return "Open string"
+        case 1: return "Index finger"
+        case 2: return "Middle finger"
+        case 3: return "Ring finger"
+        case 4: return "Little finger"
+        default: return "Shift hand position"
+        }
+    }
+}
+
+/// Compact six-string neck with the current or upcoming notes highlighted.
+private struct LiveFretboardNeck: View {
+    let positions: [LiveGuitarFretboardCard.Position]
+    let isUpcoming: Bool
+
+    private let left: CGFloat = 24
+    private let right: CGFloat = 10
+    private let top: CGFloat = 12
+    private let bottom: CGFloat = 12
+
+    var body: some View {
+        GeometryReader { geometry in
+            let boardWidth = max(1, geometry.size.width - left - right)
+            let boardHeight = max(1, geometry.size.height - top - bottom)
+            ZStack(alignment: .topLeading) {
+                Canvas { context, size in
+                    let board = CGRect(x: left, y: top, width: boardWidth, height: boardHeight)
+                    context.fill(Path(roundedRect: board, cornerRadius: 8),
+                                 with: .color(Color(red: 0.25, green: 0.15, blue: 0.10)))
+                    for string in 0..<6 {
+                        let y = top + boardHeight * CGFloat(string) / 5
+                        var path = Path()
+                        path.move(to: CGPoint(x: left, y: y))
+                        path.addLine(to: CGPoint(x: left + boardWidth, y: y))
+                        context.stroke(path, with: .color(string < 3 ? Color(red: 0.88, green: 0.72, blue: 0.50) : Color(white: 0.82)),
+                                       lineWidth: string < 3 ? 2.2 : 1.4)
+                    }
+                    for fret in 0...12 {
+                        let x = left + boardWidth * CGFloat(fret) / 12
+                        var path = Path()
+                        path.move(to: CGPoint(x: x, y: top))
+                        path.addLine(to: CGPoint(x: x, y: top + boardHeight))
+                        context.stroke(path, with: .color(fret == 0 ? Color.white.opacity(0.9) : Color.white.opacity(0.38)),
+                                       lineWidth: fret == 0 ? 4 : 1.5)
+                    }
+                }
+
+                ForEach(positions) { position in
+                    let x = left + boardWidth * (position.fret == 0 ? -0.035 : (CGFloat(position.fret) - 0.5) / 12)
+                    let y = top + boardHeight * CGFloat(5 - position.string) / 5
+                    Circle()
+                        .fill(Theme.accentGradient)
+                        .frame(width: 25, height: 25)
+                        .overlay {
+                            Text(Self.noteLetter(position.midi))
+                                .font(.system(size: 9, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                        }
+                        .shadow(color: Theme.accent.opacity(0.55), radius: 5)
+                        .opacity(isUpcoming ? 0.72 : 1)
+                        .position(x: x, y: y)
+                }
+
+                ForEach(0..<6, id: \.self) { index in
+                    Text(["e", "B", "G", "D", "A", "E"][index])
+                        .font(.system(size: 9, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Theme.secondaryText)
+                        .position(x: 8, y: top + boardHeight * CGFloat(index) / 5)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Guitar fretboard with highlighted \(positions.count) \(isUpcoming ? "upcoming" : "current") note positions")
+    }
+
+    private static func noteLetter(_ midi: Int) -> String {
+        ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"][((midi % 12) + 12) % 12]
     }
 }
 
