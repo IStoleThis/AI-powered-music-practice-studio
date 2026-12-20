@@ -193,7 +193,7 @@ struct SpotifyView: View {
                     searchTask?.cancel()
                     Task { await spotify.searchTracks(query) }
                 }
-                .onChange(of: query) { _, value in
+                .onChange(of: query) { value in
                     searchTask?.cancel()
                     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmed.isEmpty else {
