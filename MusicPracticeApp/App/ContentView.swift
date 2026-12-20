@@ -14,6 +14,7 @@ struct ContentView: View {
     @StateObject private var transcriber = GuitarTranscriber()
     @State private var selectedTab = DemoContent.initialTab.rawValue
     @AppStorage("keepScreenAwake") private var keepScreenAwake = false
+    @AppStorage("appearanceTheme") private var appearanceTheme = AppearanceTheme.original.rawValue
     @State private var showingImporter = false
     /// What the open Files picker is importing. Kept apart from `showingImporter` and never
     /// cleared on dismissal: SwiftUI sets `isPresented` back to false *before* it calls
@@ -54,6 +55,7 @@ struct ContentView: View {
                 .tag(DemoContent.Tab.settings.rawValue)
         }
         .tint(Theme.accent)
+        .id(appearanceTheme)
         .onAppear { UIApplication.shared.isIdleTimerDisabled = keepScreenAwake }
         .onChange(of: keepScreenAwake) { value in UIApplication.shared.isIdleTimerDisabled = value }
         .fileImporter(
@@ -150,10 +152,27 @@ private struct LibraryDiscoverView: View {
 /// App-wide preferences.
 private struct SettingsView: View {
     @AppStorage("keepScreenAwake") private var keepScreenAwake = false
+    @AppStorage("appearanceTheme") private var appearanceTheme = AppearanceTheme.original.rawValue
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Picker(selection: $appearanceTheme) {
+                        ForEach(AppearanceTheme.allCases) { theme in
+                            Text(theme.rawValue).tag(theme.rawValue)
+                        }
+                    } label: {
+                        Label("Theme", systemImage: "paintpalette")
+                    }
+
+                    Text("Choose a color theme for the app. Your selection is saved automatically.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondaryText)
+                } header: {
+                    Text("Appearance")
+                }
+
                 Section {
                     Toggle(isOn: $keepScreenAwake) {
                         Label("Keep screen awake", systemImage: "sun.max")
