@@ -28,7 +28,7 @@ struct SheetMusicView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if showScore { scorePanel }
-                    if showFretboard { LiveGuitarFretboardCard(library: library, document: document) }
+                    if showFretboard { LiveGuitarFretboardCard(library: library, document: document).id(document?.json ?? "no-score") }
                     if showLesson {
                         MeasurePracticeView(library: library)
                             .frame(minHeight: 360)
