@@ -19,6 +19,7 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
     @Published private(set) var playlistTracks: [SpotifyTrack] = []
     @Published var statusMessage: String?
     @Published var isLoading = false
+    @Published private(set) var isSearching = false
 
     private var authSession: ASWebAuthenticationSession?
     private var verifier: String?
@@ -87,8 +88,20 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
     func clearSearch() { searchResults = [] }
 
     func loadPlaylistTracks(_ playlist: SpotifyPlaylist) async throws {
-        let data = try await apiData(path: "/playlists/\(playlist.id)/tracks?limit=100")
-        playlistTracks = try JSONDecoder().decode(SpotifyPlaylistItemsPage.self, from: data).items.compactMap { $0.track }
+        playlistTracks = []
+        var nextURL = URL(string: "https://api.spotify.com/v1/playlists/\(playlist.id)/items?limit=50")
+        var loadedTracks: [SpotifyTrack] = []
+
+        // Spotify's current API uses /items and the "item" response key.
+        // Follow pagination so larger playlists are not silently truncated.
+        while let url = nextURL {
+            let data = try await authorizedRequest(url: url)
+            let page = try JSONDecoder().decode(SpotifyPlaylistItemsPage.self, from: data)
+            loadedTracks.append(contentsOf: page.items.compactMap(\.track))
+            nextURL = page.next.flatMap(URL.init(string:))
+        }
+
+        playlistTracks = loadedTracks
     }
 
     func loadInitialData() async throws {
@@ -118,21 +131,34 @@ final class SpotifyService: NSObject, ObservableObject, ASWebAuthenticationPrese
     }
 
     func searchTracks(_ query: String) async {
-        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
             searchResults = []
+            isSearching = false
             return
         }
+
+        isSearching = true
+        statusMessage = nil
+        defer { isSearching = false }
+
         do {
             var components = URLComponents(string: "https://api.spotify.com/v1/search")!
             components.queryItems = [
-                .init(name: "q", value: query),
+                .init(name: "q", value: trimmed),
                 .init(name: "type", value: "track"),
-                .init(name: "limit", value: "25")
+                // Spotify reduced the Search endpoint's maximum limit to 10 in 2026.
+                .init(name: "limit", value: "10")
             ]
-            guard let url = components.url else { return }
+            guard let url = components.url else { throw SpotifyError.invalidResponse }
             let data = try await authorizedRequest(url: url)
-            searchResults = try JSONDecoder().decode(SpotifyTrackPageEnvelope.self, from: data).tracks.items
+            let response = try JSONDecoder().decode(SpotifyTrackPageEnvelope.self, from: data)
+            searchResults = response.tracks.items
+            if searchResults.isEmpty {
+                statusMessage = "Spotify didn't find any matching tracks."
+            }
         } catch {
+            searchResults = []
             statusMessage = error.localizedDescription
         }
     }
@@ -280,12 +306,29 @@ struct SpotifyPlaylist: Decodable, Identifiable {
     let id: String
     let name: String
     let images: [SpotifyImage]?
+    let items: SpotifyPlaylistTrackCount?
     let tracks: SpotifyPlaylistTrackCount?
     let external_urls: SpotifyExternalURLs?
+
+    var itemCount: Int? { items?.total ?? tracks?.total }
 }
 struct SpotifyPlaylistTrackCount: Decodable { let total: Int? }
-struct SpotifyPlaylistItemsPage: Decodable { let items: [SpotifyPlaylistItem] }
-struct SpotifyPlaylistItem: Decodable { let track: SpotifyTrack? }
+struct SpotifyPlaylistItemsPage: Decodable {
+    let items: [SpotifyPlaylistItem]
+    let next: String?
+}
+struct SpotifyPlaylistItem: Decodable {
+    let track: SpotifyTrack?
+
+    private enum CodingKeys: String, CodingKey { case item, track }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        // New Spotify responses use "item"; older responses used "track".
+        track = (try? container.decodeIfPresent(SpotifyTrack.self, forKey: .item))
+            ?? (try? container.decodeIfPresent(SpotifyTrack.self, forKey: .track))
+    }
+}
 struct SpotifySavedTrackPage: Decodable { let items: [SpotifySavedTrack] }
 struct SpotifySavedTrack: Decodable { let track: SpotifyTrack }
 struct SpotifyTrackPageEnvelope: Decodable { let tracks: SpotifyTrackPage }
