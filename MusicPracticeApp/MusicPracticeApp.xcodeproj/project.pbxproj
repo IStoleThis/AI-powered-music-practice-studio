@@ -97,7 +97,7 @@
 		B20000000000000000000003 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/csukuangfj/onnxruntime-libs"; requirement = {kind = exactVersion; version = 1.28.2; }; };
 		A20000000000000000000003 = {isa = XCSwiftPackageProductDependency; package = B20000000000000000000003; productName = OnnxRuntimeKit; };
 		D30000000000000000000001 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000023, A10000000000000000000042, A10000000000000000000043); runOnlyForDeploymentPostprocessing = 0; };
-		D40000000000000000000001 = {isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; files = (); inputPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "\"$PROJECT_DIR/../Scripts/install_python_runtime.sh\"\n"; };
+		D40000000000000000000001 = {isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; files = (); inputPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "/bin/bash \"$PROJECT_DIR/../Scripts/install_python_runtime.sh\"\n"; };
 		130000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (140000000000000000000003, 140000000000000000000004); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		130000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (140000000000000000000001, 140000000000000000000002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		140000000000000000000001 = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.9; }; name = Debug; };
