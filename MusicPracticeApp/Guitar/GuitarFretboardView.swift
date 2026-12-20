@@ -415,7 +415,19 @@ final class NotePlayer: ObservableObject {
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(period)),
               let data = buffer.floatChannelData?[0] else { return nil }
 
-        var ring = (0..<period).map { _ in Float.random(in: -1...1) }
+        // Use a deterministic excitation for a given pitch and sample rate. Random
+        // noise here made the same sustained note have a different waveform every
+        // time repeat mode restarted the measure.
+        var state = frequency.bitPattern ^ sampleRate.bitPattern
+        if state == 0 { state = 0x9E3779B97F4A7C15 }
+        var ring = (0..<period).map { _ -> Float in
+            state ^= state >> 12
+            state ^= state << 25
+            state ^= state >> 27
+            let bits = state &* 0x2545F4914F6CDD1D
+            let unit = Double(bits >> 11) / Double(1 << 53)
+            return Float(unit * 2 - 1)
+        }
         var index = 0
         // Let the plucked-string model settle, then capture a single stable cycle.
         for _ in 0..<(period * 120) {
