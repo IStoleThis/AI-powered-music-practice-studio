@@ -13,6 +13,7 @@ struct ContentView: View {
     @StateObject private var sixStemSeparator = HTDemucsSixStemService()
     @StateObject private var transcriber = GuitarTranscriber()
     @State private var selectedTab = DemoContent.initialTab.rawValue
+    @AppStorage("keepScreenAwake") private var keepScreenAwake = false
     @State private var showingImporter = false
     /// What the open Files picker is importing. Kept apart from `showingImporter` and never
     /// cleared on dismissal: SwiftUI sets `isPresented` back to false *before* it calls
@@ -22,7 +23,7 @@ struct ContentView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            LibraryView(
+            LibraryDiscoverView(
                 library: library,
                 onImport: { requestImport(.song) },
                 onOpen: open,
@@ -48,11 +49,13 @@ struct ContentView: View {
                 .tabItem { Label("Fretboard", image: "TabFretboard") }
                 .tag(DemoContent.Tab.guitar.rawValue)
 
-            SpotifyView(library: library)
-                .tabItem { Label("Discover", systemImage: "sparkle.magnifyingglass") }
-                .tag(DemoContent.Tab.spotify.rawValue)
+            SettingsView()
+                .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tag(DemoContent.Tab.settings.rawValue)
         }
         .tint(Theme.accent)
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = keepScreenAwake }
+        .onChange(of: keepScreenAwake) { value in UIApplication.shared.isIdleTimerDisabled = value }
         .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: [.audio, .mp3, .wav, .mpeg4Audio, .aiff],
@@ -112,6 +115,72 @@ struct ContentView: View {
             }
         case .failure(let error):
             errorMessage = error.localizedDescription
+        }
+    }
+}
+
+
+/// Combines the local song library and Spotify discovery into one destination.
+private struct LibraryDiscoverView: View {
+    @ObservedObject var library: AudioLibrary
+    let onImport: () -> Void
+    let onOpen: (SongProject) -> Void
+    let onContinue: () -> Void
+    @State private var section = "Library"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Library section", selection: $section) {
+                Text("Library").tag("Library")
+                Text("Discover").tag("Discover")
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            if section == "Library" {
+                LibraryView(library: library, onImport: onImport, onOpen: onOpen, onContinue: onContinue)
+            } else {
+                SpotifyView(library: library)
+            }
+        }
+        .background(AppBackground())
+    }
+}
+
+/// App-wide preferences.
+private struct SettingsView: View {
+    @AppStorage("keepScreenAwake") private var keepScreenAwake = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Toggle(isOn: $keepScreenAwake) {
+                        Label("Keep screen awake", systemImage: "sun.max")
+                    }
+                    Text("Prevents your iPhone from auto-locking while you practice.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondaryText)
+                } header: {
+                    Text("Practice")
+                }
+
+                Section {
+                    LabeledContent("Audio processing", value: "On-device")
+                    LabeledContent("Primary instrument", value: "Guitar")
+                } header: {
+                    Text("App preferences")
+                } footer: {
+                    Text("Music Practice Studio keeps practice processing on your device whenever supported.")
+                }
+
+                Section("About") {
+                    LabeledContent("App", value: "Music Practice Studio")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(AppBackground())
+            .navigationTitle("Settings")
         }
     }
 }
