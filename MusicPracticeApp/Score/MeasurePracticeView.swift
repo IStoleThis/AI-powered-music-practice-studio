@@ -225,16 +225,22 @@ struct MeasurePracticeView: View {
 
     private func handlePlaybackTime(_ time: Double) {
         guard let bar = currentBar else { return }
+        // Check the repeat boundary before auto-following the song position. Playback
+        // progress is published in intervals, so a tick can land more than 50 ms past
+        // the bar end; handling the out-of-range case first would advance the UI to the
+        // next measure and bypass the repeat check entirely.
+        if repeatMeasure && library.isAnythingPlaying && time >= bar.end - 0.04 {
+            notePlayer.stopAll()
+            activeLessonNoteIDs.removeAll()
+            library.seek(to: bar.start)
+            lastPlaybackTime = bar.start
+            return
+        }
         if time < bar.start - 0.05 || time > bar.end + 0.05 {
             if let matching = bars.firstIndex(where: { time >= $0.start && time < $0.end }) {
                 measureIndex = matching
             }
             lastPlaybackTime = time
-            return
-        }
-        if repeatMeasure && library.isAnythingPlaying && time >= bar.end - 0.04 {
-            library.seek(to: bar.start)
-            lastPlaybackTime = bar.start
             return
         }
         guard karplusPlayback, library.isAnythingPlaying else {
