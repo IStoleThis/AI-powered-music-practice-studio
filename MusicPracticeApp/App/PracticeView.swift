@@ -644,7 +644,7 @@ struct PracticeView: View {
 private struct LiveGuitarFretboardCard: View {
     @ObservedObject var library: AudioLibrary
 
-    private struct Position: Identifiable {
+    fileprivate struct Position: Identifiable {
         let midi: Int
         let string: Int
         let fret: Int
@@ -746,7 +746,7 @@ private struct LiveGuitarFretboardCard: View {
     private static func positionScore(_ position: Position) -> Int {
         // Favor a comfortable low-to-mid neck position, but avoid defaulting to
         // an open string when a nearby fretted position is equally practical.
-        abs(position.fret - 3) + (position.fret == 0 ? 1 : 0)
+        position.fret == 0 ? 1 : abs(position.fret - 3)
     }
 
     private static func noteName(_ midi: Int) -> String {
