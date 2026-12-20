@@ -38,7 +38,6 @@ struct PracticeView: View {
                         if let song = library.currentSong {
                             header(song)
                             playerCard
-                            liveFretboardCard
                             speedCard
                             sheetMusicCard(proxy).id("sheetmusic")
                             instrumentsCard.id("mixer")
@@ -637,11 +636,6 @@ struct PracticeView: View {
         .card(padding: 22)
     }
 
-    // MARK: - Live fretboard
-
-    private var liveFretboardCard: some View {
-        LiveGuitarFretboardCard(library: library)
-    }
 
 }
 
