@@ -5,7 +5,7 @@ import Foundation
 /// with `-screenshotDemo YES`). Release builds compile this to no-ops.
 enum DemoContent {
     enum Tab: Int {
-        case library = 0, practice, guitar, spotify
+        case library = 0, practice, guitar, settings
     }
 
     static var isActive: Bool {
@@ -26,7 +26,8 @@ enum DemoContent {
         switch UserDefaults.standard.string(forKey: "screenshotTab") {
         case "practice": return .practice
         case "guitar": return .guitar
-        case "spotify": return .spotify
+        case "settings": return .settings
+        case "spotify": return .library
         default: return .library
         }
     }
