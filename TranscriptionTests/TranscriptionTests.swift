@@ -91,6 +91,28 @@ final class NoteDecodingTests: XCTestCase {
         XCTAssertGreaterThan(note?.amplitude ?? 0, 0.8)
     }
 
+    func testMergesOverlappingSemitonePitchBendArtifacts() {
+        // A sustained string bending upward is reported as overlapping adjacent MIDI pitches.
+        let notes = [
+            DetectedNote(midi: 64, start: 1.00, end: 1.48, amplitude: 0.72),
+            DetectedNote(midi: 65, start: 1.08, end: 1.50, amplitude: 0.91),
+            DetectedNote(midi: 66, start: 1.16, end: 1.52, amplitude: 0.80)
+        ]
+        let merged = BasicPitch.mergePitchBendArtifacts(notes)
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].midi, 65)
+        XCTAssertEqual(merged[0].start, 1.00, accuracy: 1e-9)
+        XCTAssertEqual(merged[0].end, 1.52, accuracy: 1e-9)
+    }
+
+    func testKeepsRearticulatedAdjacentSemitoneNotesSeparate() {
+        let notes = [
+            DetectedNote(midi: 64, start: 1.00, end: 1.20, amplitude: 0.8),
+            DetectedNote(midi: 65, start: 1.23, end: 1.45, amplitude: 0.9)
+        ]
+        XCTAssertEqual(BasicPitch.mergePitchBendArtifacts(notes).count, 2)
+    }
+
     func testIgnoresNotesOutsideTheGuitarRange() {
         let frameCount = 80
         var frames = [Float](repeating: 0, count: frameCount * 88)
