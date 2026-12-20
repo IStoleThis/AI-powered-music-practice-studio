@@ -54,7 +54,7 @@ struct SheetMusicView: View {
                                 .foregroundStyle(Theme.secondaryText)
                         }
                     }
-                } else {
+                } else if selectedPanel == 1 {
                     ScrollView {
                         VStack(spacing: 14) {
                             LiveGuitarFretboardCard(library: library)
@@ -64,6 +64,8 @@ struct SheetMusicView: View {
                         .frame(maxWidth: 680)
                         .frame(maxWidth: .infinity)
                     }
+                } else {
+                    MeasurePracticeView(library: library)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -135,6 +137,7 @@ struct SheetMusicView: View {
             Picker("Practice view", selection: $selectedPanel) {
                 Text("Sheet Music").tag(0)
                 Text("Fretboard").tag(1)
+                Text("Lesson").tag(2)
             }
             .pickerStyle(.segmented)
 
