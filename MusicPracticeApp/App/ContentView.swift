@@ -48,7 +48,7 @@ struct ContentView: View {
                 .tabItem { Label("Fretboard", image: "TabFretboard") }
                 .tag(DemoContent.Tab.guitar.rawValue)
 
-            SpotifyView()
+            SpotifyView(library: library)
                 .tabItem { Label("Discover", systemImage: "sparkle.magnifyingglass") }
                 .tag(DemoContent.Tab.spotify.rawValue)
         }
