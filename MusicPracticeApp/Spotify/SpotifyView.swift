@@ -1,8 +1,12 @@
 import SwiftUI
 
 struct SpotifyView: View {
+    @ObservedObject var library: AudioLibrary
     @StateObject private var spotify = SpotifyService()
+    @StateObject private var pythonRuntime = EmbeddedPythonRuntime()
     @State private var query = ""
+    @State private var downloadingTrackID: String?
+    @State private var downloadStatus: String?
 
     private let spotifyGreen = Color(red: 0.12, green: 0.84, blue: 0.38)
 
@@ -30,7 +34,7 @@ struct SpotifyView: View {
                         connectCard
                     }
 
-                    if let message = spotify.statusMessage {
+                    if let message = downloadStatus ?? spotify.statusMessage {
                         Label(message, systemImage: "info.circle")
                             .font(.footnote)
                             .foregroundStyle(Theme.secondaryText)
@@ -53,6 +57,7 @@ struct SpotifyView: View {
             .navigationTitle("Discover")
             .navigationBarTitleDisplayMode(.inline)
             .task {
+                pythonRuntime.startIfNeeded()
                 guard spotify.isConnected else { return }
                 do {
                     try await spotify.loadInitialData()
@@ -196,10 +201,11 @@ struct SpotifyView: View {
 
     private func trackRow(_ track: SpotifyTrack) -> some View {
         row(imageURL: track.album.images?.last?.url, title: track.name,
-            subtitle: track.artistLine, link: track.external_urls?.spotify)
+            subtitle: track.artistLine, link: track.external_urls?.spotify, downloadTrack: track)
     }
 
-    private func row(imageURL: String?, title: String, subtitle: String, link: String?) -> some View {
+    private func row(imageURL: String?, title: String, subtitle: String, link: String?,
+                     downloadTrack: SpotifyTrack? = nil) -> some View {
         HStack(spacing: 12) {
             artwork(imageURL)
             VStack(alignment: .leading, spacing: 3) {
@@ -222,11 +228,57 @@ struct SpotifyView: View {
                 }
                 .accessibilityLabel("Open in Spotify")
             }
+            if let downloadTrack {
+                Button {
+                    Task { await download(downloadTrack) }
+                } label: {
+                    if downloadingTrackID == downloadTrack.id {
+                        ProgressView().tint(spotifyGreen).frame(width: 32, height: 32)
+                    } else {
+                        Image(systemName: "arrow.down.to.line")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(spotifyGreen)
+                            .frame(width: 32, height: 32)
+                            .background(spotifyGreen.opacity(0.14), in: Circle())
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(downloadingTrackID != nil || !pythonRuntime.isReady)
+                .accessibilityLabel("Find and download audio for this track")
+            }
         }
         .padding(10)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
             .strokeBorder(Theme.cardStroke, lineWidth: 1))
+    }
+
+
+    private func download(_ track: SpotifyTrack) async {
+        guard pythonRuntime.isReady else {
+            downloadStatus = "The audio engine is still starting. Please try again shortly."
+            return
+        }
+        guard downloadingTrackID == nil else { return }
+        downloadingTrackID = track.id
+        downloadStatus = "Finding a matching audio recording…"
+        defer { downloadingTrackID = nil }
+
+        let downloads = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Downloads", isDirectory: true)
+        do {
+            let fileURL = try await pythonRuntime.downloadSpotifyTrack(
+                track,
+                outputDirectory: downloads
+            ) { message in
+                downloadStatus = message
+            }
+            try library.importAudio(from: fileURL)
+            downloadStatus = "Added \(track.name) to your practice library."
+            Haptics.success()
+        } catch {
+            downloadStatus = "Audio match/download failed: \(error.localizedDescription)"
+        }
     }
 
     @ViewBuilder private func artwork(_ urlString: String?) -> some View {
