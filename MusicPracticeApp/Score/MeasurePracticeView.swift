@@ -7,6 +7,7 @@ struct MeasurePracticeView: View {
     @State private var repeatMeasure = false
     @State private var karplusPlayback = true
     @State private var lastPlaybackTime: Double?
+    @State private var activeLessonNoteIDs: Set<Int> = []
     @State private var originalGuitarMuteState: Bool?
     @StateObject private var notePlayer = NotePlayer()
 
@@ -17,6 +18,26 @@ struct MeasurePracticeView: View {
     @State private var document: ScoreDocument?
     @State private var isBuildingLesson = false
     private var bars: [ScoreDocument.Bar] { document?.bars ?? [] }
+
+    /// Basic Pitch can split one held pitch into adjacent/overlapping activation regions.
+    /// Join only those tiny same-pitch fragments; distinct repeated attacks remain separate.
+    private var lessonPlaybackNotes: [DetectedNote] {
+        let sorted = (transcription?.notes ?? [])
+            .filter { $0.end > $0.start && $0.midi >= 0 && $0.midi < 128 }
+            .sorted { $0.start == $1.start ? $0.midi < $1.midi : $0.start < $1.start }
+        var merged: [DetectedNote] = []
+        for note in sorted {
+            if let last = merged.indices.last,
+               merged[last].midi == note.midi,
+               note.start <= merged[last].end + 0.025 {
+                merged[last].end = max(merged[last].end, note.end)
+                merged[last].amplitude = max(merged[last].amplitude, note.amplitude)
+            } else {
+                merged.append(note)
+            }
+        }
+        return merged
+    }
 
     private func rebuildDocument() {
         guard let transcription, let song = library.currentSong else {
@@ -89,12 +110,20 @@ struct MeasurePracticeView: View {
         .onChange(of: library.isStemMixPlaying) { _ in syncGuitarStemMute() }
         .onChange(of: karplusPlayback) { _ in syncGuitarStemMute() }
         .onChange(of: library.currentTime) { time in handlePlaybackTime(time) }
+        .onChange(of: library.isAnythingPlaying) { playing in
+            if !playing {
+                notePlayer.stopAll()
+                activeLessonNoteIDs.removeAll()
+            }
+        }
         .onChange(of: measureIndex) { _ in
             lastPlaybackTime = nil
+            activeLessonNoteIDs.removeAll()
             notePlayer.stopAll()
         }
         .onDisappear {
             notePlayer.stopAll()
+            activeLessonNoteIDs.removeAll()
             lastPlaybackTime = nil
             if let originalGuitarMuteState, library.availableStems.contains(.guitar) {
                 library.setStemMuted(originalGuitarMuteState, for: .guitar)
@@ -209,15 +238,37 @@ struct MeasurePracticeView: View {
             return
         }
         guard karplusPlayback, library.isAnythingPlaying else {
+            notePlayer.stopAll()
+            activeLessonNoteIDs.removeAll()
             lastPlaybackTime = time
             return
         }
+
+        // The lesson must honor each detected note's release time. The previous code
+        // played a 1.6-second one-shot pluck at every score onset, so held notes could
+        // sound like a stream of short repeated attacks. Sustain each detected pitch
+        // only for its actual [start, end) interval.
         let previous = lastPlaybackTime ?? max(bar.start - 0.02, 0)
-        let due = barNotes.filter { $0.time > previous && $0.time <= time + 0.015 }
-        let groups = Dictionary(grouping: due, by: { Int(($0.time * 20).rounded()) })
-        for group in groups.values {
-            notePlayer.playChord(frequencies: group.map { 440 * pow(2, Double($0.note.midi - 69) / 12) })
+        if time < previous - 0.08 {
+            notePlayer.stopAll()
+            activeLessonNoteIDs.removeAll()
         }
+
+        let notesInBar = lessonPlaybackNotes.enumerated().filter {
+            $0.element.start < bar.end && $0.element.end > bar.start
+        }
+        let desired = Set(notesInBar.compactMap { index, note -> Int? in
+            note.start <= time && note.end > time ? index : nil
+        })
+
+        for (index, note) in notesInBar where desired.contains(index) && !activeLessonNoteIDs.contains(index) {
+            let frequency = 440 * pow(2, Double(note.midi - 69) / 12)
+            notePlayer.start(frequency: frequency, key: index)
+        }
+        for index in activeLessonNoteIDs.subtracting(desired) {
+            notePlayer.stop(key: index)
+        }
+        activeLessonNoteIDs = desired
         lastPlaybackTime = time
     }
 
