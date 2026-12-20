@@ -38,6 +38,7 @@ struct GuitarFretboardView: View {
             .background(AppBackground())
             .navigationTitle("Fretboard")
             .navigationBarTitleDisplayMode(.inline)
+            .onDisappear { stopSustainedNotes() }
         }
     }
 
@@ -295,9 +296,6 @@ struct GuitarFretboardView: View {
         .font(.subheadline.weight(.semibold))
         .tint(Theme.accent)
         .card()
-    }
-
-        .onDisappear { stopSustainedNotes() }
     }
 
     // MARK: - Music helpers
