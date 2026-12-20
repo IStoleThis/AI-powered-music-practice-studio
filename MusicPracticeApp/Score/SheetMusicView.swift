@@ -15,39 +15,52 @@ struct SheetMusicView: View {
     @State private var document: ScoreDocument?
     @State private var isRendered = false
     @State private var renderError: String?
+    @State private var selectedPanel = 0
 
     private let zoomSteps = [0.8, 0.9, 1.0, 1.15, 1.3, 1.5]
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            ZStack {
-                if let document {
-                    ScoreWebView(
-                        document: document,
-                        layout: layout,
-                        zoom: zoom,
-                        playback: ScorePlayback(time: library.currentTime, isPlaying: library.isAnythingPlaying,
-                                                rate: library.playbackRate),
-                        onSeek: { library.seek(to: $0) },
-                        onRendered: {
-                            withAnimation(.easeOut(duration: 0.2)) { isRendered = true }
-                            if DemoContent.isActive {
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { DemoContent.markReady() }
-                            }
-                        },
-                        onError: { renderError = $0 }
-                    )
-                    .opacity(isRendered ? 1 : 0)
-                }
-                if let renderError {
-                    messageView(renderError, systemImage: "exclamationmark.triangle")
-                } else if library.guitarTranscription == nil {
-                    messageView("Detect the guitar's notes on the Practice screen first.", systemImage: "music.note")
-                } else if !isRendered {
-                    ProgressView("Writing out the score…")
-                        .tint(Theme.accent)
-                        .foregroundStyle(Theme.secondaryText)
+            Group {
+                if selectedPanel == 0 {
+                    ZStack {
+                        if let document {
+                            ScoreWebView(
+                                document: document,
+                                layout: layout,
+                                zoom: zoom,
+                                playback: ScorePlayback(time: library.currentTime, isPlaying: library.isAnythingPlaying,
+                                                        rate: library.playbackRate),
+                                onSeek: { library.seek(to: $0) },
+                                onRendered: {
+                                    withAnimation(.easeOut(duration: 0.2)) { isRendered = true }
+                                    if DemoContent.isActive {
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { DemoContent.markReady() }
+                                    }
+                                },
+                                onError: { renderError = $0 }
+                            )
+                            .opacity(isRendered ? 1 : 0)
+                        }
+                        if let renderError {
+                            messageView(renderError, systemImage: "exclamationmark.triangle")
+                        } else if library.guitarTranscription == nil {
+                            messageView("Detect the guitar's notes on the Practice screen first.", systemImage: "music.note")
+                        } else if !isRendered {
+                            ProgressView("Writing out the score…")
+                                .tint(Theme.accent)
+                                .foregroundStyle(Theme.secondaryText)
+                        }
+                    }
+                } else {
+                    ScrollView {
+                        LiveGuitarFretboardCard(library: library)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: 680)
+                            .frame(maxWidth: .infinity)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -116,12 +129,20 @@ struct SheetMusicView: View {
                 Spacer(minLength: 4)
                 settingsMenu
             }
-            Picker("Show", selection: $layout) {
-                ForEach(ScoreLayout.allCases) { option in
-                    Text(option.title).tag(option)
-                }
+            Picker("Practice view", selection: $selectedPanel) {
+                Text("Sheet Music").tag(0)
+                Text("Fretboard").tag(1)
             }
             .pickerStyle(.segmented)
+
+            if selectedPanel == 0 {
+                Picker("Show", selection: $layout) {
+                    ForEach(ScoreLayout.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
