@@ -339,7 +339,9 @@ final class NotePlayer: ObservableObject {
     }
 
     func start(frequency: Double, key: Int) {
-        guard let format, let buffer = Self.sustainBuffer(frequency: frequency, format: format) else { return }
+        // Reuse the original fretboard's Karplus-Strong pluck timbre for chord mode.
+        // Looping that same string model keeps the tone consistent between both modes.
+        guard let format, let buffer = Self.pluck(frequency: frequency, format: format) else { return }
         do {
             if !engine.isRunning { try engine.start() }
             let player = AVAudioPlayerNode()
@@ -364,7 +366,7 @@ final class NotePlayer: ObservableObject {
     }
 
     func play(frequency: Double) {
-        guard let format, let buffer = Self.pluckBuffer(frequency: frequency, format: format) else { return }
+        guard let format, let buffer = Self.pluck(frequency: frequency, format: format) else { return }
         do {
             if !engine.isRunning { try engine.start() }
             if pluckPlayer == nil {
@@ -376,33 +378,29 @@ final class NotePlayer: ObservableObject {
             pluckPlayer?.stop()
             pluckPlayer?.scheduleBuffer(buffer, at: nil)
             pluckPlayer?.play()
-        } catch { }
-    }
-
-    private static func sustainBuffer(frequency: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
-        let sampleRate = format.sampleRate
-        let frames = max(256, Int((sampleRate / frequency).rounded()) * 8)
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
-              let samples = buffer.floatChannelData?[0] else { return nil }
-        buffer.frameLength = AVAudioFrameCount(frames)
-        for frame in 0..<frames {
-            let phase = 2 * Double.pi * frequency * Double(frame) / sampleRate
-            samples[frame] = Float((sin(phase) + 0.22 * sin(phase * 2) + 0.08 * sin(phase * 3)) * 0.16)
+        } catch {
+            // Sound is a nice-to-have; ignore audio session conflicts.
         }
-        return buffer
     }
 
-    private static func pluckBuffer(frequency: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    /// Original Karplus-Strong plucked-string sound used by the fretboard before chord mode.
+    private static func pluck(frequency: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
         let sampleRate = format.sampleRate
-        let frames = Int(sampleRate * 1.5)
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
-              let samples = buffer.floatChannelData?[0] else { return nil }
+        let frames = Int(sampleRate * 1.6)
+        guard frequency > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let data = buffer.floatChannelData?[0] else { return nil }
         buffer.frameLength = AVAudioFrameCount(frames)
+        let period = max(2, Int(sampleRate / frequency))
+        var ring = (0..<period).map { _ in Float.random(in: -1...1) }
+        var index = 0
         for frame in 0..<frames {
-            let time = Double(frame) / sampleRate
-            let phase = 2 * Double.pi * frequency * time
-            let envelope = exp(-time * 2.8)
-            samples[frame] = Float((sin(phase) + 0.22 * sin(phase * 2) + 0.08 * sin(phase * 3)) * envelope * 0.28)
+            let next = (index + 1) % period
+            let sample = ring[index]
+            ring[index] = 0.996 * 0.5 * (ring[index] + ring[next])
+            let fadeIn = min(1, Float(frame) / 40)
+            data[frame] = sample * 0.45 * fadeIn
+            index = next
         }
         return buffer
     }
