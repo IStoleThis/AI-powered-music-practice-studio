@@ -7,6 +7,7 @@ struct MeasurePracticeView: View {
     @State private var repeatMeasure = false
     @State private var karplusPlayback = true
     @State private var lastPlaybackTime: Double?
+    @State private var originalGuitarMuteState: Bool?
     @StateObject private var notePlayer = NotePlayer()
 
     private var transcription: GuitarTranscription? { library.guitarTranscription }
@@ -48,6 +49,15 @@ struct MeasurePracticeView: View {
             .frame(maxWidth: 680)
             .frame(maxWidth: .infinity)
         }
+        .onAppear {
+            if originalGuitarMuteState == nil { originalGuitarMuteState = library.isStemMuted(.guitar) }
+            if let matching = bars.firstIndex(where: { library.currentTime >= $0.start && library.currentTime < $0.end }) {
+                measureIndex = matching
+            }
+            syncGuitarStemMute()
+        }
+        .onChange(of: library.isStemMixPlaying) { _ in syncGuitarStemMute() }
+        .onChange(of: karplusPlayback) { _ in syncGuitarStemMute() }
         .onChange(of: library.currentTime) { time in handlePlaybackTime(time) }
         .onChange(of: measureIndex) { _ in
             lastPlaybackTime = nil
@@ -56,6 +66,9 @@ struct MeasurePracticeView: View {
         .onDisappear {
             notePlayer.stopAll()
             lastPlaybackTime = nil
+            if let originalGuitarMuteState, library.availableStems.contains(.guitar) {
+                library.setStemMuted(originalGuitarMuteState, for: .guitar)
+            }
         }
     }
 
@@ -88,6 +101,11 @@ struct MeasurePracticeView: View {
                         .font(.caption).foregroundStyle(Theme.secondaryText)
                 }
             }.tint(Theme.accent)
+            if karplusPlayback && !library.isStemMixPlaying {
+                Text("For the generated guitar to replace the extracted guitar, start Stem Mix playback. With regular playback, the generated notes will play alongside the original track.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+            }
             HStack(spacing: 12) {
                 Button { goToMeasure(measureIndex - 1) } label: {
                     Label("Previous", systemImage: "chevron.left").frame(maxWidth: .infinity)
@@ -128,6 +146,15 @@ struct MeasurePracticeView: View {
                 }
             }
         }.card()
+    }
+
+    private func syncGuitarStemMute() {
+        guard library.availableStems.contains(.guitar) else { return }
+        if karplusPlayback && library.isStemMixPlaying {
+            library.setStemMuted(true, for: .guitar)
+        } else if let originalGuitarMuteState {
+            library.setStemMuted(originalGuitarMuteState, for: .guitar)
+        }
     }
 
     private func goToMeasure(_ index: Int) {
