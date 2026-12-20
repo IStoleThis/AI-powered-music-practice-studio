@@ -140,7 +140,7 @@ struct GuitarFretboardView: View {
                         ZStack {
                             if isSelected || isSustained {
                                 Circle()
-                                    .fill(isSustained ? Theme.accent : Theme.accentGradient)
+                                    .fill(Theme.accentGradient)
                                     .frame(width: 32, height: 32)
                                     .shadow(color: Theme.accent.opacity(0.9), radius: 10)
                                 Text(Self.noteLetter(midi))
