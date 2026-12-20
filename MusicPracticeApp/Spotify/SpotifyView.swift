@@ -7,6 +7,9 @@ struct SpotifyView: View {
     @State private var query = ""
     @State private var downloadingTrackID: String?
     @State private var downloadStatus: String?
+    @State private var selectedSection = "Search"
+    @State private var selectedPlaylist: SpotifyPlaylist?
+    @State private var searchTask: Task<Void, Never>?
 
     private let spotifyGreen = Color(red: 0.12, green: 0.84, blue: 0.38)
 
@@ -18,18 +21,39 @@ struct SpotifyView: View {
 
                     if spotify.isConnected {
                         connectedHeader
-                        searchField
-                        if !spotify.searchResults.isEmpty {
-                            section("Search results") {
-                                ForEach(spotify.searchResults) { track in trackRow(track) }
-                            }
+                        Picker("Spotify section", selection: $selectedSection) {
+                            Text("Search").tag("Search")
+                            Text("Liked Songs").tag("Liked Songs")
+                            Text("Playlists").tag("Playlists")
                         }
-                        if !spotify.savedTracks.isEmpty {
+                        .pickerStyle(.segmented)
+
+                        if selectedSection == "Search" {
+                            searchField
+                            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                section("Search results") {
+                                    if spotify.searchResults.isEmpty {
+                                        Text("No matching songs yet.")
+                                            .font(.footnote)
+                                            .foregroundStyle(Theme.secondaryText)
+                                    } else {
+                                        ForEach(spotify.searchResults) { track in trackRow(track) }
+                                    }
+                                }
+                            }
+                        } else if selectedSection == "Liked Songs" {
                             section("Your liked songs") {
-                                ForEach(spotify.savedTracks) { track in trackRow(track) }
+                                if spotify.savedTracks.isEmpty {
+                                    Text("No liked songs found.")
+                                        .font(.footnote)
+                                        .foregroundStyle(Theme.secondaryText)
+                                } else {
+                                    ForEach(spotify.savedTracks) { track in trackRow(track) }
+                                }
                             }
+                        } else {
+                            playlistsSection
                         }
-                        playlistsSection
                     } else {
                         connectCard
                     }
@@ -56,6 +80,27 @@ struct SpotifyView: View {
             .background(AppBackground())
             .navigationTitle("Discover")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $selectedPlaylist) { playlist in
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("\(playlist.tracks?.total ?? spotify.playlistTracks.count) songs")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.secondaryText)
+                            ForEach(spotify.playlistTracks) { track in trackRow(track) }
+                        }
+                        .padding(16)
+                    }
+                    .background(AppBackground())
+                    .navigationTitle(playlist.name)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { selectedPlaylist = nil }
+                        }
+                    }
+                }
+            }
             .task {
                 pythonRuntime.startIfNeeded()
                 guard spotify.isConnected else { return }
@@ -142,7 +187,25 @@ struct SpotifyView: View {
                 .foregroundStyle(Theme.secondaryText)
             TextField("Search songs or artists", text: $query)
                 .submitLabel(.search)
-                .onSubmit { Task { await spotify.searchTracks(query) } }
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onSubmit {
+                    searchTask?.cancel()
+                    Task { await spotify.searchTracks(query) }
+                }
+                .onChange(of: query) { value in
+                    searchTask?.cancel()
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else {
+                        spotify.clearSearch()
+                        return
+                    }
+                    searchTask = Task {
+                        try? await Task.sleep(for: .milliseconds(350))
+                        guard !Task.isCancelled else { return }
+                        await spotify.searchTracks(trimmed)
+                    }
+                }
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -180,10 +243,35 @@ struct SpotifyView: View {
                     .foregroundStyle(Theme.secondaryText)
             } else {
                 ForEach(spotify.playlists) { playlist in
-                    row(imageURL: playlist.images?.first?.url,
-                        title: playlist.name,
-                        subtitle: "\(playlist.tracks?.total ?? 0) tracks",
-                        link: playlist.external_urls?.spotify)
+                    Button {
+                        Task {
+                            do {
+                                try await spotify.loadPlaylistTracks(playlist)
+                                selectedPlaylist = playlist
+                            } catch {
+                                downloadStatus = "Couldn't load playlist: \(error.localizedDescription)"
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            artwork(playlist.images?.first?.url)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(playlist.name)
+                                    .font(.rounded(.subheadline, weight: .semibold))
+                                    .lineLimit(1)
+                                Text("\(playlist.tracks?.total ?? 0) tracks")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.secondaryText)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(Theme.secondaryText)
+                        }
+                        .padding(10)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
