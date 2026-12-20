@@ -3,23 +3,89 @@ import UIKit
 
 /// Visual language for the app: a dark stage background, a warm orange-to-pink
 /// accent taken from the app icon, rounded type, and soft glass cards.
+enum AppearanceTheme: String, CaseIterable, Identifiable {
+    case original = "Original"
+    case ocean = "Ocean"
+    case forest = "Forest"
+    case sunset = "Sunset"
+
+    var id: String { rawValue }
+
+    var accent: Color {
+        switch self {
+        case .original: return Color(red: 1.0, green: 0.47, blue: 0.27)
+        case .ocean: return Color(red: 0.30, green: 0.68, blue: 1.0)
+        case .forest: return Color(red: 0.30, green: 0.78, blue: 0.56)
+        case .sunset: return Color(red: 1.0, green: 0.43, blue: 0.48)
+        }
+    }
+
+    var accentPink: Color {
+        switch self {
+        case .original: return Color(red: 1.0, green: 0.24, blue: 0.50)
+        case .ocean: return Color(red: 0.40, green: 0.42, blue: 1.0)
+        case .forest: return Color(red: 0.68, green: 0.78, blue: 0.35)
+        case .sunset: return Color(red: 0.92, green: 0.28, blue: 0.65)
+        }
+    }
+
+    var accentGold: Color {
+        switch self {
+        case .original: return Color(red: 1.0, green: 0.70, blue: 0.30)
+        case .ocean: return Color(red: 0.35, green: 0.85, blue: 0.92)
+        case .forest: return Color(red: 0.92, green: 0.78, blue: 0.36)
+        case .sunset: return Color(red: 1.0, green: 0.68, blue: 0.32)
+        }
+    }
+
+    var backgroundTop: Color {
+        switch self {
+        case .original: return Color(red: 0.11, green: 0.08, blue: 0.22)
+        case .ocean: return Color(red: 0.035, green: 0.12, blue: 0.23)
+        case .forest: return Color(red: 0.035, green: 0.15, blue: 0.13)
+        case .sunset: return Color(red: 0.22, green: 0.075, blue: 0.12)
+        }
+    }
+
+    var backgroundBottom: Color {
+        switch self {
+        case .original: return Color(red: 0.03, green: 0.025, blue: 0.06)
+        case .ocean: return Color(red: 0.015, green: 0.035, blue: 0.085)
+        case .forest: return Color(red: 0.012, green: 0.045, blue: 0.035)
+        case .sunset: return Color(red: 0.07, green: 0.018, blue: 0.045)
+        }
+    }
+
+    var violet: Color {
+        switch self {
+        case .original: return Color(red: 0.55, green: 0.42, blue: 1.0)
+        case .ocean: return Color(red: 0.28, green: 0.50, blue: 1.0)
+        case .forest: return Color(red: 0.30, green: 0.66, blue: 0.45)
+        case .sunset: return Color(red: 0.85, green: 0.30, blue: 0.52)
+        }
+    }
+}
+
+/// Shared palette. The root view refreshes when the saved appearance changes.
 enum Theme {
-    static let accent = Color(red: 1.0, green: 0.47, blue: 0.27)
-    static let accentPink = Color(red: 1.0, green: 0.24, blue: 0.50)
-    static let accentGold = Color(red: 1.0, green: 0.70, blue: 0.30)
-    static let violet = Color(red: 0.55, green: 0.42, blue: 1.0)
+    private static var selected: AppearanceTheme {
+        AppearanceTheme(rawValue: UserDefaults.standard.string(forKey: "appearanceTheme") ?? "") ?? .original
+    }
 
-    static let accentGradient = LinearGradient(
-        colors: [accentGold, accent, accentPink],
-        startPoint: .topLeading, endPoint: .bottomTrailing
-    )
-    static let accentGradientHorizontal = LinearGradient(
-        colors: [accentGold, accent, accentPink],
-        startPoint: .leading, endPoint: .trailing
-    )
+    static var accent: Color { selected.accent }
+    static var accentPink: Color { selected.accentPink }
+    static var accentGold: Color { selected.accentGold }
+    static var violet: Color { selected.violet }
 
-    static let backgroundTop = Color(red: 0.11, green: 0.08, blue: 0.22)
-    static let backgroundBottom = Color(red: 0.03, green: 0.025, blue: 0.06)
+    static var accentGradient: LinearGradient {
+        LinearGradient(colors: [accentGold, accent, accentPink], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+    static var accentGradientHorizontal: LinearGradient {
+        LinearGradient(colors: [accentGold, accent, accentPink], startPoint: .leading, endPoint: .trailing)
+    }
+
+    static var backgroundTop: Color { selected.backgroundTop }
+    static var backgroundBottom: Color { selected.backgroundBottom }
     static let card = Color.white.opacity(0.06)
     static let cardStroke = Color.white.opacity(0.09)
     static let secondaryText = Color.white.opacity(0.64)
