@@ -636,6 +636,13 @@ struct PracticeView: View {
         .frame(maxWidth: .infinity)
         .card(padding: 22)
     }
+
+    // MARK: - Live fretboard
+
+    private var liveFretboardCard: some View {
+        LiveGuitarFretboardCard(library: library)
+    }
+
 }
 
 // MARK: - Live guitar guidance
