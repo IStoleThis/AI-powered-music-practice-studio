@@ -460,8 +460,11 @@ private struct LiveFretboardNeck: View {
 
     private let left: CGFloat = 24
     private let right: CGFloat = 10
-    private let top: CGFloat = 12
+    private let top: CGFloat = 18
     private let bottom: CGFloat = 12
+    /// A standard guitar neck has up to 24 frets. Always draw the full range so
+    /// high-register notes remain visible instead of being placed off the right edge.
+    private let fretCount = 24
 
     var body: some View {
         GeometryReader { geometry in
@@ -480,28 +483,37 @@ private struct LiveFretboardNeck: View {
                         context.stroke(path, with: .color(string < 3 ? Color(red: 0.88, green: 0.72, blue: 0.50) : Color(white: 0.82)),
                                        lineWidth: string < 3 ? 2.2 : 1.4)
                     }
-                    for fret in 0...12 {
-                        let x = left + boardWidth * CGFloat(fret) / 12
+                    for fret in 0...fretCount {
+                        let x = left + boardWidth * CGFloat(fret) / CGFloat(fretCount)
                         var path = Path()
                         path.move(to: CGPoint(x: x, y: top))
                         path.addLine(to: CGPoint(x: x, y: top + boardHeight))
-                        context.stroke(path, with: .color(fret == 0 ? Color.white.opacity(0.9) : Color.white.opacity(0.38)),
-                                       lineWidth: fret == 0 ? 4 : 1.5)
+                        context.stroke(path, with: .color(fret == 0 ? Color.white.opacity(0.9) : Color.white.opacity(0.30)),
+                                       lineWidth: fret == 0 ? 3 : 0.8)
+                    }
+                    for fret in [3, 5, 7, 9, 12, 15, 17, 19, 21, 24] {
+                        let x = left + boardWidth * (CGFloat(fret) - 0.5) / CGFloat(fretCount)
+                        let y = top + boardHeight / 2
+                        let radius: CGFloat = fret == 12 || fret == 24 ? 3.2 : 2.2
+                        context.fill(Path(ellipseIn: CGRect(x: x - radius, y: y - radius,
+                                                            width: radius * 2, height: radius * 2)),
+                                     with: .color(Color.white.opacity(0.35)))
                     }
                 }
 
                 ForEach(positions) { position in
-                    let x = left + boardWidth * (position.fret == 0 ? -0.035 : (CGFloat(position.fret) - 0.5) / 12)
+                    let fret = min(max(position.fret, 0), fretCount)
+                    let x = left + boardWidth * (position.fret == 0 ? 0.012 : (CGFloat(fret) - 0.5) / CGFloat(fretCount))
                     let y = top + boardHeight * CGFloat(5 - position.string) / 5
                     Circle()
                         .fill(Theme.accentGradient)
-                        .frame(width: 25, height: 25)
+                        .frame(width: 22, height: 22)
                         .overlay {
                             Text(Self.noteLetter(position.midi))
-                                .font(.system(size: 9, weight: .heavy, design: .rounded))
+                                .font(.system(size: 8, weight: .heavy, design: .rounded))
                                 .foregroundStyle(.white)
                         }
-                        .shadow(color: Theme.accent.opacity(0.55), radius: 5)
+                        .shadow(color: Theme.accent.opacity(0.55), radius: 4)
                         .opacity(isUpcoming ? 0.72 : 1)
                         .position(x: x, y: y)
                 }
@@ -512,17 +524,23 @@ private struct LiveFretboardNeck: View {
                         .foregroundStyle(Theme.secondaryText)
                         .position(x: 8, y: top + boardHeight * CGFloat(index) / 5)
                 }
+                ForEach([3, 5, 7, 9, 12, 15, 17, 19, 21, 24], id: \.self) { fret in
+                    Text("\(fret)")
+                        .font(.system(size: 8, weight: .medium, design: .rounded))
+                        .foregroundStyle(Theme.tertiaryText)
+                        .position(x: left + boardWidth * CGFloat(fret) / CGFloat(fretCount),
+                                  y: 7)
+                }
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Guitar fretboard with highlighted \(positions.count) \(isUpcoming ? "upcoming" : "current") note positions")
+        .accessibilityLabel("Full 24-fret guitar neck with highlighted \(positions.count) \(isUpcoming ? "upcoming" : "current") note positions")
     }
 
     private static func noteLetter(_ midi: Int) -> String {
         ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"][((midi % 12) + 12) % 12]
     }
 }
-
     // MARK: - Transport
 
     private var transport: some View {
