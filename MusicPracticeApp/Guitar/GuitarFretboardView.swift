@@ -16,6 +16,8 @@ struct GuitarFretboardView: View {
     @State private var selection = Position(string: 1, fret: 3)   // C on the A string
     @State private var showAllNotes = DemoContent.flag("screenshotAllNotes")
     @State private var playsNotes = true
+    @State private var sustainMode = false
+    @State private var activeNotes: Set<Int> = []
     @StateObject private var notePlayer = NotePlayer()
 
     var body: some View {
@@ -36,6 +38,7 @@ struct GuitarFretboardView: View {
             .background(AppBackground())
             .navigationTitle("Fretboard")
             .navigationBarTitleDisplayMode(.inline)
+            .onDisappear { stopSustainedNotes() }
         }
     }
 
@@ -128,13 +131,15 @@ struct GuitarFretboardView: View {
                     ForEach(0...Self.fretCount, id: \.self) { fret in
                         let position = Position(string: string, fret: fret)
                         let isSelected = position == selection
+                        let key = string * (Self.fretCount + 1) + fret
+                        let isSustained = activeNotes.contains(key)
                         let midi = Self.openMIDI[string] + fret
                         let center = CGPoint(
                             x: labelWidth + stringSpacing * (CGFloat(string) + 0.5),
                             y: fret == 0 ? openRow / 2 : openRow + nut + row * (CGFloat(fret) - 0.5)
                         )
                         ZStack {
-                            if isSelected {
+                            if isSelected || isSustained {
                                 Circle()
                                     .fill(Theme.accentGradient)
                                     .frame(width: 32, height: 32)
@@ -233,9 +238,25 @@ struct GuitarFretboardView: View {
     private func select(_ position: Position) {
         Haptics.selection()
         withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { selection = position }
-        if playsNotes {
-            notePlayer.play(frequency: Self.frequency(Self.openMIDI[position.string] + position.fret))
+        let key = position.string * (Self.fretCount + 1) + position.fret
+        let frequency = Self.frequency(Self.openMIDI[position.string] + position.fret)
+        guard playsNotes else { return }
+        if sustainMode {
+            if activeNotes.contains(key) {
+                activeNotes.remove(key)
+                notePlayer.stop(key: key)
+            } else {
+                activeNotes.insert(key)
+                notePlayer.start(frequency: frequency, key: key)
+            }
+        } else {
+            notePlayer.play(frequency: frequency)
         }
+    }
+
+    private func stopSustainedNotes() {
+        notePlayer.stopAll()
+        activeNotes.removeAll()
     }
 
     // MARK: - Options
@@ -244,6 +265,21 @@ struct GuitarFretboardView: View {
         VStack(spacing: 12) {
             Toggle(isOn: $showAllNotes.animation(.easeOut(duration: 0.2))) {
                 Label("Show every note", systemImage: "character.textbox")
+            }
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            Toggle(isOn: Binding(
+                get: { sustainMode },
+                set: { enabled in
+                    sustainMode = enabled
+                    stopSustainedNotes()
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Sustain notes", systemImage: "waveform")
+                    Text(sustainMode ? "Tap notes to turn them on or off and build a chord." : "Each tap plays a short plucked note.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                }
             }
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
             Toggle(isOn: $playsNotes) {
@@ -287,50 +323,86 @@ struct GuitarFretboardView: View {
     }
 }
 
-/// Plucked-string synth (Karplus-Strong) so beginners can hear each fretted note.
+/// Polyphonic guitar-like tone generator for plucked notes and sustained chord practice.
 @MainActor
 final class NotePlayer: ObservableObject {
     private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
     private var format: AVAudioFormat?
+    private var sustainedPlayers: [Int: AVAudioPlayerNode] = [:]
+    private var pluckPlayer: AVAudioPlayerNode?
 
     init() {
         let output = engine.mainMixerNode.outputFormat(forBus: 0)
         guard output.sampleRate > 0,
               let mono = AVAudioFormat(standardFormatWithSampleRate: output.sampleRate, channels: 1) else { return }
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: mono)
         format = mono
     }
 
-    func play(frequency: Double) {
-        guard let format, let buffer = Self.pluck(frequency: frequency, format: format) else { return }
+    func start(frequency: Double, key: Int) {
+        guard let format, let buffer = Self.sustainBuffer(frequency: frequency, format: format) else { return }
         do {
             if !engine.isRunning { try engine.start() }
-            player.stop()
-            player.scheduleBuffer(buffer, at: nil, options: [])
+            let player = AVAudioPlayerNode()
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: format)
+            sustainedPlayers[key] = player
+            player.scheduleBuffer(buffer, at: nil, options: [.loops])
             player.play()
-        } catch {
-            // Sound is a nice-to-have; ignore audio session conflicts.
-        }
+        } catch { }
     }
 
-    private static func pluck(frequency: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    func stop(key: Int) {
+        guard let player = sustainedPlayers.removeValue(forKey: key) else { return }
+        player.stop()
+        engine.detach(player)
+    }
+
+    func stopAll() {
+        for player in sustainedPlayers.values { player.stop(); engine.detach(player) }
+        sustainedPlayers.removeAll()
+        pluckPlayer?.stop()
+    }
+
+    func play(frequency: Double) {
+        guard let format, let buffer = Self.pluckBuffer(frequency: frequency, format: format) else { return }
+        do {
+            if !engine.isRunning { try engine.start() }
+            if pluckPlayer == nil {
+                let player = AVAudioPlayerNode()
+                engine.attach(player)
+                engine.connect(player, to: engine.mainMixerNode, format: format)
+                pluckPlayer = player
+            }
+            pluckPlayer?.stop()
+            pluckPlayer?.scheduleBuffer(buffer, at: nil)
+            pluckPlayer?.play()
+        } catch { }
+    }
+
+    private static func sustainBuffer(frequency: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
         let sampleRate = format.sampleRate
-        let frames = Int(sampleRate * 1.6)
-        guard frequency > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
-              let data = buffer.floatChannelData?[0] else { return nil }
+        let frames = max(256, Int((sampleRate / frequency).rounded()) * 8)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let samples = buffer.floatChannelData?[0] else { return nil }
         buffer.frameLength = AVAudioFrameCount(frames)
-        let period = max(2, Int(sampleRate / frequency))
-        var ring = (0..<period).map { _ in Float.random(in: -1...1) }
-        var index = 0
         for frame in 0..<frames {
-            let next = (index + 1) % period
-            let sample = ring[index]
-            ring[index] = 0.996 * 0.5 * (ring[index] + ring[next])
-            let fadeIn = min(1, Float(frame) / 40)
-            data[frame] = sample * 0.45 * fadeIn
-            index = next
+            let phase = 2 * Double.pi * frequency * Double(frame) / sampleRate
+            samples[frame] = Float((sin(phase) + 0.22 * sin(phase * 2) + 0.08 * sin(phase * 3)) * 0.16)
+        }
+        return buffer
+    }
+
+    private static func pluckBuffer(frequency: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let sampleRate = format.sampleRate
+        let frames = Int(sampleRate * 1.5)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        for frame in 0..<frames {
+            let time = Double(frame) / sampleRate
+            let phase = 2 * Double.pi * frequency * time
+            let envelope = exp(-time * 2.8)
+            samples[frame] = Float((sin(phase) + 0.22 * sin(phase * 2) + 0.08 * sin(phase * 3)) * envelope * 0.28)
         }
         return buffer
     }
