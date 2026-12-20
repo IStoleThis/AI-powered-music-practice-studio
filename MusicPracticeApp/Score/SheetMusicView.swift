@@ -360,8 +360,13 @@ private struct LiveGuitarFretboardCard: View {
         scoreNotes.filter { $0.start > library.currentTime }.min { $0.start < $1.start }
     }
 
+    /// Keep the fretboard useful after the final written event as well. Re-running
+    /// detection can finish while playback is already beyond the last detected note;
+    /// in that case show the last score position instead of an empty fretboard.
     private var shownNotes: [ScoreNote] {
-        currentNotes.isEmpty ? Array(nextNote.map { [$0] } ?? []) : currentNotes
+        if !currentNotes.isEmpty { return currentNotes }
+        if let nextNote { return [nextNote] }
+        return scoreNotes.last.map { [$0] } ?? []
     }
 
     private var positions: [Position] {
