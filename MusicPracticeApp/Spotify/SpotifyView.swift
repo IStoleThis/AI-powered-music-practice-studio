@@ -3,7 +3,7 @@ import SwiftUI
 struct SpotifyView: View {
     @ObservedObject var library: AudioLibrary
     @StateObject private var spotify = SpotifyService()
-    @StateObject private var pythonRuntime = EmbeddedPythonRuntime()
+    @StateObject private var pythonRuntime = EmbeddedPythonRuntime.shared
     @State private var query = ""
     @State private var downloadingTrackID: String?
     @State private var downloadStatus: String?

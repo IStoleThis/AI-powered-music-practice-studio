@@ -26,6 +26,9 @@ private enum EmbeddedPythonDownloadError: LocalizedError, Sendable {
 
 @MainActor
 final class EmbeddedPythonRuntime: ObservableObject {
+    /// CPython can only be initialized once per app process. Keep one runtime alive
+    /// when SwiftUI removes and recreates the Discover screen during section changes.
+    static let shared = EmbeddedPythonRuntime()
     @Published private(set) var isReady = false
     @Published private(set) var statusMessage = "Python runtime smoke test has not run yet."
 
