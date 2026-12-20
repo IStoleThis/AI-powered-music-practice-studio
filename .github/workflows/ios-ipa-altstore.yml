@@ -77,6 +77,20 @@ jobs:
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             CODE_SIGNING_ALLOWED=NO
 
+      - name: Validate embedded Python framework and runtime paths
+        run: |
+          set -euo pipefail
+          APP="build/MusicPracticeApp.xcarchive/Products/Applications/MusicPracticeApp.app"
+          PYTHON_FRAMEWORK="$APP/Frameworks/Python.framework"
+          PYTHON_BINARY="$PYTHON_FRAMEWORK/Python"
+          APP_BINARY="$APP/MusicPracticeApp"
+
+          test -d "$PYTHON_FRAMEWORK"
+          test -s "$PYTHON_BINARY"
+          lipo -verify_arch arm64 "$PYTHON_BINARY"
+          otool -L "$APP_BINARY" | grep -F "@rpath/Python.framework/Python"
+          otool -l "$APP_BINARY" | grep -A2 "LC_RPATH" | grep -F "@executable_path/Frameworks"
+
       - name: Package unsigned IPA for AltStore signing
         env:
           APP_VERSION: 1.0.${{ github.run_number }}
