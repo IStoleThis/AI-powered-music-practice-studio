@@ -16,59 +16,30 @@ struct SheetMusicView: View {
     @State private var document: ScoreDocument?
     @State private var isRendered = false
     @State private var renderError: String?
-    @State private var selectedPanel = 0
+    @State private var showScore = true
+    @State private var showFretboard = true
+    @State private var showLesson = true
 
     private let zoomSteps = [0.8, 0.9, 1.0, 1.15, 1.3, 1.5]
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            Group {
-                if selectedPanel == 0 {
-                    ZStack {
-                        if let document {
-                            ScoreWebView(
-                                document: document,
-                                layout: layout,
-                                zoom: zoom,
-                                playback: ScorePlayback(time: library.currentTime, isPlaying: library.isAnythingPlaying,
-                                                        rate: library.playbackRate),
-                                onSeek: { library.seek(to: $0) },
-                                onRendered: {
-                                    withAnimation(.easeOut(duration: 0.2)) { isRendered = true }
-                                    if DemoContent.isActive {
-                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { DemoContent.markReady() }
-                                    }
-                                },
-                                onError: { renderError = $0 }
-                            )
-                            .opacity(isRendered ? 1 : 0)
-                        }
-                        if let renderError {
-                            messageView(renderError, systemImage: "exclamationmark.triangle")
-                        } else if library.guitarTranscription == nil {
-                            messageView("Detect the guitar's notes on the Practice screen first.", systemImage: "music.note")
-                        } else if !isRendered {
-                            ProgressView("Writing out the score…")
-                                .tint(Theme.accent)
-                                .foregroundStyle(Theme.secondaryText)
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if showScore { scorePanel }
+                    if showFretboard { LiveGuitarFretboardCard(library: library) }
+                    if showLesson {
+                        MeasurePracticeView(library: library)
+                            .frame(minHeight: 360)
                     }
-                } else if selectedPanel == 1 {
-                    ScrollView {
-                        VStack(spacing: 14) {
-                            LiveGuitarFretboardCard(library: library)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .frame(maxWidth: 680)
-                        .frame(maxWidth: .infinity)
-                    }
-                } else {
-                    MeasurePracticeView(library: library)
+                    instrumentMixCard
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             transport
         }
         .background(AppBackground())
@@ -76,7 +47,6 @@ struct SheetMusicView: View {
         .task(id: library.guitarTranscription) { rebuild() }
         .onChange(of: library.currentSong?.id) { _ in dismiss() }
         .onChange(of: library.isAnythingPlaying) { playing in
-            // Reading along with both hands on the guitar: keep the screen on while music plays.
             UIApplication.shared.isIdleTimerDisabled = playing
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
@@ -86,6 +56,80 @@ struct SheetMusicView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { onTogglePlayback() }
             }
         }
+    }
+
+    @ViewBuilder
+    private var scorePanel: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Label("Sheet music", systemImage: "music.note").font(.subheadline.weight(.bold))
+                Spacer()
+                Picker("Show", selection: $layout) {
+                    ForEach(ScoreLayout.allCases) { option in Text(option.title).tag(option) }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 220)
+            }
+            ZStack {
+                if let document {
+                    ScoreWebView(
+                        document: document,
+                        layout: layout,
+                        zoom: zoom,
+                        playback: ScorePlayback(time: library.currentTime, isPlaying: library.isAnythingPlaying,
+                                                rate: library.playbackRate),
+                        onSeek: { library.seek(to: $0) },
+                        onRendered: {
+                            withAnimation(.easeOut(duration: 0.2)) { isRendered = true }
+                            if DemoContent.isActive {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { DemoContent.markReady() }
+                            }
+                        },
+                        onError: { renderError = $0 }
+                    )
+                    .opacity(isRendered ? 1 : 0)
+                }
+                if let renderError {
+                    messageView(renderError, systemImage: "exclamationmark.triangle")
+                } else if library.guitarTranscription == nil {
+                    messageView("Detect the guitar's notes on the Practice screen first.", systemImage: "music.note")
+                } else if !isRendered {
+                    ProgressView("Writing out the score…").tint(Theme.accent).foregroundStyle(Theme.secondaryText)
+                }
+            }
+            .frame(height: 390)
+        }
+        .card()
+    }
+
+    private var instrumentMixCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CardHeader(title: "Instrument tracks", systemImage: "slider.horizontal.3", tint: Theme.accent) {
+                Text("LIVE MIX").font(.system(size: 9, weight: .heavy)).foregroundStyle(Theme.secondaryText)
+            }
+            if library.availableStems.isEmpty {
+                Text("Separate or import instrument tracks to control them here.")
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    ForEach(library.availableStems) { stem in
+                        Toggle(isOn: Binding(
+                            get: { !library.isStemMuted(stem) },
+                            set: { library.setStemMuted(!$0, for: stem) }
+                        )) {
+                            Label(stem.title, systemImage: stem == .guitar ? "guitars" : "waveform")
+                                .font(.caption.weight(.semibold)).lineLimit(1)
+                        }
+                        .tint(stem.color)
+                        .padding(9)
+                        .background(stem.color.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+            }
+            Text("Mute or unmute separated audio tracks here without leaving the sheet music.")
+                .font(.caption2).foregroundStyle(Theme.tertiaryText)
+        }
+        .card()
     }
 
     // MARK: - Score
@@ -115,44 +159,34 @@ struct SheetMusicView: View {
     // MARK: - Top bar
 
     private var topBar: some View {
-        VStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                CircleIconButton(systemImage: "xmark", size: 36, accessibilityLabel: "Close sheet music") {
-                    dismiss()
-                }
+                CircleIconButton(systemImage: "xmark", size: 36, accessibilityLabel: "Close sheet music") { dismiss() }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(library.currentSong?.title ?? "Sheet music")
-                        .font(.rounded(.headline, weight: .bold))
-                        .lineLimit(1)
+                    Text(library.currentSong?.title ?? "Guitar practice")
+                        .font(.rounded(.headline, weight: .bold)).lineLimit(1)
                     if let summary {
-                        Text(summary)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Theme.secondaryText)
-                            .lineLimit(1)
+                        Text(summary).font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.secondaryText).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 4)
                 settingsMenu
             }
-            Picker("Practice view", selection: $selectedPanel) {
-                Text("Sheet Music").tag(0)
-                Text("Fretboard").tag(1)
-                Text("Lesson").tag(2)
-            }
-            .pickerStyle(.segmented)
-
-            if selectedPanel == 0 {
-                Picker("Show", selection: $layout) {
-                    ForEach(ScoreLayout.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
+            HStack(spacing: 7) {
+                panelToggle("Score", icon: "music.note", isOn: $showScore)
+                panelToggle("Fretboard", icon: "guitars", isOn: $showFretboard)
+                panelToggle("Lesson", icon: "graduationcap", isOn: $showLesson)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
+    }
+
+    private func panelToggle(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Label(title, systemImage: icon).font(.caption.weight(.semibold)).lineLimit(1)
+        }
+        .toggleStyle(.button).tint(Theme.accent).controlSize(.small)
     }
 
     private var summary: String? {

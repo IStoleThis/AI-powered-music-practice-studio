@@ -428,7 +428,9 @@ final class AudioLibrary: ObservableObject {
 
     private func startProgressTimer() {
         progressTimer?.invalidate()
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        // A 20 Hz clock keeps score-note starts, releases and measure changes responsive.
+        // The score renderer independently throttles its WebView synchronization.
+        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 if self.isStemMixPlaying {
