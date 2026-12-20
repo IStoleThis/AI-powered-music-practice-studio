@@ -571,7 +571,7 @@ private struct ChordPracticeCard: View {
                                 } label: {
                                     Text(noteNames[midi % 12])
                                         .font(.system(size: 9, weight: .bold, design: .rounded))
-                                        .foregroundStyle(activeNotes.contains(key) ? .white : Theme.primaryText)
+                                        .foregroundStyle(activeNotes.contains(key) ? .white : Theme.secondaryText)
                                         .frame(width: 28, height: 30)
                                         .background(
                                             activeNotes.contains(key) ? Theme.accent : Color.white.opacity(0.07),
