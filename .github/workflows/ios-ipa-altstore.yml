@@ -31,7 +31,6 @@ jobs:
       - name: Select Xcode
         run: xcodebuild -version
 
-
       - name: Download embedded iOS Python runtime
         run: |
           set -euo pipefail
@@ -87,7 +86,7 @@ jobs:
 
           test -d "$PYTHON_FRAMEWORK"
           test -s "$PYTHON_BINARY"
-          lipo -verify_arch arm64 "$PYTHON_BINARY"
+          lipo "$PYTHON_BINARY" -verify_arch arm64
           otool -L "$APP_BINARY" | grep -F "@rpath/Python.framework/Python"
           otool -l "$APP_BINARY" | grep -A2 "LC_RPATH" | grep -F "@executable_path/Frameworks"
 
@@ -104,7 +103,6 @@ jobs:
           ditto "$APP" build/ipa/Payload/MusicPracticeApp.app
           ditto -c -k --sequesterRsrc --keepParent build/ipa/Payload "build/MusicPractice-v${APP_VERSION}-build${{ github.run_number }}.ipa"
           test -s "build/MusicPractice-v${APP_VERSION}-build${{ github.run_number }}.ipa"
-          # Stable name so releases/latest/download/MusicPractice.ipa always installs the newest build.
           cp "build/MusicPractice-v${APP_VERSION}-build${{ github.run_number }}.ipa" build/MusicPractice.ipa
 
       - name: Upload IPA build artifact for pull-request testing
@@ -120,7 +118,6 @@ jobs:
         env:
           RELEASE_TAG: v1.0.${{ github.run_number }}
         run: |
-          # The merged commit's message becomes "What's New" in AltStore and the release notes.
           git log -1 --format=%B > build/release-notes.txt
           python3 Scripts/make_altstore_source.py \
             "build/MusicPractice-v1.0.${{ github.run_number }}-build${{ github.run_number }}.ipa" \
