@@ -181,10 +181,46 @@ enum BasicPitch {
             }
         }
 
-        return notes
+        let decoded = notes
             .map { DetectedNote(midi: $0.key + lowestMIDI, start: frameTime($0.start),
                                 end: frameTime($0.end), amplitude: Double($0.amplitude)) }
             .sorted { $0.start != $1.start ? $0.start < $1.start : $0.midi < $1.midi }
+        return mergePitchBendArtifacts(decoded)
+    }
+
+    /// Basic Pitch can report each semitone crossed by a whammy-bar bend or vibrato as a
+    /// separate onset. Those false notes overlap in time because they are one continuously
+    /// sounding string. Collapse only adjacent pitches with substantial temporal overlap;
+    /// genuinely re-articulated notes (which do not overlap) remain separate.
+    static func mergePitchBendArtifacts(_ input: [DetectedNote]) -> [DetectedNote] {
+        let ordered = input.sorted { $0.start != $1.start ? $0.start < $1.start : $0.midi < $1.midi }
+        var result: [DetectedNote] = []
+
+        for note in ordered {
+            guard let index = result.indices.last(where: { candidateIndex in
+                let candidate = result[candidateIndex]
+                let pitchDistance = abs(candidate.midi - note.midi)
+                guard pitchDistance == 1 else { return false }
+                let overlap = min(candidate.end, note.end) - max(candidate.start, note.start)
+                let shorterDuration = min(candidate.duration, note.duration)
+                guard shorterDuration > 0 else { return false }
+                let overlapRatio = overlap / shorterDuration
+                return overlapRatio >= 0.35 && abs(candidate.start - note.start) <= 0.14
+            }) else {
+                result.append(note)
+                continue
+            }
+
+            let previous = result[index]
+            // Keep the pitch with the clearest model activation as the written pitch.
+            let representative = note.amplitude > previous.amplitude ? note : previous
+            result[index] = DetectedNote(midi: representative.midi,
+                                         start: min(previous.start, note.start),
+                                         end: max(previous.end, note.end),
+                                         amplitude: max(previous.amplitude, note.amplitude))
+        }
+
+        return result.sorted { $0.start != $1.start ? $0.start < $1.start : $0.midi < $1.midi }
     }
 
     /// Port of `get_infered_onsets`: adds onsets where a key's activation jumps up sharply.
