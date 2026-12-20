@@ -133,13 +133,14 @@ struct GuitarFretboardView: View {
                         let isSelected = position == selection
                         let key = string * (Self.fretCount + 1) + fret
                         let isSustained = activeNotes.contains(key)
+                        let isHighlighted = sustainMode ? isSustained : isSelected
                         let midi = Self.openMIDI[string] + fret
                         let center = CGPoint(
                             x: labelWidth + stringSpacing * (CGFloat(string) + 0.5),
                             y: fret == 0 ? openRow / 2 : openRow + nut + row * (CGFloat(fret) - 0.5)
                         )
                         ZStack {
-                            if isSelected || isSustained {
+                            if isHighlighted {
                                 Circle()
                                     .fill(Theme.accentGradient)
                                     .frame(width: 32, height: 32)
