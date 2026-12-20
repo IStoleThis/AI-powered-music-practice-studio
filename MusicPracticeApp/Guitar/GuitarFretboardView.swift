@@ -331,6 +331,7 @@ final class NotePlayer: ObservableObject {
     private var format: AVAudioFormat?
     private var sustainedPlayers: [Int: AVAudioPlayerNode] = [:]
     private var pluckPlayer: AVAudioPlayerNode?
+    private var chordPlayers: [AVAudioPlayerNode] = []
 
     init() {
         let output = engine.mainMixerNode.outputFormat(forBus: 0)
@@ -364,6 +365,28 @@ final class NotePlayer: ObservableObject {
         for player in sustainedPlayers.values { player.stop(); engine.detach(player) }
         sustainedPlayers.removeAll()
         pluckPlayer?.stop()
+        for player in chordPlayers { player.stop(); engine.detach(player) }
+        chordPlayers.removeAll()
+    }
+
+    /// Plays a detected chord with the fretboard's original Karplus-Strong pluck timbre.
+    func playChord(frequencies: [Double]) {
+        guard let format, !frequencies.isEmpty else { return }
+        do {
+            if !engine.isRunning { try engine.start() }
+            pluckPlayer?.stop()
+            for player in chordPlayers { player.stop(); engine.detach(player) }
+            chordPlayers.removeAll()
+            for frequency in frequencies {
+                guard let buffer = Self.pluck(frequency: frequency, format: format) else { continue }
+                let player = AVAudioPlayerNode()
+                engine.attach(player)
+                engine.connect(player, to: engine.mainMixerNode, format: format)
+                chordPlayers.append(player)
+                player.scheduleBuffer(buffer, at: nil)
+                player.play()
+            }
+        } catch { }
     }
 
     func play(frequency: Double) {
