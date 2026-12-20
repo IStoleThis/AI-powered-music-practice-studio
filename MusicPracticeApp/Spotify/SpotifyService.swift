@@ -286,6 +286,7 @@ struct SpotifyTrack: Decodable, Identifiable {
     let id: String
     let name: String
     let artists: [SpotifyArtist]
+    let duration_ms: Int
     let album: SpotifyAlbum
     let external_urls: SpotifyExternalURLs?
     var artistLine: String { artists.map(\.name).joined(separator: ", ") }
