@@ -308,12 +308,13 @@ private struct LiveGuitarFretboardCard: View {
     }
 
     private static let stringNames = ["Low E", "A", "D", "G", "B", "High E"]
+    @State private var scoreNotes: [ScoreNote] = []
     private static let noteNames = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
 
     /// Use the exact string/fret assignment and written timing from the score document.
     /// Tied notes are extended across beats and bar lines without creating a new attack.
-    private var scoreNotes: [ScoreNote] {
-        guard let document else { return [] }
+    private func rebuildScoreNotes() {
+        guard let document else { scoreNotes = []; return }
         var events: [ScoreNote] = []
         for bar in document.bars {
             let beats = bar.beats.sorted { $0.time < $1.time }
@@ -336,7 +337,7 @@ private struct LiveGuitarFretboardCard: View {
                 }
             }
         }
-        return events.sorted { $0.start < $1.start }
+        scoreNotes = events.sorted { $0.start < $1.start }
     }
 
     private var currentNotes: [ScoreNote] {
@@ -392,7 +393,8 @@ private struct LiveGuitarFretboardCard: View {
                     .frame(height: 174)
 
                 VStack(alignment: .leading, spacing: 5) {
-                    ForEach(Array(positions.enumerated()), id: \.offset) { _, position in
+                    ForEach(Array(positions.enumerated()), id: \.offset) { item in
+                        let position = item.element
                         HStack(spacing: 7) {
                             Text(Self.noteName(position.midi))
                                 .font(.caption.weight(.heavy))
@@ -414,6 +416,8 @@ private struct LiveGuitarFretboardCard: View {
                 .foregroundStyle(Theme.tertiaryText)
         }
         .card()
+        .onAppear { rebuildScoreNotes() }
+        .onChange(of: document) { _ in rebuildScoreNotes() }
     }
 
     private static func noteName(_ midi: Int) -> String {
