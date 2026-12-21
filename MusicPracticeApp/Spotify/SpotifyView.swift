@@ -1,7 +1,9 @@
 import SwiftUI
 
+/// Finds songs through the user's Spotify account. Opened from the Library's + menu.
 struct SpotifyView: View {
     @ObservedObject var library: AudioLibrary
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var spotify = SpotifyService()
     @StateObject private var pythonRuntime = EmbeddedPythonRuntime.shared
     @State private var query = ""
@@ -86,8 +88,13 @@ struct SpotifyView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(AppBackground())
-            .navigationTitle("Discover")
+            .navigationTitle("Find with Spotify")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
             .sheet(item: $selectedPlaylist) { playlist in
                 NavigationStack {
                     ScrollView {

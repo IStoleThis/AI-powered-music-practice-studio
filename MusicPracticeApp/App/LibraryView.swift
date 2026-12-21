@@ -3,6 +3,8 @@ import SwiftUI
 struct LibraryView: View {
     @ObservedObject var library: AudioLibrary
     let onImport: () -> Void
+    let onDiscover: () -> Void
+    let onSettings: () -> Void
     let onOpen: (SongProject) -> Void
     let onContinue: () -> Void
 
@@ -20,12 +22,26 @@ struct LibraryView: View {
             }
             .navigationTitle("Library")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: onSettings) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .accessibilityLabel("Settings")
+                }
                 ToolbarItem(placement: .primaryAction) {
-                    Button(action: onImport) {
+                    Menu {
+                        Button(action: onImport) {
+                            Label("Import from Files", systemImage: "folder")
+                        }
+                        Button(action: onDiscover) {
+                            Label("Find with Spotify", systemImage: "magnifyingglass")
+                        }
+                    } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 16, weight: .bold))
                     }
-                    .accessibilityLabel("Import a song")
+                    .accessibilityLabel("Add a song")
                 }
             }
             .confirmationDialog(
@@ -159,23 +175,29 @@ struct LibraryView: View {
                     Text("Start your practice library")
                         .font(.rounded(.title2, weight: .bold))
                         .multilineTextAlignment(.center)
-                    Text("Import a song from Files. Split it into instruments, slow it down, and play along with the parts you're learning.")
+                    Text("Add a song, split it into instruments, slow it down, and play along with the part you're learning.")
                         .font(.body)
                         .foregroundStyle(Theme.secondaryText)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Button(action: onImport) {
-                    Label("Import a song", systemImage: "square.and.arrow.down")
+                VStack(spacing: 12) {
+                    Button(action: onImport) {
+                        Label("Import a song", systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(GradientButtonStyle())
+                    Button(action: onDiscover) {
+                        Label("Find one with Spotify", systemImage: "magnifyingglass")
+                    }
+                    .buttonStyle(GlassButtonStyle())
                 }
-                .buttonStyle(GradientButtonStyle())
                 .padding(.top, 4)
 
                 HStack(spacing: 18) {
                     feature("wand.and.stars", "Split instruments")
-                    feature("speedometer", "Change speed")
-                    feature("metronome.fill", "Keep time")
+                    feature("speedometer", "Slow it down")
+                    feature("music.note.list", "Read the tab")
                 }
                 .padding(.top, 8)
 

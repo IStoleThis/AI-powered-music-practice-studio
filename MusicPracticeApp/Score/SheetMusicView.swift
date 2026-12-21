@@ -1,44 +1,83 @@
-import AVFoundation
 import SwiftUI
 import UIKit
 
-/// Full-screen score for the current song's guitar part. The score follows the song as it
-/// plays (the notes being played light up), a tap on a note jumps there, and the reader can
-/// switch between notation, tab or both.
+/// What plays for the guitar part while practising with the sheet music.
+enum GuitarSound: String, CaseIterable, Identifiable {
+    /// The guitar from the recording.
+    case original
+    /// The notes in the tab, played with the app's guitar sound.
+    case tab
+    /// No guitar, so the player can play the part themselves.
+    case off
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .original: return "Original"
+        case .tab: return "From tab"
+        case .off: return "Off"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .original: return "The guitar from the recording."
+        case .tab: return "The app plays the notes in the tab, so you hear exactly what's written."
+        case .off: return "No guitar: play the part yourself along with the band."
+        }
+    }
+}
+
+/// Full-screen practice workspace for the current song's guitar part: the score (lighting up as
+/// the song plays, tap a note to jump there), where to put your fingers, what you hear, and a
+/// transport that moves bar by bar and can loop a bar.
 struct SheetMusicView: View {
     @ObservedObject var library: AudioLibrary
-    /// Plays or pauses with the source chosen on the Practice screen.
-    let onTogglePlayback: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @AppStorage("sheetMusicLayout") private var layout: ScoreLayout = .both
     @AppStorage("sheetMusicZoom") private var zoom = 1.0
+    @AppStorage("practiceGuitarSound") private var guitarSound: GuitarSound = .tab
+    @StateObject private var guitarPart = GuitarPartPlayer()
     @State private var document: ScoreDocument?
+    /// Changes whenever the score is rebuilt; cheaper to compare than the score itself.
+    @State private var documentVersion = 0
     @State private var isRendered = false
     @State private var renderError: String?
-    @State private var showScore = true
-    @State private var showFretboard = true
-    @State private var showLesson = true
+    @State private var barIndex = 0
+    /// The bar being looped, if any.
+    @State private var loopBar: Int?
+    /// The mix as it was before this screen opened, restored when it closes.
+    @State private var savedMutes: Set<InstrumentStem>?
+    @State private var savedSource: PlaybackSource?
 
     private let zoomSteps = [0.8, 0.9, 1.0, 1.15, 1.3, 1.5]
+    private var bars: [ScoreDocument.Bar] { document?.bars ?? [] }
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if showScore { scorePanel }
-                    if showFretboard { LiveGuitarFretboardCard(library: library, document: document).id(document?.json ?? "no-score") }
-                    if showLesson {
-                        MeasurePracticeView(library: library)
-                            .frame(minHeight: 360)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        scorePanel
+                        LiveGuitarFretboardCard(library: library, document: document)
+                            .id(documentVersion)
+                        soundCard.id("sound")
                     }
-                    instrumentMixCard
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: 760)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity)
+                .onAppear {
+                    if DemoContent.flag("screenshotSound") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                            proxy.scrollTo("sound", anchor: .bottom)
+                        }
+                    }
+                }
             }
             transport
         }
@@ -46,34 +85,24 @@ struct SheetMusicView: View {
         .preferredColorScheme(.dark)
         .task(id: library.guitarTranscription) { rebuild() }
         .onChange(of: library.currentSong?.id) { _ in dismiss() }
-        .onChange(of: library.isAnythingPlaying) { playing in
-            UIApplication.shared.isIdleTimerDisabled = playing
+        .onChange(of: library.currentTime) { _ in tick() }
+        .onChange(of: library.isAnythingPlaying) { _ in tick() }
+        .onChange(of: guitarSound) { _ in
+            applyGuitarSound()
+            tick()
         }
-        .onChange(of: showLesson) { enabled in
-            if enabled { muteNonGuitarStemsForLesson() }
-        }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-        .onAppear {
-            if showLesson { muteNonGuitarStemsForLesson() }
-            if DemoContent.flag("screenshotSheetPlay") {
-                library.seek(to: 3)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { onTogglePlayback() }
-            }
-        }
+        .onAppear(perform: setUp)
+        .onDisappear(perform: tearDown)
     }
 
-    @ViewBuilder
+    // MARK: - Score
+
     private var scorePanel: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Label("Sheet music", systemImage: "music.note").font(.subheadline.weight(.bold))
-                Spacer()
-                Picker("Show", selection: $layout) {
-                    ForEach(ScoreLayout.allCases) { option in Text(option.title).tag(option) }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 220)
+        VStack(spacing: 10) {
+            Picker("Show", selection: $layout) {
+                ForEach(ScoreLayout.allCases) { option in Text(option.title).tag(option) }
             }
+            .pickerStyle(.segmented)
             ZStack {
                 if let document {
                     ScoreWebView(
@@ -96,63 +125,30 @@ struct SheetMusicView: View {
                 if let renderError {
                     messageView(renderError, systemImage: "exclamationmark.triangle")
                 } else if library.guitarTranscription == nil {
-                    messageView("Detect the guitar's notes on the Practice screen first.", systemImage: "music.note")
+                    messageView("Find the guitar's notes on the Practice screen first.", systemImage: "music.note")
                 } else if !isRendered {
                     ProgressView("Writing out the score…").tint(Theme.accent).foregroundStyle(Theme.secondaryText)
                 }
             }
-            .frame(height: 390)
+            .frame(height: 410)
         }
-        .card()
+        .card(padding: 12)
     }
-
-    /// Lesson mode focuses the mix on guitar while keeping the user's manual
-    /// instrument controls available for bringing other tracks back in.
-    private func muteNonGuitarStemsForLesson() {
-        for stem in library.availableStems where stem != .guitar {
-            library.setStemMuted(true, for: stem)
-        }
-    }
-
-    private var instrumentMixCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            CardHeader(title: "Instrument tracks", systemImage: "slider.horizontal.3", tint: Theme.accent) {
-                Text("LIVE MIX").font(.system(size: 9, weight: .heavy)).foregroundStyle(Theme.secondaryText)
-            }
-            if library.availableStems.isEmpty {
-                Text("Separate or import instrument tracks to control them here.")
-                    .font(.caption).foregroundStyle(Theme.secondaryText)
-            } else {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach(library.availableStems) { stem in
-                        Toggle(isOn: Binding(
-                            get: { !library.isStemMuted(stem) },
-                            set: { library.setStemMuted(!$0, for: stem) }
-                        )) {
-                            Label(stem.title, systemImage: stem == .guitar ? "guitars" : "waveform")
-                                .font(.caption.weight(.semibold)).lineLimit(1)
-                        }
-                        .tint(stem.color)
-                        .padding(9)
-                        .background(stem.color.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
-                    }
-                }
-            }
-            Text("Mute or unmute separated audio tracks here without leaving the sheet music.")
-                .font(.caption2).foregroundStyle(Theme.tertiaryText)
-        }
-        .card()
-    }
-
-    // MARK: - Score
 
     private func rebuild() {
         guard let transcription = library.guitarTranscription, let song = library.currentSong else {
             document = nil
+            guitarPart.load(nil)
+            documentVersion += 1
             return
         }
         // Rebuilt whenever a score setting changes; this takes a few milliseconds.
-        document = ScoreBuilder.build(transcription, title: song.title, songDuration: library.duration)
+        let built = ScoreBuilder.build(transcription, title: song.title, songDuration: library.duration)
+        document = built
+        guitarPart.load(built)
+        documentVersion += 1
+        loopBar = nil
+        updateBar(for: library.currentTime)
     }
 
     private func messageView(_ text: String, systemImage: String) -> some View {
@@ -168,37 +164,192 @@ struct SheetMusicView: View {
         .padding(32)
     }
 
+    // MARK: - What you hear
+
+    private var bandStems: [InstrumentStem] { library.availableStems.filter { $0 != .guitar } }
+
+    private var soundCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            CardHeader(title: "What you hear", systemImage: "speaker.wave.2.fill", tint: InstrumentStem.guitar.color)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    InstrumentIcon(stem: .guitar, size: 13)
+                        .frame(width: 26, height: 26)
+                        .background(InstrumentStem.guitar.color.opacity(0.16), in: Circle())
+                    Text("Guitar")
+                        .font(.rounded(.subheadline, weight: .bold))
+                }
+                Picker("Guitar", selection: $guitarSound) {
+                    ForEach(GuitarSound.allCases) { sound in
+                        Text(sound.title).tag(sound)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text(guitarSound.explanation)
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !bandStems.isEmpty {
+                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Band")
+                        .font(.rounded(.subheadline, weight: .bold))
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                              spacing: 8) {
+                        ForEach(bandStems) { stem in bandToggle(stem) }
+                    }
+                }
+            }
+        }
+        .card()
+    }
+
+    private func bandToggle(_ stem: InstrumentStem) -> some View {
+        let isOn = !library.isStemMuted(stem)
+        return Button {
+            Haptics.selection()
+            library.setStemMuted(isOn, for: stem)
+        } label: {
+            HStack(spacing: 8) {
+                InstrumentIcon(stem: stem, size: 13, color: isOn ? stem.color : Theme.tertiaryText)
+                    .frame(width: 20)
+                Text(stem.title)
+                    .font(.rounded(.subheadline, weight: .semibold))
+                    .foregroundStyle(isOn ? Color.white : Theme.secondaryText)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: isOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(isOn ? stem.color : Theme.tertiaryText)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .background(stem.color.opacity(isOn ? 0.16 : 0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(stem.color.opacity(isOn ? 0.45 : 0.12), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(stem.title)
+        .accessibilityValue(isOn ? "On" : "Muted")
+    }
+
+    private func setUp() {
+        guard savedMutes == nil else { return }
+        savedMutes = library.mutedStems
+        savedSource = library.playbackSource
+        // The workspace works on the separated tracks, so the guitar can be swapped or muted.
+        library.setPlaybackSource(.mix)
+        // Lessons start focused on the guitar; the band is one tap away.
+        for stem in library.availableStems where stem != .guitar {
+            library.setStemMuted(true, for: stem)
+        }
+        applyGuitarSound()
+        if DemoContent.flag("screenshotSheetPlay") {
+            library.seek(to: 3)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { library.play() }
+        }
+    }
+
+    private func tearDown() {
+        guitarPart.stop()
+        if let savedMutes {
+            for stem in library.availableStems {
+                library.setStemMuted(savedMutes.contains(stem), for: stem)
+            }
+        }
+        if let savedSource { library.setPlaybackSource(savedSource) }
+    }
+
+    private func applyGuitarSound() {
+        guard library.availableStems.contains(.guitar) else { return }
+        library.setStemMuted(guitarSound != .original, for: .guitar)
+    }
+
+    // MARK: - Playback
+
+    /// Runs on every playback tick: follows the bar, loops it when asked, and keeps the
+    /// generated guitar part playing in time.
+    private func tick() {
+        let time = library.livePlaybackTime
+        updateBar(for: time)
+        var limit: Double?
+        if let loop = loopBar, bars.indices.contains(loop) {
+            let bar = bars[loop]
+            if library.isAnythingPlaying, time >= bar.end - 0.03, time < bar.end + 0.5 {
+                guitarPart.stop()
+                library.seek(to: bar.start)
+                return
+            }
+            if time < bar.start - 0.3 || time >= bar.end + 0.5 {
+                loopBar = barIndex   // moved somewhere else: loop the bar there instead
+            }
+            if let current = loopBar, bars.indices.contains(current) { limit = bars[current].end }
+        }
+        let playsTab = guitarSound == .tab && library.isAnythingPlaying
+        guitarPart.update(time: time, rate: Double(library.playbackRate),
+                          heardAt: playsTab ? library.hostTime(atSongTime: time) : nil,
+                          limit: limit)
+    }
+
+    private func updateBar(for time: Double) {
+        guard !bars.isEmpty else {
+            if barIndex != 0 { barIndex = 0 }
+            return
+        }
+        if bars.indices.contains(barIndex), time >= bars[barIndex].start, time < bars[barIndex].end { return }
+        var low = 0, high = bars.count - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if bars[middle].start <= time { low = middle } else { high = middle - 1 }
+        }
+        if barIndex != low { barIndex = low }
+    }
+
+    private func goToBar(previous: Bool) {
+        guard !bars.isEmpty else {
+            library.seek(to: library.currentTime + (previous ? -5 : 5))
+            return
+        }
+        let time = library.livePlaybackTime
+        var target = min(barIndex, bars.count - 1)
+        if previous {
+            // Like a music player: back to the start of this bar, or to the bar before when
+            // already at its start.
+            if time - bars[target].start < 0.75 { target = max(0, target - 1) }
+        } else {
+            target = min(bars.count - 1, target + 1)
+        }
+        guitarPart.stop()
+        barIndex = target
+        if loopBar != nil { loopBar = target }
+        library.seek(to: bars[target].start)
+    }
+
     // MARK: - Top bar
 
     private var topBar: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                CircleIconButton(systemImage: "xmark", size: 36, accessibilityLabel: "Close sheet music") { dismiss() }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(library.currentSong?.title ?? "Guitar practice")
-                        .font(.rounded(.headline, weight: .bold)).lineLimit(1)
-                    if let summary {
-                        Text(summary).font(.caption.weight(.semibold))
-                            .foregroundStyle(Theme.secondaryText).lineLimit(1)
-                    }
+        HStack(spacing: 12) {
+            CircleIconButton(systemImage: "xmark", size: 36, accessibilityLabel: "Close sheet music") { dismiss() }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(library.currentSong?.title ?? "Guitar practice")
+                    .font(.rounded(.headline, weight: .bold))
+                    .lineLimit(1)
+                if let summary {
+                    Text(summary)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
                 }
-                Spacer(minLength: 4)
-                settingsMenu
             }
-            HStack(spacing: 7) {
-                panelToggle("Score", icon: "music.note", isOn: $showScore)
-                panelToggle("Fretboard", icon: "guitars", isOn: $showFretboard)
-                panelToggle("Lesson", icon: "graduationcap", isOn: $showLesson)
-            }
+            Spacer(minLength: 4)
+            settingsMenu
         }
-        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
-    }
-
-    private func panelToggle(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            Label(title, systemImage: icon).font(.caption.weight(.semibold)).lineLimit(1)
-        }
-        .toggleStyle(.button).tint(Theme.accent).controlSize(.small)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
     }
 
     private var summary: String? {
@@ -297,9 +448,89 @@ struct SheetMusicView: View {
         .accessibilityLabel("Score settings")
     }
 
+    // MARK: - Transport
+
+    private var transport: some View {
+        VStack(spacing: 8) {
+            Slider(value: Binding(get: { library.currentTime },
+                                  set: { library.seek(to: $0) }),
+                   in: 0...max(library.duration, 1))
+                .tint(Theme.accent)
+                .accessibilityLabel("Song position")
+            HStack {
+                Text(TimeFormat.clock(library.currentTime))
+                Spacer()
+                if !bars.isEmpty {
+                    Text(loopBar != nil ? "Looping bar \(barIndex + 1) of \(bars.count)" : "Bar \(barIndex + 1) of \(bars.count)")
+                        .foregroundStyle(loopBar != nil ? Theme.accent : Theme.secondaryText)
+                }
+                Spacer()
+                Text("-" + TimeFormat.clock(max(0, library.duration - library.currentTime)))
+            }
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .foregroundStyle(Theme.secondaryText)
+
+            HStack(spacing: 0) {
+                loopButton
+                Spacer()
+                CircleIconButton(systemImage: "backward.fill", size: 46, accessibilityLabel: "Previous bar") {
+                    goToBar(previous: true)
+                }
+                Spacer()
+                Button {
+                    Haptics.tap()
+                    library.togglePlayback()
+                } label: {
+                    Image(systemName: library.isAnythingPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(.white)
+                        .offset(x: library.isAnythingPlaying ? 0 : 2)
+                        .frame(width: 62, height: 62)
+                        .background(Theme.accentGradient, in: Circle())
+                        .shadow(color: Theme.accent.opacity(0.45), radius: 12, y: 5)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(library.isAnythingPlaying ? "Pause" : "Play")
+                Spacer()
+                CircleIconButton(systemImage: "forward.fill", size: 46, accessibilityLabel: "Next bar") {
+                    goToBar(previous: false)
+                }
+                Spacer()
+                PlaybackSpeedButton(rate: $library.playbackRate, size: 44)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+        .background(Theme.backgroundBottom.opacity(0.85).ignoresSafeArea(edges: .bottom))
+    }
+
+    private var loopButton: some View {
+        let isOn = loopBar != nil
+        return Button {
+            Haptics.selection()
+            loopBar = isOn ? nil : min(barIndex, max(bars.count - 1, 0))
+        } label: {
+            Image(systemName: "repeat")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(isOn ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Color.white.opacity(0.09)),
+                            in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(bars.isEmpty)
+        .opacity(bars.isEmpty ? 0.4 : 1)
+        .accessibilityLabel("Loop this bar")
+        .accessibilityValue(isOn ? "On" : "Off")
+    }
+}
+
 // MARK: - Live guitar guidance
 
-/// Follows the detected guitar notes against the same playback clock as the song.
+/// Follows the written guitar notes against the song's playback clock and shows where to
+/// put your fingers.
 private struct LiveGuitarFretboardCard: View {
     @ObservedObject var library: AudioLibrary
     let document: ScoreDocument?
@@ -320,13 +551,16 @@ private struct LiveGuitarFretboardCard: View {
     }
 
     private static let stringNames = ["Low E", "A", "D", "G", "B", "High E"]
-    @State private var scoreNotes: [ScoreNote] = []
     private static let noteNames = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+    @State private var scoreNotes: [ScoreNote] = []
 
-    /// Use the exact string/fret assignment and written timing from the score document.
-    /// Tied notes are extended across beats and bar lines without creating a new attack.
+    /// Uses the exact string and fret from the score and its written timing. Tied notes carry
+    /// on across beats and bar lines.
     private func rebuildScoreNotes() {
-        guard let document else { scoreNotes = []; return }
+        guard let document else {
+            scoreNotes = []
+            return
+        }
         var events: [ScoreNote] = []
         for bar in document.bars {
             let beats = bar.beats.sorted { $0.time < $1.time }
@@ -357,56 +591,40 @@ private struct LiveGuitarFretboardCard: View {
     }
 
     private var nextNote: ScoreNote? {
-        scoreNotes.filter { $0.start > library.currentTime }.min { $0.start < $1.start }
+        scoreNotes.first { $0.start > library.currentTime }
     }
 
-    /// Keep the fretboard useful after the final written event as well. Re-running
-    /// detection can finish while playback is already beyond the last detected note;
-    /// in that case show the last score position instead of an empty fretboard.
+    /// After the last written note, keep showing it rather than an empty neck.
     private var shownNotes: [ScoreNote] {
-        if !currentNotes.isEmpty { return currentNotes }
+        let current = currentNotes
+        if !current.isEmpty { return current }
         if let nextNote { return [nextNote] }
         return scoreNotes.last.map { [$0] } ?? []
     }
 
-    private var positions: [Position] {
-        shownNotes.map { Position(midi: $0.midi, string: $0.string - 1, fret: $0.fret) }
-    }
-
     var body: some View {
+        let current = currentNotes
+        let positions = shownNotes.map { Position(midi: $0.midi, string: $0.string - 1, fret: $0.fret) }
         VStack(alignment: .leading, spacing: 12) {
-            CardHeader(title: "Live fretboard", systemImage: "guitars", tint: InstrumentStem.guitar.color) {
-                Text(currentNotes.isEmpty ? "UP NEXT" : "LIVE")
-                    .font(.system(size: 10, weight: .heavy, design: .rounded))
-                    .tracking(1)
-                    .foregroundStyle(currentNotes.isEmpty ? Theme.secondaryText : InstrumentStem.guitar.color)
+            CardHeader(title: current.isEmpty ? "Get ready" : "Play now", systemImage: "guitars",
+                       tint: InstrumentStem.guitar.color) {
+                if current.isEmpty, let nextNote {
+                    Text(String(format: "in %.1fs", max(0, nextNote.start - library.currentTime)))
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Theme.secondaryText)
+                }
             }
 
             if document == nil {
-                Label("Generate the guitar sheet music to see its exact finger positions here.", systemImage: "music.note")
+                Label("Find the guitar notes to see where to put your fingers.", systemImage: "music.note")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondaryText)
             } else if positions.isEmpty {
-                Label("No more written guitar notes at this point in the song.", systemImage: "checkmark.circle")
+                Label("No written guitar notes at this point in the song.", systemImage: "checkmark.circle")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondaryText)
             } else {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(currentNotes.isEmpty ? "Get ready" : "Play these notes")
-                        .font(.subheadline.weight(.bold))
-                    Spacer()
-                    if currentNotes.isEmpty, let nextNote {
-                        Text(String(format: "in %.1fs", max(0, nextNote.start - library.currentTime)))
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(Theme.secondaryText)
-                    } else {
-                        Text("\(currentNotes.count) active")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                }
-
-                LiveFretboardNeck(positions: positions, isUpcoming: currentNotes.isEmpty)
+                LiveFretboardNeck(positions: positions, isUpcoming: current.isEmpty)
                     .frame(height: 174)
 
                 VStack(alignment: .leading, spacing: 5) {
@@ -417,7 +635,7 @@ private struct LiveGuitarFretboardCard: View {
                                 .font(.caption.weight(.heavy))
                                 .foregroundStyle(Theme.accent)
                                 .frame(width: 30, alignment: .leading)
-                            Text("\(Self.stringNames[position.string]) string · \(position.fret == 0 ? "open" : "fret \(position.fret)")")
+                            Text("\(Self.stringNames[min(max(position.string, 0), 5)]) string · \(position.fret == 0 ? "open" : "fret \(position.fret)")")
                                 .font(.caption.weight(.semibold))
                             Spacer()
                             Text(Self.fingerHint(position.fret))
@@ -427,14 +645,9 @@ private struct LiveGuitarFretboardCard: View {
                     }
                 }
             }
-
-            Text("String and fret positions come directly from the generated sheet music.")
-                .font(.caption2)
-                .foregroundStyle(Theme.tertiaryText)
         }
         .card()
         .onAppear { rebuildScoreNotes() }
-        .onChange(of: document) { _ in rebuildScoreNotes() }
     }
 
     private static func noteName(_ midi: Int) -> String {
@@ -448,7 +661,7 @@ private struct LiveGuitarFretboardCard: View {
         case 2: return "Middle finger"
         case 3: return "Ring finger"
         case 4: return "Little finger"
-        default: return "Shift hand position"
+        default: return "Shift your hand up"
         }
     }
 }
@@ -462,8 +675,7 @@ private struct LiveFretboardNeck: View {
     private let right: CGFloat = 10
     private let top: CGFloat = 18
     private let bottom: CGFloat = 12
-    /// A standard guitar neck has up to 24 frets. Always draw the full range so
-    /// high-register notes remain visible instead of being placed off the right edge.
+    /// Always the full 24 frets, so high notes stay on the neck.
     private let fretCount = 24
 
     var body: some View {
@@ -471,7 +683,7 @@ private struct LiveFretboardNeck: View {
             let boardWidth = max(1, geometry.size.width - left - right)
             let boardHeight = max(1, geometry.size.height - top - bottom)
             ZStack(alignment: .topLeading) {
-                Canvas { context, size in
+                Canvas { context, _ in
                     let board = CGRect(x: left, y: top, width: boardWidth, height: boardHeight)
                     context.fill(Path(roundedRect: board, cornerRadius: 8),
                                  with: .color(Color(red: 0.25, green: 0.15, blue: 0.10)))
@@ -480,8 +692,8 @@ private struct LiveFretboardNeck: View {
                         var path = Path()
                         path.move(to: CGPoint(x: left, y: y))
                         path.addLine(to: CGPoint(x: left + boardWidth, y: y))
-                        context.stroke(path, with: .color(string < 3 ? Color(red: 0.88, green: 0.72, blue: 0.50) : Color(white: 0.82)),
-                                       lineWidth: string < 3 ? 2.2 : 1.4)
+                        context.stroke(path, with: .color(string < 3 ? Color(white: 0.82) : Color(red: 0.88, green: 0.72, blue: 0.50)),
+                                       lineWidth: string < 3 ? 1.4 : 2.2)
                     }
                     for fret in 0...fretCount {
                         let x = left + boardWidth * CGFloat(fret) / CGFloat(fretCount)
@@ -528,78 +740,15 @@ private struct LiveFretboardNeck: View {
                     Text("\(fret)")
                         .font(.system(size: 8, weight: .medium, design: .rounded))
                         .foregroundStyle(Theme.tertiaryText)
-                        .position(x: left + boardWidth * CGFloat(fret) / CGFloat(fretCount),
-                                  y: 7)
+                        .position(x: left + boardWidth * (CGFloat(fret) - 0.5) / CGFloat(fretCount), y: 7)
                 }
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Full 24-fret guitar neck with highlighted \(positions.count) \(isUpcoming ? "upcoming" : "current") note positions")
+        .accessibilityLabel("Guitar neck with \(positions.count) \(isUpcoming ? "upcoming" : "current") note positions")
     }
 
     private static func noteLetter(_ midi: Int) -> String {
         ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"][((midi % 12) + 12) % 12]
-    }
-}
-    // MARK: - Transport
-
-    private var transport: some View {
-        VStack(spacing: 10) {
-            Slider(value: Binding(get: { library.currentTime },
-                                  set: { library.seek(to: $0) }),
-                   in: 0...max(library.duration, 1))
-                .tint(Theme.accent)
-                .accessibilityLabel("Song position")
-            HStack(spacing: 14) {
-                Text(TimeFormat.clock(library.currentTime))
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(Theme.secondaryText)
-                    .frame(width: 44, alignment: .leading)
-                Spacer(minLength: 0)
-                CircleIconButton(systemImage: "gobackward.5", size: 42, accessibilityLabel: "Back 5 seconds") {
-                    library.seek(to: library.currentTime - 5)
-                }
-                Button {
-                    Haptics.tap()
-                    onTogglePlayback()
-                } label: {
-                    Image(systemName: library.isAnythingPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(.white)
-                        .offset(x: library.isAnythingPlaying ? 0 : 2)
-                        .frame(width: 60, height: 60)
-                        .background(Theme.accentGradient, in: Circle())
-                        .shadow(color: Theme.accent.opacity(0.45), radius: 12, y: 5)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(library.isAnythingPlaying ? "Pause" : "Play")
-                CircleIconButton(systemImage: "goforward.5", size: 42, accessibilityLabel: "Forward 5 seconds") {
-                    library.seek(to: library.currentTime + 5)
-                }
-                Spacer(minLength: 0)
-                speedMenu
-                    .frame(width: 44, alignment: .trailing)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
-        .background(Theme.backgroundBottom.opacity(0.85).ignoresSafeArea(edges: .bottom))
-    }
-
-    private var speedMenu: some View {
-        Menu {
-            Picker("Speed", selection: Binding(get: { library.playbackRate }, set: { library.playbackRate = $0 })) {
-                ForEach([Float(0.5), 0.6, 0.75, 0.9, 1.0], id: \.self) { rate in
-                    Text(String(format: "%g×", rate)).tag(rate)
-                }
-            }
-        } label: {
-            Text(String(format: "%g×", library.playbackRate))
-                .font(.rounded(.subheadline, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(Theme.accent)
-        }
-        .accessibilityLabel("Playback speed")
     }
 }

@@ -1,9 +1,15 @@
-import AVFoundation
 import SwiftUI
 
 /// Interactive guitar neck drawn like a chord chart: nut at the top, low E on the left.
-/// Tap a string at any fret to see the note, how to fret it, and hear it.
+/// Notes: tap a string at any fret to see the note, how to fret it, and hear it.
+/// Chords: put one finger per string to build a chord shape, see its name, and strum it.
 struct GuitarFretboardView: View {
+    private enum Mode: String, CaseIterable, Identifiable {
+        case notes, chords
+        var id: String { rawValue }
+        var title: String { self == .notes ? "Notes" : "Chords" }
+    }
+
     private struct Position: Equatable {
         let string: Int  // 0 = low E ... 5 = high e
         let fret: Int    // 0 = open
@@ -13,21 +19,35 @@ struct GuitarFretboardView: View {
     private static let stringNames = ["E", "A", "D", "G", "B", "e"]
     private static let fretCount = 12
 
+    @State private var mode: Mode = DemoContent.flag("screenshotChord") ? .chords : .notes
     @State private var selection = Position(string: 1, fret: 3)   // C on the A string
     @State private var showAllNotes = DemoContent.flag("screenshotAllNotes")
-    @State private var playsNotes = true
-    @State private var sustainMode = false
-    @State private var activeNotes: Set<Int> = []
-    @StateObject private var notePlayer = NotePlayer()
+    /// The chord shape: a fret for each string that is played (0 = open).
+    @State private var chord: [Int: Int] = DemoContent.flag("screenshotChord") ? [1: 3, 2: 2, 3: 0, 4: 1, 5: 0] : [:]
+    /// The sounding note on each string of the chord, to damp it when the finger is lifted.
+    @State private var chordVoices: [Int: Int] = [:]
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    noteCard
+                    HStack(spacing: 10) {
+                        Picker("Mode", selection: $mode) {
+                            ForEach(Mode.allCases) { option in Text(option.title).tag(option) }
+                        }
+                        .pickerStyle(.segmented)
+                        Toggle(isOn: $showAllNotes.animation(.easeOut(duration: 0.2))) {
+                            Label("All notes", systemImage: showAllNotes ? "eye.fill" : "eye")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .toggleStyle(.button)
+                        .tint(Theme.accent)
+                        .fixedSize()
+                        .accessibilityLabel("Show every note on the neck")
+                    }
+                    if mode == .notes { noteCard } else { chordCard }
                     neck
                         .card(padding: 14)
-                    optionsCard
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
@@ -38,11 +58,15 @@ struct GuitarFretboardView: View {
             .background(AppBackground())
             .navigationTitle("Fretboard")
             .navigationBarTitleDisplayMode(.inline)
-            .onDisappear { stopSustainedNotes() }
+            .onDisappear { NotePlayer.shared.stopAll() }
+            .onChange(of: mode) { _ in
+                NotePlayer.shared.stopAll()
+                chordVoices = [:]
+            }
         }
     }
 
-    // MARK: - Selected note
+    // MARK: - Notes mode
 
     private var selectedMIDI: Int { Self.openMIDI[selection.string] + selection.fret }
 
@@ -67,10 +91,6 @@ struct GuitarFretboardView: View {
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(String(format: "%@%d · %.1f Hz", Self.noteLetter(selectedMIDI), Self.octave(selectedMIDI),
-                            Self.frequency(selectedMIDI)))
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(Theme.tertiaryText)
             }
             Spacer(minLength: 0)
         }
@@ -79,7 +99,7 @@ struct GuitarFretboardView: View {
     }
 
     private var positionTitle: String {
-        let name = selection.string == 5 ? "high E" : (selection.string == 0 ? "low E" : Self.stringNames[selection.string])
+        let name = selection.string == 5 ? "High E" : (selection.string == 0 ? "Low E" : Self.stringNames[selection.string])
         return selection.fret == 0
             ? "Open \(name) string"
             : "\(name) string · \(Self.ordinal(selection.fret)) fret"
@@ -97,7 +117,91 @@ struct GuitarFretboardView: View {
         }
     }
 
+    // MARK: - Chords mode
+
+    private var chordMIDI: [Int] {
+        chord.sorted { $0.key < $1.key }.map { Self.openMIDI[$0.key] + $0.value }
+    }
+
+    private var chordCard: some View {
+        let notes = chordMIDI
+        let name = Self.chordName(notes)
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name ?? (notes.isEmpty ? "Build a chord" : "Your chord"))
+                    .font(.rounded(.title2, weight: .bold))
+                Text(notes.isEmpty
+                     ? "Tap a fret on each string you want to play. Tap the row above the nut for an open string."
+                     : notes.map { Self.noteLetter($0) }.joined(separator: " · "))
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // The shape as a chord chart writes it: a fret per string, × where a string isn't played.
+            HStack(spacing: 6) {
+                ForEach(0..<6, id: \.self) { string in
+                    VStack(spacing: 4) {
+                        Text(chord[string].map { "\($0)" } ?? "×")
+                            .font(.system(size: 18, weight: .heavy, design: .rounded))
+                            .foregroundStyle(chord[string] == nil ? Theme.tertiaryText : Color.white)
+                        Text(Self.stringNames[string])
+                            .font(.system(size: 11, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Theme.tertiaryText)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Color.white.opacity(chord[string] == nil ? 0.04 : 0.10),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(chordAccessibilityLabel)
+
+            HStack(spacing: 12) {
+                Button(action: clearChord) {
+                    Label("Clear", systemImage: "xmark")
+                }
+                .buttonStyle(GlassButtonStyle(compact: true))
+                .disabled(chord.isEmpty)
+                Button(action: strumChord) {
+                    Label("Strum", systemImage: "guitars.fill")
+                }
+                .buttonStyle(GradientButtonStyle(compact: true))
+                .disabled(chord.isEmpty)
+            }
+        }
+        .card()
+    }
+
+    private var chordAccessibilityLabel: String {
+        let strings = ["low E", "A", "D", "G", "B", "high E"]
+        let parts = (0..<6).map { string -> String in
+            guard let fret = chord[string] else { return "\(strings[string]) not played" }
+            return fret == 0 ? "\(strings[string]) open" : "\(strings[string]) fret \(fret)"
+        }
+        return "Chord shape: " + parts.joined(separator: ", ")
+    }
+
+    private func strumChord() {
+        Haptics.tap()
+        let notes = chord.sorted { $0.key < $1.key }.map { (midi: Self.openMIDI[$0.key] + $0.value, string: $0.key) }
+        NotePlayer.shared.strum(notes)
+        chordVoices = [:]
+    }
+
+    private func clearChord() {
+        Haptics.selection()
+        for id in chordVoices.values { NotePlayer.shared.release(id) }
+        chordVoices = [:]
+        withAnimation(.easeOut(duration: 0.15)) { chord = [:] }
+    }
+
     // MARK: - Neck
+
+    private func isHighlighted(_ position: Position) -> Bool {
+        mode == .notes ? position == selection : chord[position.string] == position.fret
+    }
 
     private var neck: some View {
         GeometryReader { geometry in
@@ -130,17 +234,15 @@ struct GuitarFretboardView: View {
                 ForEach(0..<6, id: \.self) { string in
                     ForEach(0...Self.fretCount, id: \.self) { fret in
                         let position = Position(string: string, fret: fret)
-                        let isSelected = position == selection
-                        let key = string * (Self.fretCount + 1) + fret
-                        let isSustained = activeNotes.contains(key)
-                        let isHighlighted = sustainMode ? isSustained : isSelected
+                        let highlighted = isHighlighted(position)
+                        let muted = mode == .chords && fret == 0 && chord[string] == nil
                         let midi = Self.openMIDI[string] + fret
                         let center = CGPoint(
                             x: labelWidth + stringSpacing * (CGFloat(string) + 0.5),
                             y: fret == 0 ? openRow / 2 : openRow + nut + row * (CGFloat(fret) - 0.5)
                         )
                         ZStack {
-                            if isHighlighted {
+                            if highlighted {
                                 Circle()
                                     .fill(Theme.accentGradient)
                                     .frame(width: 32, height: 32)
@@ -155,6 +257,10 @@ struct GuitarFretboardView: View {
                                 Text(Self.noteLetter(midi))
                                     .font(.system(size: 10, weight: .heavy, design: .rounded))
                                     .foregroundStyle(Color(red: 0.16, green: 0.10, blue: 0.08))
+                            } else if muted {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 12, weight: .heavy))
+                                    .foregroundStyle(Theme.tertiaryText)
                             } else if fret == 0 {
                                 Circle()
                                     .strokeBorder(Color.white.opacity(0.35), lineWidth: 1.5)
@@ -163,17 +269,17 @@ struct GuitarFretboardView: View {
                         }
                         .frame(width: stringSpacing, height: fret == 0 ? openRow : row)
                         .contentShape(Rectangle())
-                        .onTapGesture { select(position) }
+                        .onTapGesture { tap(position) }
                         .accessibilityElement()
                         .accessibilityLabel(fret == 0
                             ? "Open \(Self.stringNames[string]) string, \(Self.noteLetter(midi))"
                             : "\(Self.stringNames[string]) string, fret \(fret), \(Self.noteLetter(midi))")
-                        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                        .accessibilityAddTraits(highlighted ? [.isButton, .isSelected] : .isButton)
                         .position(center)
                     }
                 }
 
-                // String names under the open row.
+                // String names under the neck.
                 HStack(spacing: 0) {
                     ForEach(0..<6, id: \.self) { string in
                         Text(Self.stringNames[string])
@@ -236,67 +342,23 @@ struct GuitarFretboardView: View {
         }
     }
 
-    private func select(_ position: Position) {
+    private func tap(_ position: Position) {
         Haptics.selection()
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { selection = position }
-        let key = position.string * (Self.fretCount + 1) + position.fret
-        let frequency = Self.frequency(Self.openMIDI[position.string] + position.fret)
-        guard playsNotes else { return }
-        if sustainMode {
-            if activeNotes.contains(key) {
-                activeNotes.remove(key)
-                notePlayer.stop(key: key)
+        let midi = Self.openMIDI[position.string] + position.fret
+        switch mode {
+        case .notes:
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { selection = position }
+            NotePlayer.shared.pluck(midi: midi, string: position.string, velocity: 0.8)
+        case .chords:
+            if chord[position.string] == position.fret {
+                // Lifting the finger: the string stops ringing and leaves the chord.
+                if let id = chordVoices.removeValue(forKey: position.string) { NotePlayer.shared.release(id) }
+                withAnimation(.easeOut(duration: 0.15)) { chord[position.string] = nil }
             } else {
-                activeNotes.insert(key)
-                notePlayer.start(frequency: frequency, key: key)
-            }
-        } else {
-            notePlayer.play(frequency: frequency)
-        }
-    }
-
-    private func stopSustainedNotes() {
-        notePlayer.stopAll()
-        activeNotes.removeAll()
-    }
-
-    // MARK: - Options
-
-    private var optionsCard: some View {
-        VStack(spacing: 12) {
-            Toggle(isOn: $showAllNotes.animation(.easeOut(duration: 0.2))) {
-                Label("Show every note", systemImage: "character.textbox")
-            }
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-            Toggle(isOn: Binding(
-                get: { sustainMode },
-                set: { enabled in
-                    sustainMode = enabled
-                    stopSustainedNotes()
-                }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Label("Sustain notes", systemImage: "waveform")
-                    Text(sustainMode ? "Tap notes to turn them on or off and build a chord." : "Each tap plays a short plucked note.")
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                }
-            }
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-            Toggle(isOn: $playsNotes) {
-                Label("Play notes when tapped", systemImage: "speaker.wave.2.fill")
-            }
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-            HStack {
-                Label("Tuning", systemImage: "tuningfork")
-                Spacer()
-                Text("Standard · E A D G B E")
-                    .foregroundStyle(Theme.secondaryText)
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { chord[position.string] = position.fret }
+                chordVoices[position.string] = NotePlayer.shared.pluck(midi: midi, string: position.string, velocity: 0.75)
             }
         }
-        .font(.subheadline.weight(.semibold))
-        .tint(Theme.accent)
-        .card()
     }
 
     // MARK: - Music helpers
@@ -306,7 +368,6 @@ struct GuitarFretboardView: View {
     private static func noteLetter(_ midi: Int) -> String { names[((midi % 12) + 12) % 12] }
     private static func octave(_ midi: Int) -> Int { midi / 12 - 1 }
     private static func isNatural(_ midi: Int) -> Bool { !noteLetter(midi).contains("♯") }
-    private static func frequency(_ midi: Int) -> Double { 440 * pow(2, Double(midi - 69) / 12) }
 
     private static func ordinal(_ number: Int) -> String {
         let suffix: String
@@ -322,136 +383,30 @@ struct GuitarFretboardView: View {
         }
         return "\(number)\(suffix)"
     }
-}
 
-/// Polyphonic guitar-like tone generator for plucked notes and sustained chord practice.
-@MainActor
-final class NotePlayer: ObservableObject {
-    private let engine = AVAudioEngine()
-    private var format: AVAudioFormat?
-    private var sustainedPlayers: [Int: AVAudioPlayerNode] = [:]
-    private var pluckPlayer: AVAudioPlayerNode?
-    private var chordPlayers: [AVAudioPlayerNode] = []
-
-    init() {
-        let output = engine.mainMixerNode.outputFormat(forBus: 0)
-        guard output.sampleRate > 0,
-              let mono = AVAudioFormat(standardFormatWithSampleRate: output.sampleRate, channels: 1) else { return }
-        format = mono
-    }
-
-    func start(frequency: Double, key: Int) {
-        // Sustain mode loops a steady-state string resonance, not the pluck's
-        // attack and decay, so the note rings continuously until stopped.
-        guard let format, let buffer = Self.sustainedString(frequency: frequency, format: format) else { return }
-        do {
-            if !engine.isRunning { try engine.start() }
-            let player = AVAudioPlayerNode()
-            engine.attach(player)
-            engine.connect(player, to: engine.mainMixerNode, format: format)
-            sustainedPlayers[key] = player
-            player.scheduleBuffer(buffer, at: nil, options: [.loops])
-            player.play()
-        } catch { }
-    }
-
-    func stop(key: Int) {
-        guard let player = sustainedPlayers.removeValue(forKey: key) else { return }
-        player.stop()
-        engine.detach(player)
-    }
-
-    func stopAll() {
-        for player in sustainedPlayers.values { player.stop(); engine.detach(player) }
-        sustainedPlayers.removeAll()
-        pluckPlayer?.stop()
-        for player in chordPlayers { player.stop(); engine.detach(player) }
-        chordPlayers.removeAll()
-    }
-
-    /// Plays a detected chord with the fretboard's original Karplus-Strong pluck timbre.
-    func playChord(frequencies: [Double]) {
-        guard let format, !frequencies.isEmpty else { return }
-        do {
-            if !engine.isRunning { try engine.start() }
-            pluckPlayer?.stop()
-            for player in chordPlayers { player.stop(); engine.detach(player) }
-            chordPlayers.removeAll()
-            for frequency in frequencies {
-                guard let buffer = Self.pluck(frequency: frequency, format: format) else { continue }
-                let player = AVAudioPlayerNode()
-                engine.attach(player)
-                engine.connect(player, to: engine.mainMixerNode, format: format)
-                chordPlayers.append(player)
-                player.scheduleBuffer(buffer, at: nil)
-                player.play()
+    /// Names common chords (C, Am, G7, Dsus4, E5 ...) from their notes, preferring the lowest
+    /// note as the root and writing other bass notes as a slash chord (C/E). Nil when unsure.
+    static func chordName(_ midis: [Int]) -> String? {
+        guard midis.count >= 2, let lowest = midis.min() else { return nil }
+        let spelled = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
+        let classes = Set(midis.map { (($0 % 12) + 12) % 12 })
+        guard classes.count >= 2 else { return nil }
+        let bass = ((lowest % 12) + 12) % 12
+        let shapes: [(intervals: Set<Int>, suffix: String)] = [
+            ([0, 4, 7], ""), ([0, 3, 7], "m"), ([0, 7], "5"),
+            ([0, 4, 7, 10], "7"), ([0, 4, 10], "7"), ([0, 4, 7, 11], "maj7"),
+            ([0, 3, 7, 10], "m7"), ([0, 3, 10], "m7"), ([0, 2, 7], "sus2"), ([0, 5, 7], "sus4"),
+            ([0, 5, 7, 10], "7sus4"), ([0, 4, 7, 9], "6"), ([0, 3, 7, 9], "m6"), ([0, 2, 4, 7], "add9"),
+            ([0, 3, 6], "dim"), ([0, 3, 6, 9], "dim7"), ([0, 3, 6, 10], "m7♭5"), ([0, 4, 8], "aug")
+        ]
+        let roots = [bass] + classes.subtracting([bass]).sorted()
+        for root in roots {
+            let intervals = Set(classes.map { ($0 - root + 12) % 12 })
+            if let shape = shapes.first(where: { $0.intervals == intervals }) {
+                let name = spelled[root] + shape.suffix
+                return root == bass ? name : "\(name)/\(spelled[bass])"
             }
-        } catch { }
-    }
-
-    func play(frequency: Double) {
-        guard let format, let buffer = Self.pluck(frequency: frequency, format: format) else { return }
-        do {
-            if !engine.isRunning { try engine.start() }
-            if pluckPlayer == nil {
-                let player = AVAudioPlayerNode()
-                engine.attach(player)
-                engine.connect(player, to: engine.mainMixerNode, format: format)
-                pluckPlayer = player
-            }
-            pluckPlayer?.stop()
-            pluckPlayer?.scheduleBuffer(buffer, at: nil)
-            pluckPlayer?.play()
-        } catch {
-            // Sound is a nice-to-have; ignore audio session conflicts.
         }
-    }
-
-    /// Creates a steady-state Karplus-Strong string cycle without a repeated pluck attack.
-    private static func sustainedString(frequency: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
-        let sampleRate = format.sampleRate
-        guard frequency > 0 else { return nil }
-        let period = max(2, Int((sampleRate / frequency).rounded()))
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(period)),
-              let data = buffer.floatChannelData?[0] else { return nil }
-
-        var ring = (0..<period).map { _ in Float.random(in: -1...1) }
-        var index = 0
-        // Let the plucked-string model settle, then capture a single stable cycle.
-        for _ in 0..<(period * 120) {
-            let next = (index + 1) % period
-            ring[index] = 0.9998 * 0.5 * (ring[index] + ring[next])
-            index = next
-        }
-        for frame in 0..<period {
-            let next = (index + 1) % period
-            data[frame] = ring[index] * 0.42
-            ring[index] = 0.9998 * 0.5 * (ring[index] + ring[next])
-            index = next
-        }
-        buffer.frameLength = AVAudioFrameCount(period)
-        return buffer
-    }
-
-    /// Original Karplus-Strong plucked-string sound used by the fretboard before chord mode.
-    private static func pluck(frequency: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
-        let sampleRate = format.sampleRate
-        let frames = Int(sampleRate * 1.6)
-        guard frequency > 0,
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
-              let data = buffer.floatChannelData?[0] else { return nil }
-        buffer.frameLength = AVAudioFrameCount(frames)
-        let period = max(2, Int(sampleRate / frequency))
-        var ring = (0..<period).map { _ in Float.random(in: -1...1) }
-        var index = 0
-        for frame in 0..<frames {
-            let next = (index + 1) % period
-            let sample = ring[index]
-            ring[index] = 0.996 * 0.5 * (ring[index] + ring[next])
-            let fadeIn = min(1, Float(frame) / 40)
-            data[frame] = sample * 0.45 * fadeIn
-            index = next
-        }
-        return buffer
+        return nil
     }
 }

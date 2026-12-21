@@ -1,12 +1,6 @@
 import SwiftUI
 
-/// What the main play button plays.
-enum PlaybackSource: String, CaseIterable, Identifiable {
-    case fullSong, stems
-    var id: String { rawValue }
-    var title: String { self == .fullSong ? "Full song" : "Instrument mix" }
-}
-
+/// The song being practised: one player card, the guitar part, and the instrument tracks.
 struct PracticeView: View {
     @ObservedObject var library: AudioLibrary
     @ObservedObject var separator: DemucsSeparationService
@@ -17,18 +11,9 @@ struct PracticeView: View {
     let onImport: () -> Void
     let onImportStem: (InstrumentStem) -> Void
 
-    @State private var source: PlaybackSource = .fullSong
     @State private var waveform: [Float] = []
     @State private var soloStem: InstrumentStem?
     @State private var showingSheetMusic = false
-
-    @State private var metronome = MetronomeEngine()
-    @State private var bpm = 80
-    @State private var metronomeRunning = false
-    @State private var beat = -1
-    @State private var tapTimes: [Date] = []
-
-    private let speedPresets: [Float] = [0.5, 0.75, 1.0, 1.25]
 
     var body: some View {
         NavigationStack {
@@ -36,16 +21,19 @@ struct PracticeView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         if let song = library.currentSong {
-                            header(song)
-                            playerCard
-                            speedCard
-                            sheetMusicCard(proxy).id("sheetmusic")
-                            instrumentsCard.id("mixer")
-                            separationCard.id("separation")
-                            metronomeCard.id("metronome")
+                            playerCard(song)
+                            SheetMusicCard(
+                                library: library,
+                                transcriber: transcriber,
+                                sixStemSeparator: sixStemSeparator,
+                                isSplitting: separator.isBusy,
+                                onOpen: { showingSheetMusic = true },
+                                onError: { errorMessage = $0 }
+                            )
+                            .id("sheetmusic")
+                            instrumentsCard.id("instruments")
                         } else {
                             noSongCard
-                            metronomeCard.id("metronome")
                         }
                     }
                     .padding(.horizontal, 16)
@@ -72,47 +60,10 @@ struct PracticeView: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .fullScreenCover(isPresented: $showingSheetMusic) {
-            SheetMusicView(library: library, onTogglePlayback: togglePlayback)
+            SheetMusicView(library: library)
         }
         .task(id: library.currentSong?.id) { await refreshForCurrentSong() }
-        .onChange(of: library.availableStems) { stems in
-            soloStem = nil
-            if stems.isEmpty { source = .fullSong }
-            else if !library.isAnythingPlaying { source = .stems }
-        }
-        .onChange(of: source) { newSource in switchSource(to: newSource) }
-        .onChange(of: bpm) { newValue in metronome.bpm = newValue }
-        .onAppear {
-            metronome.bpm = bpm
-            metronome.onBeat = { beat = (beat + 1) % 4 }
-        }
-    }
-
-    // MARK: - Header
-
-    private func header(_ song: SongProject) -> some View {
-        HStack(spacing: 16) {
-            SongArtwork(title: song.title, size: 78)
-            VStack(alignment: .leading, spacing: 5) {
-                Eyebrow(text: library.isAnythingPlaying ? "Now playing" : "Now practicing")
-                Text(song.title)
-                    .font(.rounded(.title2, weight: .bold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                HStack(spacing: 6) {
-                    Image(systemName: "clock")
-                    Text(TimeFormat.clock(library.duration))
-                    if !library.availableStems.isEmpty {
-                        Text("·")
-                        Text("\(library.availableStems.count) tracks")
-                    }
-                }
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.secondaryText)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 6)
+        .onChange(of: library.availableStems) { _ in soloStem = nil }
     }
 
     // MARK: - Player
@@ -124,21 +75,27 @@ struct PracticeView: View {
         return min(1, max(0, library.currentTime / library.duration))
     }
 
-    private var playerCard: some View {
-        VStack(spacing: 16) {
-            if !library.availableStems.isEmpty {
-                Picker("Play", selection: $source) {
-                    ForEach(PlaybackSource.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
+    private func playerCard(_ song: SongProject) -> some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 14) {
+                SongArtwork(title: song.title, size: 58)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(song.title)
+                        .font(.rounded(.title3, weight: .bold))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                    Text(detailLine)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Theme.secondaryText)
                 }
-                .pickerStyle(.segmented)
+                Spacer(minLength: 0)
             }
+            .accessibilityElement(children: .combine)
 
             WaveformScrubber(samples: waveform, progress: progress) { fraction in
                 library.seek(to: fraction * library.duration)
             }
-            .frame(height: 70)
+            .frame(height: 64)
             .accessibilityElement()
             .accessibilityLabel("Song position")
             .accessibilityValue("\(TimeFormat.clock(library.currentTime)) of \(TimeFormat.clock(library.duration))")
@@ -153,7 +110,7 @@ struct PracticeView: View {
             .padding(.top, -6)
 
             HStack(spacing: 0) {
-                CircleIconButton(systemImage: "backward.end.fill", size: 40, accessibilityLabel: "Back to start") {
+                CircleIconButton(systemImage: "backward.end.fill", size: 44, accessibilityLabel: "Back to start") {
                     library.seek(to: 0)
                 }
                 Spacer()
@@ -161,12 +118,15 @@ struct PracticeView: View {
                     library.seek(to: library.currentTime - 5)
                 }
                 Spacer()
-                Button(action: togglePlayback) {
+                Button {
+                    Haptics.tap()
+                    library.togglePlayback()
+                } label: {
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 30, weight: .bold))
                         .foregroundStyle(.white)
                         .offset(x: isPlaying ? 0 : 2)
-                        .frame(width: 78, height: 78)
+                        .frame(width: 76, height: 76)
                         .background(Theme.accentGradient, in: Circle())
                         .shadow(color: Theme.accent.opacity(0.5), radius: 18, y: 8)
                 }
@@ -177,129 +137,61 @@ struct PracticeView: View {
                     library.seek(to: library.currentTime + 5)
                 }
                 Spacer()
-                CircleIconButton(systemImage: "stop.fill", size: 40, accessibilityLabel: "Stop") {
-                    library.stop()
-                }
+                PlaybackSpeedButton(rate: $library.playbackRate, size: 44)
             }
             .padding(.horizontal, 2)
         }
         .card(padding: 18)
     }
 
-    private func togglePlayback() {
-        Haptics.tap()
-        if source == .stems && !library.availableStems.isEmpty {
-            library.toggleStemMixPlayback()
-        } else {
-            library.playPause()
-        }
-    }
-
-    /// Hands playback over between the full song and the stem mix at the same position.
-    private func switchSource(to newSource: PlaybackSource) {
-        guard isPlaying else { return }
-        if newSource == .stems, library.isPlaying, !library.availableStems.isEmpty {
-            library.toggleStemMixPlayback()
-        } else if newSource == .fullSong, library.isStemMixPlaying {
-            library.playPause()
-        }
+    /// "3:24 · Your mix": the length, and which version plays when the song has tracks.
+    private var detailLine: String {
+        var parts = [TimeFormat.clock(library.duration)]
+        if !library.availableStems.isEmpty { parts.append(library.playbackSource.title) }
+        return parts.joined(separator: " · ")
     }
 
     private func refreshForCurrentSong() async {
         waveform = []
         soloStem = nil
-        source = library.availableStems.isEmpty ? .fullSong : .stems
         guard let url = library.currentSongURL else { return }
         let samples = await WaveformAnalyzer.envelope(of: url)
         withAnimation(.easeOut(duration: 0.35)) { waveform = samples }
     }
 
-    // MARK: - Sheet music
-
-    private func sheetMusicCard(_ proxy: ScrollViewProxy) -> some View {
-        SheetMusicCard(
-            library: library,
-            transcriber: transcriber,
-            isSeparating: separator.isBusy || sixStemSeparator.isBusy,
-            onOpen: { showingSheetMusic = true },
-            onShowSeparation: {
-                withAnimation { proxy.scrollTo("separation", anchor: .top) }
-            },
-            onError: { errorMessage = $0 }
-        )
-    }
-
-    // MARK: - Speed
-
-    private var speedCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            CardHeader(title: "Speed", systemImage: "speedometer") {
-                Text(String(format: "%.2f×", library.playbackRate))
-                    .font(.rounded(.headline, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.accent)
-            }
-            HStack(spacing: 8) {
-                ForEach(speedPresets, id: \.self) { value in
-                    Chip(title: speedLabel(value), isSelected: abs(library.playbackRate - value) < 0.001) {
-                        library.playbackRate = value
-                    }
-                }
-            }
-            Slider(value: Binding(get: { Double(library.playbackRate) },
-                                  set: { library.playbackRate = Float(($0 * 20).rounded() / 20) }),
-                   in: 0.5...1.5)
-                .tint(Theme.accent)
-                .accessibilityLabel("Playback speed")
-            Label("Pitch stays the same at every speed.", systemImage: "tuningfork")
-                .font(.caption)
-                .foregroundStyle(Theme.tertiaryText)
-        }
-        .card()
-    }
-
-    private func speedLabel(_ value: Float) -> String {
-        String(format: "%g×", value)
-    }
-
     // MARK: - Instruments
+
+    private var isSplitting: Bool { separator.isBusy || sixStemSeparator.isBusy }
 
     private var instrumentsCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             CardHeader(title: "Instruments", systemImage: "slider.horizontal.3", tint: Theme.violet) {
-                Menu {
-                    Section("Add your own track") {
-                        ForEach(InstrumentStem.allCases) { stem in
-                            Button(stem.title) { onImportStem(stem) }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(Theme.accent)
-                }
-                .accessibilityLabel("Add a track file")
+                instrumentsMenu
             }
 
+            separationStatus
+
             if library.availableStems.isEmpty {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "square.stack.3d.up.fill")
-                        .font(.system(size: 20))
-                        .foregroundStyle(Theme.tertiaryText)
-                    Text("No instrument tracks yet. Split the song with AI below, or add your own track files with +.")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                if !isSplitting { splitPrompt }
             } else {
+                Picker("Play", selection: Binding(get: { library.playbackSource },
+                                                  set: { library.setPlaybackSource($0) })) {
+                    ForEach(PlaybackSource.allCases) { source in
+                        Text(source.title).tag(source)
+                    }
+                }
+                .pickerStyle(.segmented)
+
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
                           spacing: 12) {
                     ForEach(library.availableStems) { stem in
                         StemTile(
                             stem: stem,
                             volume: Binding(get: { Double(library.stemVolume(for: stem)) },
-                                            set: { library.setStemVolume(Float($0), for: stem) }),
+                                            set: { value in
+                                                library.setStemVolume(Float(value), for: stem)
+                                                useMix()
+                                            }),
                             isMuted: library.isStemMuted(stem),
                             isSoloed: soloStem == stem,
                             onMute: { toggleMute(stem) },
@@ -307,52 +199,25 @@ struct PracticeView: View {
                         )
                     }
                 }
-                if source == .fullSong {
-                    Label("Switch to Instrument mix above to hear these levels.", systemImage: "info.circle")
+                .opacity(library.playbackSource == .original ? 0.7 : 1)
+
+                if library.playbackSource == .original {
+                    Label("Playing the original song. Change any track to hear your mix.", systemImage: "info.circle")
                         .font(.caption)
                         .foregroundStyle(Theme.tertiaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .card()
     }
 
-    private func toggleMute(_ stem: InstrumentStem) {
-        Haptics.selection()
-        soloStem = nil
-        library.setStemMuted(!library.isStemMuted(stem), for: stem)
-    }
-
-    private func toggleSolo(_ stem: InstrumentStem) {
-        Haptics.selection()
-        if soloStem == stem {
-            soloStem = nil
-            for other in library.availableStems { library.setStemMuted(false, for: other) }
-        } else {
-            soloStem = stem
-            for other in library.availableStems { library.setStemMuted(other != stem, for: other) }
-        }
-    }
-
-    // MARK: - AI separation
-
-    private var separationCard: some View {
+    private var splitPrompt: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: "wand.and.stars")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Split with AI")
-                        .font(.rounded(.headline, weight: .bold))
-                    Text("Runs privately on this iPhone")
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                }
-            }
-
+            Text("Split the song into vocals, drums, bass and everything else, then mute, solo or turn down each part. It runs privately on this iPhone.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 ForEach([InstrumentStem.vocals, .drums, .bass, .other]) { stem in
                     VStack(spacing: 6) {
@@ -367,38 +232,46 @@ struct PracticeView: View {
                     .background(stem.color.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
-
-            Button {
-                Task {
-                    do { try await library.separateCurrentSong(using: separator) }
-                    catch { errorMessage = error.localizedDescription }
-                }
-            } label: {
-                Label(separator.isBusy ? "Separating…" : (library.availableStems.isEmpty ? "Split into 4 tracks" : "Split again"),
-                      systemImage: separator.isBusy ? "hourglass" : "sparkles")
+            .accessibilityHidden(true)
+            Button(action: split) {
+                Label("Split into instruments", systemImage: "wand.and.stars")
             }
             .buttonStyle(GradientButtonStyle())
-            .disabled(separator.isBusy || sixStemSeparator.isBusy)
-
-            if separator.isBusy {
-                progressRow(value: separator.progress, status: separator.status)
-            } else if separator.progress >= 1 {
-                Label(separator.status, systemImage: "checkmark.circle.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.green)
-            }
-
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-
-            sixStemSection
         }
-        .card()
     }
 
-    @ViewBuilder private var sixStemSection: some View {
+    private var instrumentsMenu: some View {
+        Menu {
+            Button(action: split) {
+                Label(library.availableStems.isEmpty ? "Split into instruments" : "Split again", systemImage: "wand.and.stars")
+            }
+            .disabled(isSplitting)
+            Button(action: isolateGuitar) {
+                Label("Isolate the guitar (beta)", systemImage: "guitars")
+            }
+            .disabled(isSplitting)
+            Menu {
+                ForEach(InstrumentStem.allCases) { stem in
+                    Button(stem.title) { onImportStem(stem) }
+                }
+            } label: {
+                Label("Add your own track", systemImage: "square.and.arrow.down")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle.fill")
+                .font(.system(size: 24, weight: .semibold))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Theme.accent)
+        }
+        .accessibilityLabel("Track options")
+    }
+
+    /// Progress of a running split. Guitar isolation started for the sheet music shows its
+    /// progress on the sheet music card instead.
+    @ViewBuilder private var separationStatus: some View {
         if let report = sixStemSeparator.interruptedRunReport {
             VStack(alignment: .leading, spacing: 8) {
-                Label("The last guitar extraction didn't finish", systemImage: "exclamationmark.triangle.fill")
+                Label("The last guitar isolation didn't finish", systemImage: "exclamationmark.triangle.fill")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.accent)
                 Text(report)
@@ -418,181 +291,57 @@ struct PracticeView: View {
             .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
 
-        HStack(alignment: .top, spacing: 12) {
-            InstrumentIcon(stem: .guitar, size: 17)
-                .frame(width: 36, height: 36)
-                .background(InstrumentStem.guitar.color.opacity(0.15), in: Circle())
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text("Isolate guitar")
-                        .font(.rounded(.subheadline, weight: .bold))
-                    Badge(text: "Beta", color: InstrumentStem.guitar.color)
-                }
-                Text("A larger six-instrument model that pulls out a dedicated guitar track. Takes a few minutes.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-
-        Button {
-            Task {
-                do { try await library.separateCurrentSong(using: sixStemSeparator) }
-                catch is CancellationError { /* Stopped by the user or by leaving the app. */ }
-                catch { errorMessage = error.localizedDescription }
-            }
-        } label: {
-            Label {
-                Text(sixStemSeparator.isBusy ? "Isolating guitar…" : "Isolate guitar track")
-            } icon: {
-                if sixStemSeparator.isBusy {
-                    Image(systemName: "hourglass")
-                } else {
-                    PickShape().frame(width: 14, height: 16)
-                }
-            }
-        }
-        .buttonStyle(GlassButtonStyle())
-        .disabled(sixStemSeparator.isBusy || separator.isBusy)
-
-        if sixStemSeparator.isBusy {
-            progressRow(value: sixStemSeparator.progress, status: sixStemSeparator.status) {
+        if separator.isBusy {
+            ProgressRow(title: "Splitting into instruments", value: separator.progress, status: separator.status)
+        } else if sixStemSeparator.isBusy && library.guitarTranscription != nil {
+            ProgressRow(title: "Isolating the guitar", value: sixStemSeparator.progress, status: sixStemSeparator.status) {
                 Button("Stop", role: .destructive) { sixStemSeparator.cancel() }
                     .font(.caption.weight(.bold))
             }
-            Label("Keep Music Practice open — the screen stays on until it finishes.", systemImage: "iphone")
-                .font(.caption2)
-                .foregroundStyle(Theme.tertiaryText)
-        } else if sixStemSeparator.progress >= 1 || sixStemSeparator.status.hasPrefix("Six-stem run") {
-            Text(sixStemSeparator.status)
+        } else if !separator.isBusy, separator.progress >= 1, !separator.status.isEmpty {
+            Label(separator.status, systemImage: "checkmark.circle.fill")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(sixStemSeparator.progress >= 1 ? Color.green : Theme.secondaryText)
+                .foregroundStyle(.green)
         }
     }
 
-    private func progressRow(value: Double, status: String) -> some View {
-        progressRow(value: value, status: status) { EmptyView() }
-    }
-
-    private func progressRow<Accessory: View>(value: Double, status: String,
-                                              @ViewBuilder accessory: () -> Accessory) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ProgressView(value: min(max(value, 0), 1))
-                .tint(Theme.accent)
-            HStack(alignment: .firstTextBaseline) {
-                Text(status)
-                    .font(.caption)
-                    .foregroundStyle(Theme.secondaryText)
-                    .lineLimit(2)
-                Spacer()
-                Text("\(Int(min(max(value, 0), 1) * 100))%")
-                    .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(Theme.accent)
-                accessory()
-            }
+    private func split() {
+        Task {
+            do { try await library.separateCurrentSong(using: separator) }
+            catch { errorMessage = error.localizedDescription }
         }
     }
 
-    // MARK: - Metronome
-
-    private var metronomeCard: some View {
-        VStack(spacing: 16) {
-            CardHeader(title: "Metronome", systemImage: "metronome.fill", tint: Color(red: 0.30, green: 0.80, blue: 1.0)) {
-                Text(tempoName(bpm))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.secondaryText)
-            }
-
-            HStack {
-                CircleIconButton(systemImage: "minus", size: 48, accessibilityLabel: "Slower") {
-                    bpm = max(30, bpm - 1)
-                }
-                Spacer()
-                VStack(spacing: 0) {
-                    Text("\(bpm)")
-                        .font(.system(size: 56, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .animation(.easeOut(duration: 0.2), value: bpm)
-                    Text("BPM")
-                        .font(.system(size: 12, weight: .heavy, design: .rounded))
-                        .tracking(2)
-                        .foregroundStyle(Theme.tertiaryText)
-                }
-                Spacer()
-                CircleIconButton(systemImage: "plus", size: 48, accessibilityLabel: "Faster") {
-                    bpm = min(240, bpm + 1)
-                }
-            }
-
-            HStack(spacing: 14) {
-                ForEach(0..<4, id: \.self) { index in
-                    Circle()
-                        .fill(metronomeRunning && beat == index
-                              ? AnyShapeStyle(Theme.accentGradient)
-                              : AnyShapeStyle(Color.white.opacity(0.12)))
-                        .frame(width: index == 0 ? 16 : 12, height: index == 0 ? 16 : 12)
-                        .scaleEffect(metronomeRunning && beat == index ? 1.25 : 1)
-                        .animation(.easeOut(duration: 0.12), value: beat)
-                }
-            }
-            .frame(height: 20)
-            .accessibilityHidden(true)
-
-            Slider(value: Binding(get: { Double(bpm) }, set: { bpm = Int($0) }), in: 30...240, step: 1)
-                .tint(Theme.accent)
-                .accessibilityLabel("Tempo")
-
-            HStack(spacing: 12) {
-                Button(action: tapTempo) {
-                    Label("Tap tempo", systemImage: "hand.tap.fill")
-                }
-                .buttonStyle(GlassButtonStyle(compact: true))
-
-                Button(action: toggleMetronome) {
-                    Label(metronomeRunning ? "Stop" : "Start",
-                          systemImage: metronomeRunning ? "stop.fill" : "play.fill")
-                }
-                .buttonStyle(GradientButtonStyle(compact: true))
-            }
+    private func isolateGuitar() {
+        Task {
+            do { try await library.separateCurrentSong(using: sixStemSeparator) }
+            catch is CancellationError { /* Stopped by the user or by leaving the app. */ }
+            catch { errorMessage = error.localizedDescription }
         }
-        .card()
     }
 
-    private func toggleMetronome() {
-        Haptics.tap()
-        if metronomeRunning {
-            metronome.stop()
-            beat = -1
+    /// Changing a track means the user wants to hear the mix.
+    private func useMix() {
+        if library.playbackSource != .mix { library.setPlaybackSource(.mix) }
+    }
+
+    private func toggleMute(_ stem: InstrumentStem) {
+        Haptics.selection()
+        soloStem = nil
+        library.setStemMuted(!library.isStemMuted(stem), for: stem)
+        useMix()
+    }
+
+    private func toggleSolo(_ stem: InstrumentStem) {
+        Haptics.selection()
+        if soloStem == stem {
+            soloStem = nil
+            for other in library.availableStems { library.setStemMuted(false, for: other) }
         } else {
-            metronome.bpm = bpm
-            beat = -1
-            metronome.start()
+            soloStem = stem
+            for other in library.availableStems { library.setStemMuted(other != stem, for: other) }
         }
-        metronomeRunning = metronome.isRunning
-    }
-
-    private func tapTempo() {
-        Haptics.tap()
-        let now = Date()
-        tapTimes = Array((tapTimes + [now]).filter { now.timeIntervalSince($0) < 3 }.suffix(6))
-        guard tapTimes.count >= 2 else { return }
-        let intervals = zip(tapTimes.dropFirst(), tapTimes).map { $0.timeIntervalSince($1) }
-        let average = intervals.reduce(0, +) / Double(intervals.count)
-        guard average > 0 else { return }
-        bpm = min(240, max(30, Int((60 / average).rounded())))
-    }
-
-    private func tempoName(_ bpm: Int) -> String {
-        switch bpm {
-        case ..<60: return "Largo · very slow"
-        case ..<76: return "Adagio · slow"
-        case ..<108: return "Andante · walking"
-        case ..<120: return "Moderato · medium"
-        case ..<156: return "Allegro · fast"
-        case ..<200: return "Presto · very fast"
-        default: return "Prestissimo"
-        }
+        useMix()
     }
 
     // MARK: - No song
@@ -613,7 +362,7 @@ struct PracticeView: View {
             VStack(spacing: 8) {
                 Text("Pick a song to practice")
                     .font(.rounded(.title2, weight: .bold))
-                Text("Choose one from your library or import a new song. You can still use the metronome below.")
+                Text("Choose one from your library or import a new song.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondaryText)
                     .multilineTextAlignment(.center)
@@ -635,11 +384,48 @@ struct PracticeView: View {
         .frame(maxWidth: .infinity)
         .card(padding: 22)
     }
-
-
 }
 
 // MARK: - Components
+
+/// A progress bar with what is happening under it, and an optional button (such as Stop).
+struct ProgressRow<Accessory: View>: View {
+    let title: String
+    let value: Double
+    let status: String
+    @ViewBuilder var accessory: () -> Accessory
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("\(Int(min(max(value, 0), 1) * 100))%")
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(Theme.accent)
+                accessory()
+            }
+            ProgressView(value: min(max(value, 0), 1))
+                .tint(Theme.accent)
+            if !status.isEmpty {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(2)
+            }
+        }
+    }
+}
+
+extension ProgressRow where Accessory == EmptyView {
+    init(title: String, value: Double, status: String) {
+        self.title = title
+        self.value = value
+        self.status = status
+        self.accessory = { EmptyView() }
+    }
+}
 
 /// One instrument in the mixer: level, mute and solo.
 struct StemTile: View {
@@ -697,7 +483,7 @@ struct StemTile: View {
             Text(letter)
                 .font(.system(size: 12, weight: .heavy, design: .rounded))
                 .foregroundStyle(active ? Color.black : Theme.secondaryText)
-                .frame(width: 28, height: 24)
+                .frame(width: 32, height: 26)
                 .background(active ? AnyShapeStyle(color) : AnyShapeStyle(Color.white.opacity(0.08)),
                             in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }

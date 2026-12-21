@@ -94,19 +94,22 @@ jobs:
           }
           shoot 01-library -screenshotTab library
           shoot 02-practice -screenshotTab practice
-          shoot 03-practice-mixer -screenshotTab practice -screenshotScroll mixer
-          shoot 04-practice-separation -screenshotTab practice -screenshotScroll separation
+          shoot 03-practice-sheet-music -screenshotTab practice -screenshotScroll sheetmusic
+          shoot 04-practice-instruments -screenshotTab practice -screenshotScroll instruments
           shoot 05-fretboard -screenshotTab guitar
-          shoot 06-fretboard-all-notes -screenshotTab guitar -screenshotAllNotes YES
-          shoot 07-discover -screenshotTab spotify
-          shoot 08-library-empty -screenshotTab library -screenshotEmpty YES
-          shoot 09-practice-empty -screenshotTab practice -screenshotEmpty YES
-          shoot 10-sheet-music-card -screenshotTab practice -screenshotScroll sheetmusic
-          shoot 11-sheet-music-both -screenshotTab practice -screenshotSheet YES -sheetMusicLayout both
-          shoot 12-sheet-music-tab -screenshotTab practice -screenshotSheet YES -sheetMusicLayout tab
-          shoot 13-sheet-music-playing -screenshotTab practice -screenshotSheet YES -screenshotSheetPlay YES -sheetMusicLayout notation
+          shoot 06-fretboard-chord -screenshotTab guitar -screenshotChord YES
+          shoot 07-fretboard-all-notes -screenshotTab guitar -screenshotAllNotes YES
+          shoot 08-metronome -screenshotTab metronome
+          shoot 09-library-empty -screenshotTab library -screenshotEmpty YES
+          shoot 10-practice-empty -screenshotTab practice -screenshotEmpty YES
+          shoot 11-settings -screenshotTab library -screenshotSettings YES
+          shoot 12-find-with-spotify -screenshotTab library -screenshotDiscover YES
+          shoot 13-sheet-music-both -screenshotTab practice -screenshotSheet YES -sheetMusicLayout both
+          shoot 14-sheet-music-tab -screenshotTab practice -screenshotSheet YES -sheetMusicLayout tab
+          shoot 15-sheet-music-playing -screenshotTab practice -screenshotSheet YES -screenshotSheetPlay YES -sheetMusicLayout notation
+          shoot 16-sheet-music-what-you-hear -screenshotTab practice -screenshotSheet YES -screenshotSound YES -sheetMusicLayout tab
           # Runs the real note detection (Basic Pitch through ONNX Runtime) on the demo guitar track.
-          WAIT=360 shoot 14-sheet-music-detected -screenshotTab practice -screenshotScroll sheetmusic -screenshotDetect YES
+          WAIT=360 shoot 17-sheet-music-detected -screenshotTab practice -screenshotScroll sheetmusic -screenshotDetect YES
           DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)
           for notes in "$DATA"/Documents/Songs/*-guitar-notes.json; do
             [ -f "$notes" ] || { echo "warning: note detection saved no notes"; continue; }
