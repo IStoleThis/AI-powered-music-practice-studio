@@ -30,7 +30,7 @@ jobs:
           tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/python-support"
           FRAMEWORK="$(find "$RUNNER_TEMP/python-support" -type d -name Python.xcframework -print -quit)"
           test -n "$FRAMEWORK"
-          for root in "$PWD" "$PWD/../before"; do
+          for root in "$PWD"; do
             cp -R "$FRAMEWORK" "$root/MusicPracticeApp/Python.xcframework"
             python3 measure/measure_flags.py "$root"
           done
@@ -66,7 +66,6 @@ jobs:
             test -d "$2/Build/Products/Release-iphonesimulator/MusicPracticeApp.app"
           }
           build "$PWD" "$RUNNER_TEMP/after"
-          build "$PWD/../before" "$RUNNER_TEMP/before"
 
       - name: Measure
         run: |
@@ -74,14 +73,14 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl ui "$UDID" appearance dark
           sleep 60   # let the freshly booted simulator settle
-          for label in before after; do
+          export ONLY_PLAYING=1
+          for label in after; do
             python3 measure/measure_cpu.py "$UDID" "$label" "$RUNNER_TEMP/$label/Build/Products/Release-iphonesimulator/MusicPracticeApp.app"
           done
           python3 - <<'PY'
           import json
-          before, after = (json.load(open(f"cpu-{x}.json")) for x in ("before", "after"))
-          print(f"{'':38}{'before':>9}{'after':>9}")
-          for name in before:
-              if name in after:
-                  print(f"{name:38}{before[name]['app + score']:>8.1f}%{after[name]['app + score']:>8.1f}%")
+          after = json.load(open("cpu-after.json"))
+          print(f"{'':34}{'app + score':>12}{'app':>8}{'drawing':>10}")
+          for name, r in after.items():
+              print(f"{name:34}{r['app + score']:>11.1f}%{r['app']:>7.1f}%{r['drawing']:>9.1f}%")
           PY

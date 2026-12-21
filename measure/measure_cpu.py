@@ -42,6 +42,13 @@ SCENARIOS = {
                           "-sheetMusicLayout", "tab"], True),
 }
 
+SHEET = SCENARIOS["Playing with sheet music"][0]
+SCENARIOS["Sheet music, stepping cursor"] = (SHEET + ["-measureCalm", "YES"], True)
+SCENARIOS["Sheet music, original guitar"] = (SHEET + ["-practiceGuitarSound", "original"], True)
+SCENARIOS["Lesson, stepping cursor"] = (SCENARIOS["Playing a lesson"][0] + ["-measureCalm", "YES"], True)
+if os.environ.get("ONLY_PLAYING"):
+    SCENARIOS = {name: value for name, value in SCENARIOS.items() if value[1]}
+
 sh("xcrun", "simctl", "install", UDID, APP)
 data = sh("xcrun", "simctl", "get_app_container", UDID, BUNDLE, "data").strip()
 state = f"{data}/Documents/measure-state.txt"
@@ -90,6 +97,7 @@ for name, (arguments, plays) in SCENARIOS.items():
         print(f"[{LABEL}] {name} run {len(runs)}: " + ", ".join(f"{k} {v:.1f}" for k, v in used.items()) + f"  ({end_state})", flush=True)
     if runs:
         results[name] = {k: statistics.median(r[k] for r in runs) for k in runs[0]}
+        results[name]["drawing"] = statistics.median(r["drawing"] for r in runs)
         results[name]["app + score"] = statistics.median(r["app"] + r["score page"] + r["web graphics"] for r in runs)
 sh("xcrun", "simctl", "terminate", UDID, BUNDLE, check=False)
 json.dump(results, open(f"cpu-{LABEL}.json", "w"), indent=1)

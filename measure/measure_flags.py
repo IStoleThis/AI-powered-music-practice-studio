@@ -49,4 +49,8 @@ enum MeasureLog {
     }
 }
 """)
+import os
+if os.path.exists(f"{root}/MusicPracticeApp/App/PowerState.swift"):
+    edit("MusicPracticeApp/App/PowerState.swift", "let wanted = isHot || ProcessInfo.processInfo.isLowPowerModeEnabled",
+         "let wanted = isHot || ProcessInfo.processInfo.isLowPowerModeEnabled || DemoContent.flag(\"measureCalm\")")
 print("flags added to", root)
