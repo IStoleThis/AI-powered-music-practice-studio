@@ -196,7 +196,8 @@ struct SheetMusicCard: View {
             do {
                 if library.guitarStemURL == nil {
                     try await library.separateCurrentSong(using: sixStemSeparator)
-                    try await library.splitGuitarParts(using: guitarSplitter)
+                    // If this fails or is stopped, the notes come from the whole guitar track.
+                    _ = try? await library.splitGuitarParts(using: guitarSplitter)
                 }
                 try await library.transcribeGuitar(using: transcriber)
                 Haptics.success()

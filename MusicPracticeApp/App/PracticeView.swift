@@ -179,7 +179,7 @@ struct PracticeView: View {
             if library.availableStems.isEmpty {
                 if !isSplitting { splitPrompt }
             } else {
-                if library.canLookForGuitarParts && !isSplitting && !guitarSplitter.isBusy {
+                if library.canLookForGuitarParts && !isSplitting && !sixStemSeparator.isBusy && !guitarSplitter.isBusy {
                     guitarPartsPrompt
                 }
                 Picker("Play", selection: Binding(get: { library.playbackSource },
@@ -293,12 +293,12 @@ struct PracticeView: View {
                 Button { library.mergeGuitarParts() } label: {
                     Label("Put the guitars back together", systemImage: "arrow.triangle.merge")
                 }
-                .disabled(isSplitting || guitarSplitter.isBusy)
+                .disabled(isSplitting || sixStemSeparator.isBusy || guitarSplitter.isBusy)
             } else if library.stemURL(for: .guitar) != nil {
                 Button { findGuitars() } label: {
                     Label("Find each guitar", systemImage: "arrow.left.and.right")
                 }
-                .disabled(isSplitting || guitarSplitter.isBusy)
+                .disabled(isSplitting || sixStemSeparator.isBusy || guitarSplitter.isBusy)
             }
             Menu {
                 ForEach(InstrumentStem.importable) { stem in
