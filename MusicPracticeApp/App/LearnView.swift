@@ -284,7 +284,7 @@ struct LearnView: View {
                     .buttonStyle(GradientButtonStyle(compact: true))
                     Button {
                         Haptics.selection()
-                        withAnimation(.easeInOut(duration: 0.2)) { store.generateRiff() }
+                        withAnimation(.easeInOut(duration: 0.2)) { _ = store.generateRiff() }
                     } label: {
                         Label("Another", systemImage: "arrow.clockwise")
                     }
@@ -293,7 +293,7 @@ struct LearnView: View {
             } else {
                 Button {
                     Haptics.selection()
-                    withAnimation(.easeInOut(duration: 0.2)) { store.generateRiff() }
+                    withAnimation(.easeInOut(duration: 0.2)) { _ = store.generateRiff() }
                 } label: {
                     Label("Make a riff", systemImage: "wand.and.stars")
                 }
