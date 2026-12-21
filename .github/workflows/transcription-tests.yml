@@ -1,8 +1,10 @@
 name: Transcription tests
 
-# Unit tests for the note, beat, key and score code in MusicPracticeApp/Transcription and the
-# guitar synth in MusicPracticeApp/Synth. That code is plain Swift (no iOS frameworks), so it
-# builds and tests on Linux with Package.swift.
+# Unit tests for the note, beat, key and score code in MusicPracticeApp/Transcription, the
+# guitar synth in MusicPracticeApp/Synth and the guitar splitter in MusicPracticeApp/Separation.
+# That code is plain Swift (no iOS frameworks), so it builds and tests on Linux with
+# Package.swift. The tests run an optimized build, as the app does: the splitter and synth tests
+# process whole minutes of audio.
 on:
   workflow_dispatch:
   pull_request:
@@ -11,7 +13,9 @@ on:
     paths:
       - "MusicPracticeApp/Transcription/**"
       - "MusicPracticeApp/Synth/**"
+      - "MusicPracticeApp/Separation/**"
       - "SynthTests/**"
+      - "SeparationTests/**"
       - "TranscriptionTests/**"
       - "Package.swift"
       - ".github/workflows/transcription-tests.yml"
@@ -22,7 +26,9 @@ on:
     paths:
       - "MusicPracticeApp/Transcription/**"
       - "MusicPracticeApp/Synth/**"
+      - "MusicPracticeApp/Separation/**"
       - "SynthTests/**"
+      - "SeparationTests/**"
       - "TranscriptionTests/**"
       - "Package.swift"
       - ".github/workflows/transcription-tests.yml"
@@ -39,4 +45,4 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: Run tests
-        run: swift test
+        run: swift test -c release -Xswiftc -enable-testing
