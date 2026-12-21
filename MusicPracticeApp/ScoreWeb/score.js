@@ -12,7 +12,11 @@
  *   ScoreBridge.load(doc, {view, zoom})    draw a score
  *   ScoreBridge.setView('both'|'notation'|'tab')
  *   ScoreBridge.setZoom(number)            1 = default size for the screen width
- *   ScoreBridge.sync({time, playing, rate}) playback clock, sent on every change and twice a second
+ *   ScoreBridge.sync({time, playing, rate, at})
+ *                                          playback clock, sent on every change and every few
+ *                                          seconds; `at` (ms since 1970) is when `time` is heard
+ *   ScoreBridge.setCalm(true)              cursor steps from note to note instead of gliding, so
+ *                                          the screen is only redrawn when a note changes
  * Page -> app (window.webkit.messageHandlers.score):
  *   {type: 'ready'} {type: 'rendered'} {type: 'seek', time} {type: 'error', message}
  */
@@ -50,10 +54,17 @@
         playing: false,
         rate: 1,
         anchorTime: 0,     // song time in seconds at anchorStamp
-        anchorStamp: 0,    // performance.now() when anchorTime was true
-        frame: 0,
-        lastPushed: NaN
+        anchorStamp: 0,    // performance.now() when anchorTime is heard; may be a moment ahead
+        moments: [],       // when each written beat starts: {time, tick}, plus the end of the score
+        moment: NaN,       // index of the one alphaTab was last told about
+        retries: 0,
+        timer: 0,
+        calm: false
     };
+
+    // alphaTab shows a new position two screen refreshes after hearing about it, so it hears about
+    // each beat this much early (in seconds) and the note lights up as it sounds.
+    var LEAD = 0.03;
 
     function post(message) {
         var handlers = window.webkit && window.webkit.messageHandlers;
@@ -134,7 +145,22 @@
 
         score.finish(settings);
         score.applyFlatSyncPoints(syncPoints(doc));
+        state.moments = moments(doc, staff);
         return score;
+    }
+
+    // The song time and alphaTab's own position (tick) of every written beat, in order.
+    function moments(doc, staff) {
+        var list = [];
+        doc.bars.forEach(function (barDoc, barIndex) {
+            var beats = staff.bars[barIndex].voices[0].beats;
+            barDoc.beats.forEach(function (beatDoc, beatIndex) {
+                list.push({ time: beatDoc.time, tick: beats[beatIndex].absolutePlaybackStart });
+            });
+        });
+        // Then the music stops, and so does the cursor.
+        list.push({ time: doc.bars[doc.bars.length - 1].end, tick: 0 });
+        return list;
     }
 
     function syncPoints(doc) {
@@ -166,6 +192,32 @@
         seekTo: function () {},
         play: function () {},
         pause: function () {}
+    };
+
+    // Moves alphaTab's cursors: gliding from note to note like its own handler does, or stepping in
+    // calm mode.
+    var cursorHandler = {
+        onAttach: function () {},
+        onDetach: function () {},
+        placeBarCursor: function (cursor, beatBounds) {
+            var bar = beatBounds.barBounds.masterBarBounds.visualBounds;
+            cursor.setBounds(bar.x, bar.y, bar.w, bar.h);
+        },
+        placeBeatCursor: function (cursor, beatBounds, startX) {
+            var bar = beatBounds.barBounds.masterBarBounds.visualBounds;
+            var x = state.calm ? beatBounds.onNotesX : startX;
+            cursor.transitionToX(0, x);
+            cursor.setBounds(x, bar.y, 1, bar.h);
+        },
+        transitionBeatCursor: function (cursor, beatBounds, startX, nextX, duration, mode) {
+            if (state.calm) {
+                this.placeBeatCursor(cursor, beatBounds, startX);
+                return;
+            }
+            // Aimed past the next note, so the cursor keeps moving should the next step come late.
+            var reach = mode === at.midi.MidiTickLookupFindBeatResultCursorMode.ToNextBext ? 2 : 1;
+            cursor.transitionToX(duration * reach, startX + (nextX - startX) * reach);
+        }
     };
 
     // The tab-only view draws note stems and beams under the tab so the rhythm stays readable.
@@ -234,13 +286,14 @@
             state.rendered = true;
             showMessage('');
             post({ type: 'rendered', bars: state.doc ? state.doc.bars.length : 0 });
-            pushPosition(true);
+            refresh();
         });
         api.playerReady.on(function () {
             attachMedia();
-            pushPosition(true);
+            refresh();
         });
         element.addEventListener('click', onTap);
+        api.customCursorHandler = cursorHandler;
         state.api = api;
         attachMedia();
         return api;
@@ -254,46 +307,96 @@
     }
 
     // MARK: - Following playback
+    //
+    // alphaTab glides its cursor from beat to beat by itself (a CSS animation), so all it needs
+    // from us is a nudge when the next beat starts. The page sleeps in between rather than waking
+    // up on every screen refresh, which matters over a long practice on a phone.
 
     function currentTime() {
         if (!state.playing) return state.anchorTime;
-        return state.anchorTime + (performance.now() - state.anchorStamp) / 1000 * state.rate;
+        return state.anchorTime + Math.max(0, performance.now() - state.anchorStamp) / 1000 * state.rate;
     }
 
-    function pushPosition(force) {
+    // Tells alphaTab the song is at `time` seconds. False when alphaTab isn't ready for it yet.
+    function pushPosition(time) {
         var api = state.api;
-        if (!api || !state.doc || !state.rendered) return;
+        if (!api || !state.doc || !state.rendered) return false;
         var output = attachMedia();
-        if (!output || typeof output.updatePosition !== 'function') return;
+        if (!output || typeof output.updatePosition !== 'function') return false;
 
-        var ms = currentTime() * 1000;
+        var ms = time * 1000;
         var inside = ms >= state.startMs && ms < state.endMs - 30;
+        var ready = true;
         // alphaTab only lights up notes and scrolls while it believes it is playing.
         if (state.playing && inside) {
-            if (api.playerState !== 1 && api.isReadyForPlayback) api.play();
+            if (api.playerState !== 1) {
+                if (api.isReadyForPlayback) api.play(); else ready = false;
+            }
         } else if (api.playerState === 1) {
             api.pause();
         }
-
-        var position = Math.max(state.startMs, Math.min(ms, state.endMs - 30));
-        if (!force && position === state.lastPushed) return;
-        state.lastPushed = position;
-        output.updatePosition(position);
+        output.updatePosition(Math.max(state.startMs, Math.min(ms, state.endMs - 30)));
+        return ready;
     }
 
-    function frame() {
-        state.frame = 0;
-        pushPosition(false);
-        if (state.playing) state.frame = window.requestAnimationFrame(frame);
+    // The last beat that has started by `time`, or -1 before the first.
+    function momentAt(time) {
+        var low = -1, high = state.moments.length - 1;
+        while (low < high) {
+            var middle = (low + high + 1) >> 1;
+            if (state.moments[middle].time <= time) low = middle; else high = middle - 1;
+        }
+        return low;
     }
 
-    function startFollowing() {
-        if (!state.frame) state.frame = window.requestAnimationFrame(frame);
+    // Brings alphaTab up to date, then sleeps until the next beat is due.
+    function follow() {
+        window.clearTimeout(state.timer);
+        state.timer = 0;
+        // While the score is being drawn there is nothing to follow; refresh() runs once it is done.
+        if (!state.playing || !state.rendered || state.moments.length === 0) return;
+        var now = currentTime();
+        var ahead = now + LEAD * state.rate;
+        var index = momentAt(ahead);
+        var wait = 1000;
+        if (index !== state.moment) {
+            if (pushMoment(index, now)) {
+                state.moment = index;
+                state.retries = 0;
+            } else {
+                state.retries += 1;
+                wait = Math.min(250, 8 * state.retries);
+            }
+        }
+        var next = state.moments[index + 1];
+        if (next) {
+            wait = Math.min(wait, (next.time - ahead) / state.rate * 1000);
+        } else if (index === state.moment) {
+            return;   // the score is over, though the song may play on
+        }
+        state.timer = window.setTimeout(follow, Math.max(wait, 1));
     }
 
-    function stopFollowing() {
-        if (state.frame) window.cancelAnimationFrame(state.frame);
-        state.frame = 0;
+    // Moves alphaTab onto a beat; false if it didn't get there and needs another nudge.
+    function pushMoment(index, now) {
+        var moment = state.moments[index];
+        if (!moment) return pushPosition(now);
+        // A touch past the beat's start, so rounding can't leave alphaTab on the one before.
+        if (!pushPosition(Math.max(now, moment.time + 0.002))) return false;
+        return index === state.moments.length - 1 || state.api.tickPosition >= moment.tick;
+    }
+
+    // Shows the current position again after a jump, a change of speed or a redraw.
+    function refresh() {
+        state.moment = NaN;
+        state.retries = 0;
+        if (state.playing) {
+            follow();
+        } else {
+            window.clearTimeout(state.timer);
+            state.timer = 0;
+            pushPosition(state.anchorTime);
+        }
     }
 
     function setRate(rate) {
@@ -318,7 +421,7 @@
         // Jump straight away; the app confirms with its next sync.
         state.anchorTime = beatDoc.time;
         state.anchorStamp = performance.now();
-        pushPosition(true);
+        refresh();
         post({ type: 'seek', time: beatDoc.time });
     }
 
@@ -337,7 +440,8 @@
             state.doc = doc;
             state.startMs = doc.bars[0].start * 1000;
             state.endMs = doc.bars[doc.bars.length - 1].end * 1000;
-            state.lastPushed = NaN;
+            state.moments = [];
+            state.moment = NaN;
             var api = ensureApi();
             applyView(api.settings);
             api.settings.display.scale = drawScale();
@@ -371,24 +475,32 @@
             var time = Number(info.time) || 0;
             var playing = !!info.playing;
             var rate = Number(info.rate) > 0 ? Number(info.rate) : 1;
+            // `at` says when `time` is heard: a little ago (the report took a moment to get here),
+            // or just ahead (the tracks start a moment after play is pressed).
             var now = performance.now();
+            var age = info.at > 0 ? Math.max(-1000, Math.min(1000, Date.now() - info.at)) : 0;
+            var reported = time + Math.max(0, age) / 1000 * rate;
             var predicted = currentTime();
-            // Small differences while playing are smoothed out so the cursor does not stutter;
-            // seeks, pauses and rate changes jump straight to the reported time.
-            if (playing && state.playing && rate === state.rate && Math.abs(predicted - time) < 0.15) {
-                state.anchorTime = predicted + (time - predicted) * 0.25;
-            } else {
-                state.anchorTime = time;
+            if (playing && state.playing && rate === state.rate && Math.abs(predicted - reported) < 0.05) {
+                // Still in step: ease out a small difference so the cursor doesn't stutter.
+                if (Math.abs(predicted - reported) < 0.005) return;
+                state.anchorTime = predicted + (reported - predicted) * 0.5;
+                state.anchorStamp = now;
+                follow();
+                return;
             }
-            state.anchorStamp = now;
-            setRate(rate);
+            // Play, pause, a jump or another speed: go straight to the reported time.
+            state.anchorTime = time;
+            state.anchorStamp = now - age;
             state.playing = playing;
-            if (playing) {
-                startFollowing();
-            } else {
-                stopFollowing();
-                pushPosition(true);
-            }
+            setRate(rate);
+            refresh();
+        },
+
+        setCalm: function (calm) {
+            if (!!calm === state.calm) return;
+            state.calm = !!calm;
+            refresh();
         },
 
         // For debugging from Web Inspector and for tests.

@@ -7,15 +7,22 @@ private enum ImportRequest: Equatable {
     case stem(InstrumentStem)
 }
 
+/// The objects that live as long as the app. `ContentView` keeps them here without observing them:
+/// each screen observes what it shows, so a playing song or a model reporting its progress doesn't
+/// rebuild all the tabs.
+@MainActor
+private final class AppServices: ObservableObject {
+    let library = AudioLibrary()
+    let separator = DemucsSeparationService()
+    let sixStemSeparator = HTDemucsSixStemService()
+    let transcriber = GuitarTranscriber()
+    let guitarSplitter = GuitarPartSplitService()
+    let learning = LearningStore()
+}
+
 struct ContentView: View {
-    @StateObject private var library = AudioLibrary()
-    @StateObject private var separator = DemucsSeparationService()
-    @StateObject private var sixStemSeparator = HTDemucsSixStemService()
-    @StateObject private var transcriber = GuitarTranscriber()
-    @StateObject private var guitarSplitter = GuitarPartSplitService()
-    @StateObject private var learning = LearningStore()
+    @StateObject private var services = AppServices()
     @State private var selectedTab = ContentView.startingTab()
-    @AppStorage("keepScreenAwake") private var keepScreenAwake = false
     @AppStorage("appearanceTheme") private var appearanceTheme = AppearanceTheme.original.rawValue
     @State private var showingImporter = false
     /// What the open Files picker is importing. Kept apart from `showingImporter` and never
@@ -26,12 +33,14 @@ struct ContentView: View {
     @State private var showingDiscover = false
     @State private var errorMessage: String?
 
+    private var library: AudioLibrary { services.library }
+
     var body: some View {
         // The tabs are rebuilt when the theme changes; the sheets live outside them so a theme
         // change doesn't close Settings.
         ZStack {
             TabView(selection: $selectedTab) {
-                LearnView(library: library, store: learning)
+                LearnView(library: library, store: services.learning)
                     .tabItem { Label("Learn", systemImage: "graduationcap.fill") }
                     .tag(DemoContent.Tab.learn.rawValue)
 
@@ -48,10 +57,10 @@ struct ContentView: View {
 
                 PracticeView(
                     library: library,
-                    separator: separator,
-                    sixStemSeparator: sixStemSeparator,
-                    transcriber: transcriber,
-                    guitarSplitter: guitarSplitter,
+                    separator: services.separator,
+                    sixStemSeparator: services.sixStemSeparator,
+                    transcriber: services.transcriber,
+                    guitarSplitter: services.guitarSplitter,
                     selectedTab: $selectedTab,
                     errorMessage: $errorMessage,
                     onImport: { requestImport(.song) },
@@ -71,6 +80,7 @@ struct ContentView: View {
             .tint(Theme.accent)
             .id(appearanceTheme)
         }
+        .background(ScreenAwakeKeeper(services: services))
         .sheet(isPresented: $showingSettings) {
             SettingsView()
         }
@@ -94,7 +104,6 @@ struct ContentView: View {
             Text(errorMessage ?? "")
         }
         .onAppear {
-            refreshScreenAwake()
             if DemoContent.isActive, !DemoContent.showsEmptyLibrary, let first = library.songs.first {
                 try? library.load(first)
                 library.seek(to: library.duration * 0.36)
@@ -112,12 +121,6 @@ struct ContentView: View {
         .onChange(of: selectedTab) { tab in
             if !DemoContent.isActive { UserDefaults.standard.set(tab, forKey: "lastTab") }
         }
-        .onChange(of: keepScreenAwake) { _ in refreshScreenAwake() }
-        .onChange(of: library.isAnythingPlaying) { _ in refreshScreenAwake() }
-        .onChange(of: separator.isBusy) { _ in refreshScreenAwake() }
-        .onChange(of: sixStemSeparator.isBusy) { _ in refreshScreenAwake() }
-        .onChange(of: transcriber.isBusy) { _ in refreshScreenAwake() }
-        .onChange(of: guitarSplitter.isBusy) { _ in refreshScreenAwake() }
     }
 
     /// The tab the user had open last time; new users start with the course.
@@ -127,13 +130,6 @@ struct ContentView: View {
             return saved
         }
         return DemoContent.Tab.learn.rawValue
-    }
-
-    /// The screen stays on while a song plays or a model is working, and always when the user
-    /// turned on "Keep screen awake".
-    private func refreshScreenAwake() {
-        UIApplication.shared.isIdleTimerDisabled = keepScreenAwake || library.isAnythingPlaying
-            || separator.isBusy || sixStemSeparator.isBusy || transcriber.isBusy || guitarSplitter.isBusy
     }
 
     private func open(_ song: SongProject) {
@@ -170,6 +166,43 @@ struct ContentView: View {
         case .failure(let error):
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+/// Keeps the screen on while a song plays or a model is working, and always when the user turned on
+/// "Keep screen awake". Invisible; it watches the services so that `ContentView` doesn't have to.
+private struct ScreenAwakeKeeper: View {
+    @ObservedObject private var library: AudioLibrary
+    @ObservedObject private var separator: DemucsSeparationService
+    @ObservedObject private var sixStemSeparator: HTDemucsSixStemService
+    @ObservedObject private var transcriber: GuitarTranscriber
+    @ObservedObject private var guitarSplitter: GuitarPartSplitService
+    @AppStorage("keepScreenAwake") private var keepScreenAwake = false
+
+    init(services: AppServices) {
+        library = services.library
+        separator = services.separator
+        sixStemSeparator = services.sixStemSeparator
+        transcriber = services.transcriber
+        guitarSplitter = services.guitarSplitter
+    }
+
+    private var reasons: [Bool] {
+        [keepScreenAwake, library.isAnythingPlaying, separator.isBusy, sixStemSeparator.isBusy,
+         transcriber.isBusy, guitarSplitter.isBusy]
+    }
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
+            .onAppear { apply(reasons) }
+            // Every change, not just the first or last reason: the models let the screen sleep when
+            // they finish, whatever else is going on.
+            .onChange(of: reasons) { apply($0) }
+    }
+
+    private func apply(_ reasons: [Bool]) {
+        UIApplication.shared.isIdleTimerDisabled = reasons.contains(true)
     }
 }
 

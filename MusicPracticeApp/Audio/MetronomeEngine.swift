@@ -1,7 +1,8 @@
 import AVFoundation
+import Combine
 import Foundation
 
-final class MetronomeEngine {
+final class MetronomeEngine: ObservableObject {
     private let engine = AVAudioEngine()
     private let clickPlayer = AVAudioPlayerNode()
     private var clickBuffer: AVAudioPCMBuffer?

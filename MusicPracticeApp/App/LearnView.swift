@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 extension LessonKind {
@@ -15,7 +14,8 @@ extension LessonKind {
 /// The guitar course, from the first open string to fast riffs: your level and progress, the
 /// next lesson, today's challenge, the riff generator and every lesson in order.
 struct LearnView: View {
-    @ObservedObject var library: AudioLibrary
+    /// Only handed on to lessons; nothing here shows the player, so it isn't observed.
+    let library: AudioLibrary
     @ObservedObject var store: LearningStore
 
     /// The lesson being previewed.
@@ -24,8 +24,6 @@ struct LearnView: View {
     @State private var pendingStart: LessonSession?
     /// The lesson being practised.
     @State private var practicing: LessonSession?
-
-    private let refresh = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
         NavigationStack {
@@ -52,7 +50,17 @@ struct LearnView: View {
             .navigationTitle("Learn")
         }
         .onAppear { store.refreshChallenge() }
-        .onReceive(refresh) { store.refreshChallenge(now: $0) }
+        // The next challenge comes out at midnight: sleep until then instead of checking back.
+        .task {
+            while !Task.isCancelled {
+                let wait = max(1, store.nextChallengeDate.timeIntervalSinceNow + 1)
+                try? await Task.sleep(for: .seconds(wait))
+                store.refreshChallenge()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            store.refreshChallenge()
+        }
         .sheet(item: $detail, onDismiss: {
             if let pendingStart {
                 practicing = pendingStart
@@ -230,7 +238,7 @@ struct LearnView: View {
                     Label(store.challengeStars > 0 ? "Play it again" : "Play today's challenge", systemImage: "play.fill")
                 }
                 .buttonStyle(GradientButtonStyle(compact: true))
-                TimelineView(.periodic(from: .now, by: 30)) { context in
+                TimelineView(.everyMinute) { context in
                     Text(challengeFooter(now: context.date))
                         .font(.caption)
                         .foregroundStyle(Theme.secondaryText)
@@ -570,7 +578,7 @@ struct LessonDetailSheet: View {
 /// the workspace in lesson mode, asks how it went at the end, and puts the song that was open
 /// back the way it was when it closes.
 struct LessonPracticeView: View {
-    @ObservedObject var library: AudioLibrary
+    let library: AudioLibrary
     @ObservedObject var store: LearningStore
     let initial: LessonSession
 

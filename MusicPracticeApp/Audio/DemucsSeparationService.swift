@@ -53,10 +53,12 @@ final class DemucsSeparationService: ObservableObject {
                 runtime: runtime,
                 projectID: projectID,
                 outputDirectory: outputDirectory
-            ) { fraction in
+            ) { fraction, isCoolingDown in
                 Task { @MainActor [weak self] in
                     self?.progress = 0.12 + fraction * 0.88
-                    self?.status = "Separating audio · \(Int(fraction * 100))%"
+                    self?.status = isCoolingDown
+                        ? "Letting the iPhone cool down for a moment · \(Int(fraction * 100))%"
+                        : "Separating audio · \(Int(fraction * 100))%"
                 }
             }
         }.value
@@ -405,12 +407,13 @@ final class DemucsSeparationService: ObservableObject {
 
     /// Runs fixed-size 7.8-second model windows with 25% overlap-add.
     /// Only the four stems in the published model contract are returned.
+    /// `progress` gets the finished fraction, and whether the run is waiting for the phone to cool.
     private nonisolated static func run(
         pcm: StereoPCM,
         runtime: CoreMLRuntime,
         projectID: UUID,
         outputDirectory: URL,
-        progress: @Sendable (Double) -> Void
+        progress: @Sendable (Double, Bool) -> Void
     ) throws -> [StemAsset] {
         let segmentSamples = 343_980
         let overlapSamples = segmentSamples / 4
@@ -425,6 +428,8 @@ final class DemucsSeparationService: ObservableObject {
         var weights = [Float](repeating: 0, count: total)
 
         for chunkIndex in 0..<chunkCount {
+            let finished = Double(chunkIndex) / Double(chunkCount)
+            CoolDown.pauseIfHot(isCancelled: { Task.isCancelled }, onPause: { progress(finished, true) })
             if Task.isCancelled { throw CancellationError() }
             let start = chunkIndex * stride
             var segmentLeft = [Float](repeating: 0, count: segmentSamples)
@@ -523,7 +528,7 @@ final class DemucsSeparationService: ObservableObject {
                     outputs[stem][destination + 1] += (rightSample + frequencyAudio[stem][1][frame]) * weight
                 }
             }
-            progress(Double(chunkIndex + 1) / Double(chunkCount))
+            progress(Double(chunkIndex + 1) / Double(chunkCount), false)
         }
 
         for frame in 0..<total {

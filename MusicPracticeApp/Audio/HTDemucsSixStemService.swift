@@ -288,7 +288,12 @@ final class HTDemucsSixStemService: ObservableObject {
             guard count > 0 else { throw ExperimentError.invalidAudio }
 
             var chunk = 0
+            var fraction = 0.0
             while true {
+                CoolDown.pauseIfHot(isCancelled: { cancel.isCancelled }, onPause: {
+                    log.note("window \(chunk + 1): the phone is hot, pausing")
+                    progress(max(0.01, fraction), "Letting the iPhone cool down for a moment · \(Int(fraction * 100))%")
+                })
                 if cancel.isCancelled { throw CancellationError() }
                 // Each window needs ~700 MB on top of the loaded model. Stopping with a
                 // message is better than iOS terminating the app mid-window.
@@ -365,7 +370,7 @@ final class HTDemucsSixStemService: ObservableObject {
                 }
 
                 chunk += 1
-                let fraction = min(0.99, Double(chunk) / Double(max(estimatedChunks, chunk + 1)))
+                fraction = min(0.99, Double(chunk) / Double(max(estimatedChunks, chunk + 1)))
                 log.note("window \(chunk) of ≈\(estimatedChunks) done", memory: MemoryStatus.current())
                 progress(fraction, "Separating guitar · \(Int(fraction * 100))%")
 

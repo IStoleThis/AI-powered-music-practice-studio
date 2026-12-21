@@ -1,5 +1,7 @@
 import AVFoundation
+import Combine
 import Foundation
+import UIKit
 import os
 
 /// Seconds on the host clock (`mach_absolute_time`), the clock Core Audio stamps its render
@@ -17,8 +19,8 @@ enum HostClock {
 }
 
 /// Plays guitar notes with `GuitarSynth`: single plucks, strummed chords and the generated
-/// guitar part. One engine for the whole app; it starts with the first note and pauses after
-/// a while of silence.
+/// guitar part. One engine for the whole app; it starts with the first note and pauses once the
+/// last one has faded, so the audio hardware can rest.
 @MainActor
 final class NotePlayer {
     static let shared = NotePlayer()
@@ -26,7 +28,12 @@ final class NotePlayer {
     private let engine = AVAudioEngine()
     private var bridge: SynthBridge?
     private var nextID = 0
-    private var idleTimer: Timer?
+    private var backgroundWatch: AnyCancellable?
+    private var lastCommand: TimeInterval = 0
+    private let restAlarm = Alarm()
+    /// The engine stays on for this long after the last note was asked for, so notes tapped one
+    /// after another all start instantly.
+    private static let restDelay: TimeInterval = 5
 
     private init() {
         _ = HostClock.now   // sets up the clock conversion here, not on the audio thread
@@ -38,6 +45,10 @@ final class NotePlayer {
         engine.attach(source)
         engine.connect(source, to: engine.mainMixerNode, format: format)
         self.bridge = bridge
+        // iOS silences the app when it leaves the screen; the next note starts the engine again.
+        backgroundWatch = NotificationCenter.default
+            .publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in self?.engine.pause() }
     }
 
     /// The render callback runs on the real-time audio thread, so it is built outside the main
@@ -101,13 +112,23 @@ final class NotePlayer {
             do { try engine.start() } catch { return }   // sound is a nice-to-have
             // Anything left over from before the engine stopped would play late; drop it.
             bridge.post(.stopAll, at: nil)
+            restWhenQuiet()
         }
         bridge.post(command, at: time)
-        idleTimer?.invalidate()
-        idleTimer = Timer.scheduledTimer(withTimeInterval: 25, repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.engine.isRunning else { return }
-                self.engine.pause()   // every note has faded out by now
+        lastCommand = HostClock.now
+    }
+
+    /// Pauses the engine once no note has been asked for in a while and the last one has faded.
+    private func restWhenQuiet(checkingIn delay: TimeInterval = NotePlayer.restDelay) {
+        restAlarm.set(in: delay) { [weak self] in
+            guard let self, self.engine.isRunning else { return }
+            let idle = HostClock.now - self.lastCommand
+            if idle < Self.restDelay {
+                self.restWhenQuiet(checkingIn: Self.restDelay - idle)
+            } else if self.bridge?.isQuiet == true {
+                self.engine.pause()
+            } else {
+                self.restWhenQuiet(checkingIn: 1)   // the last note is still ringing
             }
         }
     }
@@ -130,6 +151,8 @@ private final class SynthBridge: @unchecked Sendable {
     private let inbox: UnsafeMutablePointer<Message>
     private let capacity = 1024
     private var count = 0
+    /// The synth had nothing sounding or waiting when it last picked up commands.
+    private var wasSilent = true
 
     init(sampleRate: Double) {
         self.sampleRate = sampleRate
@@ -153,8 +176,16 @@ private final class SynthBridge: @unchecked Sendable {
         if count < capacity {
             inbox[count] = Message(command: command, time: time ?? 0)
             count += 1
+            wasSilent = false
         }
         os_unfair_lock_unlock(lock)
+    }
+
+    /// Main thread. True once every note has faded and nothing is waiting to be played.
+    var isQuiet: Bool {
+        os_unfair_lock_lock(lock)
+        defer { os_unfair_lock_unlock(lock) }
+        return count == 0 && wasSilent
     }
 
     /// Audio thread only, like everything below.
@@ -180,6 +211,7 @@ private final class SynthBridge: @unchecked Sendable {
                 }
                 count = 0
             }
+            wasSilent = synth.isSilent
             os_unfair_lock_unlock(lock)
         }
         synth.render(into: output, count: frames)
