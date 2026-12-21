@@ -68,13 +68,13 @@ final class NoteTimelineTests: XCTestCase {
     }
 
     func testTiedNotesAreOneLongNote() throws {
-        // G4 from beat 3 of the first bar to beat 2 of the next, then a rest, then A4.
+        // G4 from beat 3 of the first bar through beat 2 of the next, then a long rest, then A4.
         let beats = (0..<40).map { 1 + Double($0) * 0.5 }
         let transcription = GuitarTranscription(
             sourceFileName: "guitar.wav",
             notes: [DetectedNote(midi: 64, start: 1, end: 1.98, amplitude: 0.8),
                     DetectedNote(midi: 67, start: 2, end: 3.98, amplitude: 0.8),
-                    DetectedNote(midi: 69, start: 5, end: 5.48, amplitude: 0.8)],
+                    DetectedNote(midi: 69, start: 7, end: 7.48, amplitude: 0.8)],
             beats: beats, detectedKey: MusicalKey(tonic: 7, mode: .major), keyConfidence: 0.8,
             detectedBeatsPerBar: 4, detectedBarOffset: 0)
         let timeline = NoteTimeline(ScoreBuilder.build(transcription, title: "Ties", songDuration: 20))
