@@ -166,7 +166,11 @@ struct SheetMusicView: View {
 
     // MARK: - What you hear
 
-    private var bandStems: [InstrumentStem] { library.availableStems.filter { $0 != .guitar } }
+    /// Everything except the guitar being practised (other guitars included).
+    private var bandStems: [InstrumentStem] {
+        let guitar = library.tabStems
+        return library.availableStems.filter { !guitar.contains($0) }
+    }
 
     private var soundCard: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -174,10 +178,10 @@ struct SheetMusicView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    InstrumentIcon(stem: .guitar, size: 13)
+                    InstrumentIcon(stem: library.tabPart, size: 13)
                         .frame(width: 26, height: 26)
-                        .background(InstrumentStem.guitar.color.opacity(0.16), in: Circle())
-                    Text("Guitar")
+                        .background(library.tabPart.color.opacity(0.16), in: Circle())
+                    Text(library.guitarParts.isEmpty ? "Guitar" : library.tabTitle)
                         .font(.rounded(.subheadline, weight: .bold))
                 }
                 Picker("Guitar", selection: $guitarSound) {
@@ -216,7 +220,7 @@ struct SheetMusicView: View {
             HStack(spacing: 8) {
                 InstrumentIcon(stem: stem, size: 13, color: isOn ? stem.color : Theme.tertiaryText)
                     .frame(width: 20)
-                Text(stem.title)
+                Text(library.title(for: stem))
                     .font(.rounded(.subheadline, weight: .semibold))
                     .foregroundStyle(isOn ? Color.white : Theme.secondaryText)
                     .lineLimit(1)
@@ -232,7 +236,7 @@ struct SheetMusicView: View {
                 .strokeBorder(stem.color.opacity(isOn ? 0.45 : 0.12), lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(stem.title)
+        .accessibilityLabel(library.title(for: stem))
         .accessibilityValue(isOn ? "On" : "Muted")
     }
 
@@ -242,8 +246,8 @@ struct SheetMusicView: View {
         savedSource = library.playbackSource
         // The workspace works on the separated tracks, so the guitar can be swapped or muted.
         library.setPlaybackSource(.mix)
-        // Lessons start focused on the guitar; the band is one tap away.
-        for stem in library.availableStems where stem != .guitar {
+        // Lessons start focused on the guitar; the band (other guitars too) is one tap away.
+        for stem in bandStems {
             library.setStemMuted(true, for: stem)
         }
         applyGuitarSound()
@@ -264,8 +268,9 @@ struct SheetMusicView: View {
     }
 
     private func applyGuitarSound() {
-        guard library.availableStems.contains(.guitar) else { return }
-        library.setStemMuted(guitarSound != .original, for: .guitar)
+        for stem in library.tabStems {
+            library.setStemMuted(guitarSound != .original, for: stem)
+        }
     }
 
     // MARK: - Playback

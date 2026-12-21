@@ -6,6 +6,7 @@ struct PracticeView: View {
     @ObservedObject var separator: DemucsSeparationService
     @ObservedObject var sixStemSeparator: HTDemucsSixStemService
     @ObservedObject var transcriber: GuitarTranscriber
+    @ObservedObject var guitarSplitter: GuitarPartSplitService
     @Binding var selectedTab: Int
     @Binding var errorMessage: String?
     let onImport: () -> Void
@@ -26,6 +27,7 @@ struct PracticeView: View {
                                 library: library,
                                 transcriber: transcriber,
                                 sixStemSeparator: sixStemSeparator,
+                                guitarSplitter: guitarSplitter,
                                 isSplitting: separator.isBusy,
                                 onOpen: { showingSheetMusic = true },
                                 onError: { errorMessage = $0 }
@@ -48,6 +50,9 @@ struct PracticeView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                             proxy.scrollTo(target, anchor: .top)
                         }
+                    }
+                    if DemoContent.flag("screenshotFindGuitars") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { findGuitars(demo: true) }
                     }
                     if DemoContent.flag("screenshotSheet") {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
@@ -174,6 +179,9 @@ struct PracticeView: View {
             if library.availableStems.isEmpty {
                 if !isSplitting { splitPrompt }
             } else {
+                if library.canLookForGuitarParts && !isSplitting && !guitarSplitter.isBusy {
+                    guitarPartsPrompt
+                }
                 Picker("Play", selection: Binding(get: { library.playbackSource },
                                                   set: { library.setPlaybackSource($0) })) {
                     ForEach(PlaybackSource.allCases) { source in
@@ -187,6 +195,7 @@ struct PracticeView: View {
                     ForEach(library.availableStems) { stem in
                         StemTile(
                             stem: stem,
+                            title: library.title(for: stem),
                             volume: Binding(get: { Double(library.stemVolume(for: stem)) },
                                             set: { value in
                                                 library.setStemVolume(Float(value), for: stem)
@@ -210,6 +219,36 @@ struct PracticeView: View {
             }
         }
         .card()
+    }
+
+    /// Offered when the song has a guitar track that hasn't been searched for separate guitars.
+    private var guitarPartsPrompt: some View {
+        HStack(spacing: 12) {
+            InstrumentIcon(stem: .guitar, size: 15)
+                .frame(width: 34, height: 34)
+                .background(InstrumentStem.guitar.color.opacity(0.18), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text("More than one guitar?")
+                    .font(.rounded(.subheadline, weight: .bold))
+                Text("Give each guitar its own track and tab.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button("Find each") { findGuitars() }
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Theme.accentGradient, in: Capsule())
+                .buttonStyle(.plain)
+                .accessibilityLabel("Find each guitar")
+        }
+        .padding(12)
+        .background(InstrumentStem.guitar.color.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(InstrumentStem.guitar.color.opacity(0.25), lineWidth: 1))
     }
 
     private var splitPrompt: some View {
@@ -250,8 +289,19 @@ struct PracticeView: View {
                 Label("Isolate the guitar (beta)", systemImage: "guitars")
             }
             .disabled(isSplitting)
+            if !library.guitarParts.isEmpty {
+                Button { library.mergeGuitarParts() } label: {
+                    Label("Put the guitars back together", systemImage: "arrow.triangle.merge")
+                }
+                .disabled(isSplitting || guitarSplitter.isBusy)
+            } else if library.stemURL(for: .guitar) != nil {
+                Button { findGuitars() } label: {
+                    Label("Find each guitar", systemImage: "arrow.left.and.right")
+                }
+                .disabled(isSplitting || guitarSplitter.isBusy)
+            }
             Menu {
-                ForEach(InstrumentStem.allCases) { stem in
+                ForEach(InstrumentStem.importable) { stem in
                     Button(stem.title) { onImportStem(stem) }
                 }
             } label: {
@@ -291,6 +341,31 @@ struct PracticeView: View {
             .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
 
+        if guitarSplitter.isBusy {
+            ProgressRow(title: "Finding each guitar", value: guitarSplitter.progress, status: guitarSplitter.status) {
+                Button("Stop", role: .destructive) { guitarSplitter.cancel() }
+                    .font(.caption.weight(.bold))
+            }
+        } else if let summary = guitarSplitter.lastSummary {
+            HStack(alignment: .top, spacing: 8) {
+                Label(summary, systemImage: library.guitarParts.isEmpty ? "info.circle.fill" : "checkmark.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(library.guitarParts.isEmpty ? Theme.secondaryText : Color.green)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button {
+                    guitarSplitter.dismissSummary()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Theme.tertiaryText)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+            }
+        }
+
         if separator.isBusy {
             ProgressRow(title: "Splitting into instruments", value: separator.progress, status: separator.status)
         } else if sixStemSeparator.isBusy && library.guitarTranscription != nil {
@@ -314,9 +389,32 @@ struct PracticeView: View {
 
     private func isolateGuitar() {
         Task {
-            do { try await library.separateCurrentSong(using: sixStemSeparator) }
+            do {
+                try await library.separateCurrentSong(using: sixStemSeparator)
+                // Songs often have more than one guitar: look for them right away (seconds).
+                try await library.splitGuitarParts(using: guitarSplitter)
+            }
             catch is CancellationError { /* Stopped by the user or by leaving the app. */ }
             catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    /// Looks for separate guitars in the guitar track and gives each its own track.
+    private func findGuitars(demo: Bool = false) {
+        guard !guitarSplitter.isBusy else { return }
+        Task {
+            do {
+                let result = try await library.splitGuitarParts(using: guitarSplitter)
+                if result.foundSeveral {
+                    Haptics.success()
+                    if library.playbackSource != .mix { library.setPlaybackSource(.mix) }
+                }
+            }
+            catch is CancellationError { /* Stopped with the Stop button. */ }
+            catch { errorMessage = error.localizedDescription }
+            if demo {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { DemoContent.markReady() }
+            }
         }
     }
 
@@ -430,6 +528,7 @@ extension ProgressRow where Accessory == EmptyView {
 /// One instrument in the mixer: level, mute and solo.
 struct StemTile: View {
     let stem: InstrumentStem
+    let title: String
     @Binding var volume: Double
     let isMuted: Bool
     let isSoloed: Bool
@@ -442,22 +541,23 @@ struct StemTile: View {
                 InstrumentIcon(stem: stem, size: 15)
                     .frame(width: 32, height: 32)
                     .background(stem.color.opacity(0.18), in: Circle())
-                Text(stem.title)
+                Text(title)
                     .font(.rounded(.subheadline, weight: .bold))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
             }
 
             Slider(value: $volume, in: 0...1)
                 .tint(stem.color)
                 .disabled(isMuted)
-                .accessibilityLabel("\(stem.title) volume")
+                .accessibilityLabel("\(title) volume")
 
             HStack(spacing: 6) {
                 toggle("M", active: isMuted, color: Color(red: 1.0, green: 0.35, blue: 0.35),
-                       label: isMuted ? "Unmute \(stem.title)" : "Mute \(stem.title)", action: onMute)
+                       label: isMuted ? "Unmute \(title)" : "Mute \(title)", action: onMute)
                 toggle("S", active: isSoloed, color: Color(red: 1.0, green: 0.80, blue: 0.25),
-                       label: isSoloed ? "Stop soloing \(stem.title)" : "Solo \(stem.title)", action: onSolo)
+                       label: isSoloed ? "Stop soloing \(title)" : "Solo \(title)", action: onSolo)
                 Spacer(minLength: 0)
                 Text(isMuted ? "Muted" : "\(Int((volume * 100).rounded()))%")
                     .font(.caption.weight(.semibold).monospacedDigit())

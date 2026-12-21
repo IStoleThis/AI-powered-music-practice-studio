@@ -233,9 +233,11 @@ struct SongRow: View {
     let isCurrent: Bool
     let isPlaying: Bool
 
+    /// The tracks in the mixer: a guitar track split into separate guitars counts as those.
     private var instruments: [InstrumentStem] {
         let present = Set(song.stems.map(\.instrument))
-        return InstrumentStem.allCases.filter { present.contains($0) }
+        let hasGuitarParts = present.contains { $0.isGuitarPart }
+        return InstrumentStem.allCases.filter { present.contains($0) && !(hasGuitarParts && $0 == .guitar) }
     }
 
     var body: some View {
