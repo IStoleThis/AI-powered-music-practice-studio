@@ -29,6 +29,8 @@ final class AudioLibrary: ObservableObject {
     /// The guitar the sheet music follows: `.guitar` (the whole guitar track) or, when the guitar
     /// track was split into separate guitars, one of them.
     @Published private(set) var tabPart: InstrumentStem = .guitar
+    /// The course lesson or generated riff being practised, when that's what is loaded.
+    @Published private(set) var currentLesson: Lesson?
     @Published var playbackRate: Float = 1.0 {
         didSet {
             player?.rate = playbackRate
@@ -70,6 +72,8 @@ final class AudioLibrary: ObservableObject {
 
     func play() {
         guard !isAnythingPlaying else { return }
+        // At the very end, play from the start again.
+        if duration > 0, currentTime >= duration - 0.05 { seek(to: 0) }
         if playbackSource == .mix && !availableStems.isEmpty {
             toggleStemMixPlayback()
         } else {
@@ -189,9 +193,9 @@ final class AudioLibrary: ObservableObject {
         // Load the newly written files before deleting replaced stems. This keeps
         // the previous working mix intact if a generated file cannot be opened.
         do {
-            try loadStemFiles(for: project)
+            try adoptStems(of: project, generated: generated)
         } catch {
-            try? loadStemFiles(for: originalProject)
+            if currentSong?.id == originalProject.id { try? loadStemFiles(for: originalProject) }
             for asset in generated {
                 try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(asset.fileName))
             }
@@ -230,9 +234,9 @@ final class AudioLibrary: ObservableObject {
         project.stems.append(contentsOf: generated)
 
         do {
-            try loadStemFiles(for: project)
+            try adoptStems(of: project, generated: generated)
         } catch {
-            try? loadStemFiles(for: originalProject)
+            if currentSong?.id == originalProject.id { try? loadStemFiles(for: originalProject) }
             for asset in generated {
                 try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(asset.fileName))
             }
@@ -244,6 +248,19 @@ final class AudioLibrary: ObservableObject {
             try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
         }
         deleteGuitarParts(previousParts, of: project.id)
+    }
+
+    /// Plays newly separated tracks if their song is still the one loaded. If the user opened a
+    /// lesson or another song while it was being separated, only checks that the files open, so
+    /// what's playing now isn't replaced.
+    private func adoptStems(of project: SongProject, generated: [StemAsset]) throws {
+        if currentSong?.id == project.id {
+            try loadStemFiles(for: project)
+        } else {
+            for asset in generated {
+                _ = try AVAudioFile(forReading: songsDirectory.appendingPathComponent(asset.fileName))
+            }
+        }
     }
 
     /// Imports a user-supplied stem and copies it into the app's private song folder.
@@ -297,6 +314,7 @@ final class AudioLibrary: ObservableObject {
 
         stop()
         player = newPlayer
+        currentLesson = nil
         currentSong = refreshed
         duration = newPlayer.duration
         currentTime = 0
@@ -353,6 +371,109 @@ final class AudioLibrary: ObservableObject {
             if isStemMixPlaying { startProgressTimer() }
         }
     }
+
+    /// Puts away whatever is loaded, leaving the player empty.
+    func unload() {
+        stop()
+        player = nil
+        currentSong = nil
+        currentLesson = nil
+        duration = 0
+        guitarTranscription = nil
+        tabPart = .guitar
+        try? stemEngine.load(stems: [:])
+        availableStems = []
+        mutedStems = []
+        stemVolumes = [:]
+        playbackSource = .original
+    }
+
+    // MARK: - Lessons
+
+    /// Loads a lesson (or a generated riff) to practise like a song: a guitar track in the app's
+    /// guitar sound, a click track with a count-in, and the notes with their fingering. The audio
+    /// is made the first time and kept for the most recent lessons.
+    func loadLesson(_ lesson: Lesson) async throws {
+        let folder = songsDirectory.appendingPathComponent(Self.lessonFolder, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let base = "\(lesson.id)-\(lesson.contentKey)"
+        let names = (mix: "\(Self.lessonFolder)/\(base).wav", guitar: "\(Self.lessonFolder)/\(base)-guitar.wav",
+                     click: "\(Self.lessonFolder)/\(base)-click.wav")
+        let urls = [names.mix, names.guitar, names.click].map { songsDirectory.appendingPathComponent($0) }
+        if !urls.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) {
+            let (mixURL, guitarURL, clickURL) = (urls[0], urls[1], urls[2])
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try LessonAudio.render(lesson, guitarURL: guitarURL, clickURL: clickURL, mixURL: mixURL)
+                }.value
+            } catch {
+                for url in urls { try? FileManager.default.removeItem(at: url) }
+                throw error
+            }
+        }
+        // The lesson may have been closed while its audio was being made.
+        try Task.checkCancellation()
+        let now = Date()
+        for url in urls { try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: url.path) }
+
+        let songID = Self.stableID(base)
+        let transcription = try LessonAudio.transcription(for: lesson, sourceFileName: (names.guitar as NSString).lastPathComponent)
+        writeTranscription(transcription, for: songID, part: .guitar)
+        let project = SongProject(id: songID, title: lesson.title, fileName: names.mix, stems: [
+            StemAsset(instrument: .guitar, fileName: names.guitar),
+            StemAsset(instrument: .drums, fileName: names.click, label: "Click"),
+        ])
+        try load(project)
+        currentLesson = lesson
+        removeOldLessonFiles(keeping: base)
+    }
+
+    private static let lessonFolder = "Lessons"
+    /// Lessons whose audio stays on disk; older ones are made again when opened (in a moment).
+    private static let keptLessons = 12
+
+    private func removeOldLessonFiles(keeping current: String) {
+        let folder = songsDirectory.appendingPathComponent(Self.lessonFolder, isDirectory: true)
+        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        // Group each lesson's files by its base name (the mix file's name).
+        var groups: [String: (date: Date, urls: [URL])] = [:]
+        for url in files {
+            var name = url.deletingPathExtension().lastPathComponent
+            for suffix in ["-guitar", "-click"] where name.hasSuffix(suffix) { name.removeLast(suffix.count) }
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            var group = groups[name] ?? (.distantPast, [])
+            group.date = max(group.date, date)
+            group.urls.append(url)
+            groups[name] = group
+        }
+        let lessonID = current.split(separator: "-").dropLast().joined(separator: "-")
+        let ordered = groups.sorted { $0.value.date > $1.value.date }
+        for (index, entry) in ordered.enumerated() where entry.key != current {
+            // Outdated versions of this lesson, and lessons beyond the most recent few.
+            let outdated = entry.key.split(separator: "-").dropLast().joined(separator: "-") == lessonID
+            if outdated || index >= Self.keptLessons {
+                for url in entry.value.urls { try? FileManager.default.removeItem(at: url) }
+                if let id = Self.optionalStableID(entry.key) {
+                    try? FileManager.default.removeItem(at: transcriptionURL(for: id, part: .guitar))
+                }
+            }
+        }
+    }
+
+    /// The same UUID for the same name on every launch (FNV-1a, twice).
+    private static func stableID(_ name: String) -> UUID {
+        func hash(_ seed: UInt64) -> UInt64 {
+            var value = seed
+            for byte in name.utf8 { value = (value ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+            return value
+        }
+        let a = hash(0xcbf2_9ce4_8422_2325), b = hash(0x8422_2325_cbf2_9ce4)
+        let bytes = (0..<8).map { UInt8(truncatingIfNeeded: a >> (8 * $0)) } + (0..<8).map { UInt8(truncatingIfNeeded: b >> (8 * $0)) }
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+
+    private static func optionalStableID(_ name: String) -> UUID? { name.isEmpty ? nil : stableID(name) }
 
     func stop() {
         player?.stop()
