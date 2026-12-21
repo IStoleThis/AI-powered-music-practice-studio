@@ -255,22 +255,23 @@ final class GuitarSynth {
 
     // MARK: - Rendering
 
-    /// Works on local copies of the state, one voice at a time. They can stay in registers for the
-    /// whole block, where going back to memory for every sample would cost several times as much
-    /// processor time (and battery) for the same sound.
     private func renderVoices(into output: UnsafeMutablePointer<Float>, count: Int) {
         let maxAge = Int(sampleRate * 30)
-        output.update(repeating: 0, count: count)
-        for index in 0..<voiceCount where voices[index].isActive {
-            var voice = voices[index]
-            voice.add(to: output, count: count, glide: glide, follow: follow, maxAge: maxAge)
-            voices[index] = voice
-        }
-
-        var body = self.body
-        var tail = self.tail
         for frame in 0..<count {
-            var y = body.tick(output[frame]) * master
+            var sum: Float = 0
+            for index in 0..<voiceCount where voices[index].isActive {
+                let x = voices[index].mixA * voices[index].a.tick(glide: glide)
+                    + voices[index].mixB * voices[index].b.tick(glide: glide)
+                let magnitude = abs(x)
+                voices[index].level = magnitude > voices[index].level ? magnitude : voices[index].level * follow
+                voices[index].age += 1
+                if (voices[index].level < 0.00012 && voices[index].age > 2 * voices[index].a.length)
+                    || voices[index].age > maxAge {
+                    voices[index].isActive = false
+                }
+                sum += x
+            }
+            var y = body.tick(sum) * master
             let magnitude = abs(y)
             tail = magnitude > tail ? magnitude : tail * follow
             if magnitude > 0.8 {   // soft ceiling for big chords
@@ -279,8 +280,6 @@ final class GuitarSynth {
             }
             output[frame] = y
         }
-        self.body = body
-        self.tail = tail
     }
 
     // MARK: - String design
@@ -393,22 +392,6 @@ final class GuitarSynth {
         init(a: Loop, b: Loop) {
             self.a = a
             self.b = b
-        }
-
-        /// Adds the voice's next `count` samples to `output`, or fewer if it fades out on the way.
-        @inline(__always)
-        mutating func add(to output: UnsafeMutablePointer<Float>, count: Int, glide: Float, follow: Float, maxAge: Int) {
-            for frame in 0..<count {
-                let x = mixA * a.tick(glide: glide) + mixB * b.tick(glide: glide)
-                output[frame] += x
-                let magnitude = abs(x)
-                level = magnitude > level ? magnitude : level * follow
-                age += 1
-                if (level < 0.00012 && age > 2 * a.length) || age > maxAge {
-                    isActive = false
-                    return
-                }
-            }
         }
     }
 
