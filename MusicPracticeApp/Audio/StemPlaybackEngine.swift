@@ -43,12 +43,27 @@ final class StemPlaybackEngine: ObservableObject {
         if isPlaying {
             // Re-anchor the clock so the position stays continuous across the change.
             let now = ProcessInfo.processInfo.systemUptime
-            playbackAnchor = min(duration, playbackAnchor + (now - uptimeAnchor) * Double(rate))
-            uptimeAnchor = now
+            playbackAnchor = livePosition
+            uptimeAnchor = max(now, uptimeAnchor)
         }
         rate = bounded
         timePitch.rate = bounded
         timePitch.bypass = abs(bounded - 1) < 0.001
+    }
+
+    /// The song position right now, computed from the clock rather than the last timer tick.
+    /// `currentTime` only updates twenty times a second; the guitar part and the score cursor
+    /// need the exact position.
+    var livePosition: TimeInterval {
+        guard isPlaying else { return currentTime }
+        let elapsed = max(0, ProcessInfo.processInfo.systemUptime - uptimeAnchor)
+        return min(duration, playbackAnchor + elapsed * Double(rate))
+    }
+
+    /// When (in system-uptime seconds) song position `time` is heard, or nil when not playing.
+    func uptime(atPosition time: TimeInterval) -> TimeInterval? {
+        guard isPlaying, rate > 0 else { return nil }
+        return uptimeAnchor + (time - playbackAnchor) / Double(rate)
     }
 
     /// Loads the supplied stem files. Missing stems are allowed; only supplied stems appear.
@@ -87,17 +102,20 @@ final class StemPlaybackEngine: ObservableObject {
             scheduleAll(from: currentTime)
             needsScheduling = false
         }
-        let startTime = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: ProcessInfo.processInfo.systemUptime + 0.08))
+        // Every track starts on the same host time, a moment from now. The clock is anchored to
+        // that moment (not to now) so the reported position matches what is actually heard.
+        let startUptime = ProcessInfo.processInfo.systemUptime + 0.08
+        let startTime = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: startUptime))
         players.values.forEach { $0.play(at: startTime) }
         playbackAnchor = currentTime
-        uptimeAnchor = ProcessInfo.processInfo.systemUptime
+        uptimeAnchor = startUptime
         isPlaying = true
         startProgressTimer()
     }
 
     func pause() {
         guard isPlaying else { return }
-        currentTime = min(duration, playbackAnchor + (ProcessInfo.processInfo.systemUptime - uptimeAnchor) * Double(rate))
+        currentTime = livePosition
         players.values.forEach { $0.pause() }
         isPlaying = false
         progressTimer?.invalidate()
@@ -141,10 +159,7 @@ final class StemPlaybackEngine: ObservableObject {
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isPlaying else { return }
-                self.currentTime = min(
-                    self.duration,
-                    self.playbackAnchor + (ProcessInfo.processInfo.systemUptime - self.uptimeAnchor) * Double(self.rate)
-                )
+                self.currentTime = self.livePosition
                 if self.currentTime >= self.duration {
                     self.players.values.forEach { $0.stop() }
                     self.needsScheduling = true

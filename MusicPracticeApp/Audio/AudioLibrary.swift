@@ -2,6 +2,17 @@ import AVFoundation
 import Foundation
 import SwiftUI
 
+/// What the play button plays.
+enum PlaybackSource: String, CaseIterable, Identifiable {
+    /// The song as imported.
+    case original
+    /// The separated tracks, with the levels, mutes and solos set in the mixer.
+    case mix
+
+    var id: String { rawValue }
+    var title: String { self == .original ? "Original song" : "Your mix" }
+}
+
 @MainActor
 final class AudioLibrary: ObservableObject {
     @Published private(set) var songs: [SongProject] = []
@@ -21,8 +32,65 @@ final class AudioLibrary: ObservableObject {
             stemEngine.setRate(playbackRate)
         }
     }
+    /// What `togglePlayback()` plays. Every screen shares it, so the play buttons always agree.
+    @Published private(set) var playbackSource: PlaybackSource = .original
 
     var isAnythingPlaying: Bool { isPlaying || isStemMixPlaying }
+
+    /// The song position right now, more precise than `currentTime` between timer ticks.
+    var livePlaybackTime: TimeInterval {
+        if isStemMixPlaying { return stemEngine.livePosition }
+        if isPlaying, let player { return player.currentTime }
+        return currentTime
+    }
+
+    /// The host-clock moment (see `HostClock`) when song position `time` is heard, or nil when
+    /// paused. Accounts for the short lead-in before the tracks start after play or a seek.
+    func hostTime(atSongTime time: TimeInterval) -> TimeInterval? {
+        let uptimeNow = ProcessInfo.processInfo.systemUptime
+        let hostNow = HostClock.now
+        let uptime: TimeInterval
+        if isStemMixPlaying, let heard = stemEngine.uptime(atPosition: time) {
+            uptime = heard
+        } else if isPlaying, let player {
+            uptime = uptimeNow + (time - player.currentTime) / Double(max(playbackRate, 0.01))
+        } else {
+            return nil
+        }
+        return hostNow + (uptime - uptimeNow)
+    }
+
+    /// Plays or pauses whatever `playbackSource` selects.
+    func togglePlayback() {
+        if isAnythingPlaying { pause() } else { play() }
+    }
+
+    func play() {
+        guard !isAnythingPlaying else { return }
+        if playbackSource == .mix && !availableStems.isEmpty {
+            toggleStemMixPlayback()
+        } else {
+            playPause()
+        }
+    }
+
+    func pause() {
+        if isStemMixPlaying {
+            toggleStemMixPlayback()
+        } else if isPlaying {
+            playPause()
+        }
+    }
+
+    /// Switches between the original song and the mix, carrying on from the same spot.
+    func setPlaybackSource(_ source: PlaybackSource) {
+        let resolved: PlaybackSource = availableStems.isEmpty ? .original : source
+        guard resolved != playbackSource else { return }
+        let wasPlaying = isAnythingPlaying
+        if wasPlaying { pause() }
+        playbackSource = resolved
+        if wasPlaying { play() }
+    }
 
     /// File of the song currently loaded for practice.
     var currentSongURL: URL? {
@@ -233,6 +301,7 @@ final class AudioLibrary: ObservableObject {
             mutedStems = []
             stemVolumes = [:]
         }
+        playbackSource = availableStems.isEmpty ? .original : .mix
     }
 
     func playPause() {
@@ -317,6 +386,7 @@ final class AudioLibrary: ObservableObject {
             mutedStems = []
             stemVolumes = [:]
             guitarTranscription = nil
+            playbackSource = .original
         }
         for name in [song.fileName] + song.stems.map(\.fileName) {
             try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(name))
@@ -409,6 +479,13 @@ final class AudioLibrary: ObservableObject {
                 result[stem.instrument] = url
             }
         }
+        // Reloading stops the stem engine; pause the mix cleanly instead of leaving it marked
+        // as playing (this happens when a split finishes while the mix is playing).
+        if isStemMixPlaying {
+            currentTime = stemEngine.livePosition
+            isStemMixPlaying = false
+            progressTimer?.invalidate()
+        }
         try stemEngine.load(stems: urls)
         availableStems = stemEngine.availableStems
         mutedStems = []
@@ -416,6 +493,12 @@ final class AudioLibrary: ObservableObject {
         stemVolumes = Dictionary(uniqueKeysWithValues: availableStems.map { ($0, Float(1)) })
         stemEngine.setRate(playbackRate)
         if !availableStems.isEmpty { duration = max(duration, stemEngine.duration) }
+        // New tracks are what the user wants to hear; the original stays one tap away.
+        if availableStems.isEmpty {
+            playbackSource = .original
+        } else if !isAnythingPlaying {
+            playbackSource = .mix
+        }
     }
 
     private func update(_ project: SongProject) {
@@ -434,7 +517,7 @@ final class AudioLibrary: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if self.isStemMixPlaying {
-                    self.currentTime = self.stemEngine.currentTime
+                    self.currentTime = self.stemEngine.livePosition
                     if self.currentTime >= self.stemEngine.duration {
                         self.stemEngine.stop()
                         self.isStemMixPlaying = false

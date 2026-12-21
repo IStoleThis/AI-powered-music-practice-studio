@@ -20,44 +20,57 @@ struct ContentView: View {
     /// cleared on dismissal: SwiftUI sets `isPresented` back to false *before* it calls
     /// `onCompletion`, so anything reset on dismissal is already gone when the file arrives.
     @State private var pendingImport: ImportRequest = .song
+    @State private var showingSettings = false
+    @State private var showingDiscover = false
     @State private var errorMessage: String?
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            LibraryDiscoverView(
-                library: library,
-                onImport: { requestImport(.song) },
-                onOpen: open,
-                onContinue: { selectedTab = DemoContent.Tab.practice.rawValue }
-            )
-            .tabItem { Label("Library", systemImage: "music.note.list") }
-            .tag(DemoContent.Tab.library.rawValue)
+        // The tabs are rebuilt when the theme changes; the sheets live outside them so a theme
+        // change doesn't close Settings.
+        ZStack {
+            TabView(selection: $selectedTab) {
+                LibraryView(
+                    library: library,
+                    onImport: { requestImport(.song) },
+                    onDiscover: { showingDiscover = true },
+                    onSettings: { showingSettings = true },
+                    onOpen: open,
+                    onContinue: { selectedTab = DemoContent.Tab.practice.rawValue }
+                )
+                .tabItem { Label("Library", systemImage: "music.note.list") }
+                .tag(DemoContent.Tab.library.rawValue)
 
-            PracticeView(
-                library: library,
-                separator: separator,
-                sixStemSeparator: sixStemSeparator,
-                transcriber: transcriber,
-                selectedTab: $selectedTab,
-                errorMessage: $errorMessage,
-                onImport: { requestImport(.song) },
-                onImportStem: { requestImport(.stem($0)) }
-            )
-            .tabItem { Label("Practice", systemImage: "play.circle.fill") }
-            .tag(DemoContent.Tab.practice.rawValue)
+                PracticeView(
+                    library: library,
+                    separator: separator,
+                    sixStemSeparator: sixStemSeparator,
+                    transcriber: transcriber,
+                    selectedTab: $selectedTab,
+                    errorMessage: $errorMessage,
+                    onImport: { requestImport(.song) },
+                    onImportStem: { requestImport(.stem($0)) }
+                )
+                .tabItem { Label("Practice", systemImage: "play.circle.fill") }
+                .tag(DemoContent.Tab.practice.rawValue)
 
-            GuitarFretboardView()
-                .tabItem { Label("Fretboard", image: "TabFretboard") }
-                .tag(DemoContent.Tab.guitar.rawValue)
+                GuitarFretboardView()
+                    .tabItem { Label("Fretboard", image: "TabFretboard") }
+                    .tag(DemoContent.Tab.guitar.rawValue)
 
-            SettingsView()
-                .tabItem { Label("Settings", systemImage: "gearshape") }
-                .tag(DemoContent.Tab.settings.rawValue)
+                MetronomeView()
+                    .tabItem { Label("Metronome", systemImage: "metronome.fill") }
+                    .tag(DemoContent.Tab.metronome.rawValue)
+            }
+            .tint(Theme.accent)
+            .id(appearanceTheme)
         }
-        .tint(Theme.accent)
-        .id(appearanceTheme)
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = keepScreenAwake }
-        .onChange(of: keepScreenAwake) { value in UIApplication.shared.isIdleTimerDisabled = value }
+        .sheet(isPresented: $showingSettings) {
+            SettingsView()
+        }
+        .sheet(isPresented: $showingDiscover) {
+            SpotifyView(library: library)
+                .tint(Theme.accent)
+        }
         .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: [.audio, .mp3, .wav, .mpeg4Audio, .aiff],
@@ -74,6 +87,7 @@ struct ContentView: View {
             Text(errorMessage ?? "")
         }
         .onAppear {
+            refreshScreenAwake()
             if DemoContent.isActive, !DemoContent.showsEmptyLibrary, let first = library.songs.first {
                 try? library.load(first)
                 library.seek(to: library.duration * 0.36)
@@ -81,7 +95,25 @@ struct ContentView: View {
             if DemoContent.isActive, !DemoContent.marksReadyLater {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { DemoContent.markReady() }
             }
+            if DemoContent.flag("screenshotSettings") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showingSettings = true }
+            }
+            if DemoContent.flag("screenshotDiscover") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showingDiscover = true }
+            }
         }
+        .onChange(of: keepScreenAwake) { _ in refreshScreenAwake() }
+        .onChange(of: library.isAnythingPlaying) { _ in refreshScreenAwake() }
+        .onChange(of: separator.isBusy) { _ in refreshScreenAwake() }
+        .onChange(of: sixStemSeparator.isBusy) { _ in refreshScreenAwake() }
+        .onChange(of: transcriber.isBusy) { _ in refreshScreenAwake() }
+    }
+
+    /// The screen stays on while a song plays or a model is working, and always when the user
+    /// turned on "Keep screen awake".
+    private func refreshScreenAwake() {
+        UIApplication.shared.isIdleTimerDisabled = keepScreenAwake || library.isAnythingPlaying
+            || separator.isBusy || sixStemSeparator.isBusy || transcriber.isBusy
     }
 
     private func open(_ song: SongProject) {
@@ -121,38 +153,18 @@ struct ContentView: View {
     }
 }
 
-
-/// Combines the local song library and Spotify discovery into one destination.
-private struct LibraryDiscoverView: View {
-    @ObservedObject var library: AudioLibrary
-    let onImport: () -> Void
-    let onOpen: (SongProject) -> Void
-    let onContinue: () -> Void
-    @State private var section = "Library"
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Picker("Library section", selection: $section) {
-                Text("Library").tag("Library")
-                Text("Discover").tag("Discover")
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            if section == "Library" {
-                LibraryView(library: library, onImport: onImport, onOpen: onOpen, onContinue: onContinue)
-            } else {
-                SpotifyView(library: library)
-            }
-        }
-        .background(AppBackground())
-    }
-}
-
-/// App-wide preferences.
+/// App-wide preferences, opened from the gear on the Library screen.
 private struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
     @AppStorage("keepScreenAwake") private var keepScreenAwake = false
     @AppStorage("appearanceTheme") private var appearanceTheme = AppearanceTheme.original.rawValue
+
+    private var version: String? {
+        let info = Bundle.main.infoDictionary
+        guard let short = info?["CFBundleShortVersionString"] as? String, !short.isEmpty,
+              !short.contains("$") else { return nil }
+        return short
+    }
 
     var body: some View {
         NavigationStack {
@@ -165,10 +177,6 @@ private struct SettingsView: View {
                     } label: {
                         Label("Theme", systemImage: "paintpalette")
                     }
-
-                    Text("Choose a color theme for the app. Your selection is saved automatically.")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.secondaryText)
                 } header: {
                     Text("Appearance")
                 }
@@ -177,29 +185,31 @@ private struct SettingsView: View {
                     Toggle(isOn: $keepScreenAwake) {
                         Label("Keep screen awake", systemImage: "sun.max")
                     }
-                    Text("Prevents your iPhone from auto-locking while you practice.")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.secondaryText)
                 } header: {
                     Text("Practice")
+                } footer: {
+                    Text("The screen always stays on while a song plays. Turn this on to keep it on while you read the tab with the song paused, too.")
                 }
 
                 Section {
-                    LabeledContent("Audio processing", value: "On-device")
-                    LabeledContent("Primary instrument", value: "Guitar")
+                    LabeledContent("Version", value: version ?? "Development build")
                 } header: {
-                    Text("App preferences")
+                    Text("About")
                 } footer: {
-                    Text("Music Practice Studio keeps practice processing on your device whenever supported.")
-                }
-
-                Section("About") {
-                    LabeledContent("App", value: "Music Practice Studio")
+                    Text("Songs are split and transcribed privately on this iPhone. Notes found with Spotify's Basic Pitch; scores drawn with alphaTab and the Bravura font.")
                 }
             }
             .scrollContentBackground(.hidden)
             .background(AppBackground())
             .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
         }
+        .tint(Theme.accent)
+        .preferredColorScheme(.dark)
     }
 }

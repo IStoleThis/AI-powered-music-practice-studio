@@ -5,7 +5,7 @@ import Foundation
 /// with `-screenshotDemo YES`). Release builds compile this to no-ops.
 enum DemoContent {
     enum Tab: Int {
-        case library = 0, practice, guitar, settings
+        case library = 0, practice, guitar, metronome
     }
 
     static var isActive: Bool {
@@ -26,9 +26,8 @@ enum DemoContent {
         switch UserDefaults.standard.string(forKey: "screenshotTab") {
         case "practice": return .practice
         case "guitar": return .guitar
-        case "settings": return .settings
-        case "spotify": return .library
-        default: return .library
+        case "metronome": return .metronome
+        default: return .library   // Settings and Spotify open as sheets over the Library
         }
     }
 
@@ -52,7 +51,7 @@ enum DemoContent {
         isActive && UserDefaults.standard.bool(forKey: key)
     }
 
-    /// Practice-screen section to scroll to: "sheetmusic", "mixer", "separation" or "metronome".
+    /// Practice-screen section to scroll to: "sheetmusic" or "instruments".
     static var scrollTarget: String? {
         isActive ? UserDefaults.standard.string(forKey: "screenshotScroll") : nil
     }

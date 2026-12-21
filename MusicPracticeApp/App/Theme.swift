@@ -262,6 +262,48 @@ struct CircleIconButton: View {
     }
 }
 
+/// Playback speed as a round button beside the play controls. Shows the current speed and
+/// opens a short list of practice speeds. Used on every screen with a player, so it always
+/// looks and works the same.
+struct PlaybackSpeedButton: View {
+    @Binding var rate: Float
+    var size: CGFloat = 46
+
+    private static let options: [Float] = [0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5]
+
+    var body: some View {
+        Menu {
+            Section {
+                Picker("Speed", selection: Binding(get: { rate }, set: { value in
+                    Haptics.selection()
+                    rate = value
+                })) {
+                    ForEach(Self.options, id: \.self) { value in
+                        Text(value == 1 ? "1× (normal)" : Self.label(value)).tag(value)
+                    }
+                }
+            } header: {
+                Text("Speed · the pitch stays the same")
+            }
+        } label: {
+            Text(Self.label(rate))
+                .font(.system(size: size * 0.31, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(abs(rate - 1) < 0.001 ? Color.white : Theme.accent)
+                .frame(width: size, height: size)
+                .background(Color.white.opacity(abs(rate - 1) < 0.001 ? 0.09 : 0.14), in: Circle())
+                .overlay(Circle().strokeBorder(abs(rate - 1) < 0.001 ? Color.white.opacity(0.08) : Theme.accent.opacity(0.5),
+                                               lineWidth: 1))
+        }
+        .accessibilityLabel("Playback speed")
+        .accessibilityValue(Self.label(rate))
+    }
+
+    static func label(_ value: Float) -> String { String(format: "%g×", value) }
+}
+
 /// Small selectable capsule (speed presets, filters).
 struct Chip: View {
     let title: String
