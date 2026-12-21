@@ -5,7 +5,7 @@ import Foundation
 /// with `-screenshotDemo YES`). Release builds compile this to no-ops.
 enum DemoContent {
     enum Tab: Int {
-        case library = 0, practice, guitar, metronome
+        case library = 0, practice, guitar, metronome, learn
     }
 
     static var isActive: Bool {
@@ -27,6 +27,7 @@ enum DemoContent {
         case "practice": return .practice
         case "guitar": return .guitar
         case "metronome": return .metronome
+        case "learn": return .learn
         default: return .library   // Settings and Spotify open as sheets over the Library
         }
     }
@@ -35,6 +36,7 @@ enum DemoContent {
     /// page after drawing, note detection after finishing) instead of after a fixed delay.
     static var marksReadyLater: Bool {
         flag("screenshotDetect") || flag("screenshotSheet") || flag("screenshotFindGuitars")
+            || flag("screenshotLesson") || flag("screenshotLessonFingers") || flag("screenshotLessonDone")
     }
 
     /// Tells the screenshot workflow that the first screen has finished drawing.
