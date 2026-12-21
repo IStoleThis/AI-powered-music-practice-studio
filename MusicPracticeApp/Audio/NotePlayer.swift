@@ -119,8 +119,8 @@ final class NotePlayer {
     }
 
     /// Pauses the engine once no note has been asked for in a while and the last one has faded.
-    private func restWhenQuiet(checkingIn delay: TimeInterval = NotePlayer.restDelay) {
-        restAlarm.set(in: delay) { [weak self] in
+    private func restWhenQuiet(checkingIn delay: TimeInterval? = nil) {
+        restAlarm.set(in: delay ?? Self.restDelay) { [weak self] in
             guard let self, self.engine.isRunning else { return }
             let idle = HostClock.now - self.lastCommand
             if idle < Self.restDelay {
