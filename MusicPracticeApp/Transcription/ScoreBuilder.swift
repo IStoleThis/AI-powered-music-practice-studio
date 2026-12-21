@@ -12,6 +12,8 @@ struct ScoreDocument: Codable, Equatable, Sendable {
         var tied: Bool
         /// Detection confidence 0...1.
         var confidence: Double
+        /// Fretting finger (1 index ... 4 little), when the music says.
+        var finger: Int? = nil
     }
 
     struct Beat: Codable, Equatable, Sendable {
@@ -100,8 +102,13 @@ enum ScoreBuilder {
         for note in notes {
             let onset = slot(note.start)
             let release = max(onset + 1, slot(note.end))
+            var position: GuitarFingering.Position?
+            if let string = note.string, let fret = note.fret, (0..<6).contains(string), fret >= 0 {
+                position = GuitarFingering.Position(string: string, fret: fret)
+            }
             groups[onset, default: []].append(QuantizedNote(midi: note.midi, onset: onset, release: release,
-                                                            amplitude: note.amplitude))
+                                                            amplitude: note.amplitude, position: position,
+                                                            finger: note.finger))
         }
         let onsets = groups.keys.sorted()
         var chords: [Chord] = []
@@ -123,10 +130,11 @@ enum ScoreBuilder {
                                       subdivisions: s, time: time(ofSlot:))], 0)
         }
 
-        // 2. Strings and frets for every chord.
+        // 2. Strings and frets for every chord (as written, when the notes say where).
         let positions = GuitarFingering.assign(chords.map { chord in
             GuitarFingering.ChordInput(pitches: chord.notes.map(\.midi), weights: chord.notes.map(\.amplitude),
-                                       time: time(ofSlot: chord.onset))
+                                       time: time(ofSlot: chord.onset),
+                                       fixed: chord.notes.allSatisfy { $0.position != nil } ? chord.notes.map(\.position) : nil)
         })
         for index in chords.indices {
             chords[index].positions = positions[index]
@@ -183,7 +191,8 @@ enum ScoreBuilder {
                     if let chord {
                         beat.notes = zip(chords[chord].notes, chords[chord].positions).map { note, position in
                             ScoreDocument.Note(string: position!.string + 1, fret: position!.fret, midi: note.midi,
-                                               tied: tied, confidence: (note.amplitude * 100).rounded() / 100)
+                                               tied: tied, confidence: (note.amplitude * 100).rounded() / 100,
+                                               finger: note.finger)
                         }
                         tied = true
                     }
@@ -224,6 +233,9 @@ enum ScoreBuilder {
         var onset: Int
         var release: Int
         var amplitude: Double
+        /// Where it's played, when the notes say (lessons).
+        var position: GuitarFingering.Position? = nil
+        var finger: Int? = nil
     }
 
     private struct Chord {
@@ -252,7 +264,8 @@ enum ScoreBuilder {
         }
         var sorted = byPitch.values.sorted { $0.midi < $1.midi }
         sorted = sorted.filter { upper in
-            !sorted.contains { lower in
+            // Written notes are never overtones.
+            upper.position != nil || !sorted.contains { lower in
                 [12, 19, 24].contains(upper.midi - lower.midi) && upper.amplitude < options.overtoneRatio * lower.amplitude
             }
         }

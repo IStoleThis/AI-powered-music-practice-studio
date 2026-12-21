@@ -25,6 +25,8 @@ enum GuitarFingering {
         var weights: [Double]
         /// Start time in seconds, used to relax hand-movement costs across rests.
         var time: Double
+        /// A position for every pitch when the fingering is already known (lessons): used as is.
+        var fixed: [Position?]? = nil
     }
 
     /// For every chord, one position per pitch (nil where a note had to be left out).
@@ -39,6 +41,10 @@ enum GuitarFingering {
         }
 
         let candidates: [[Candidate]] = chords.map { chord in
+            if let fixed = chord.fixed, fixed.count == chord.pitches.count, fixed.allSatisfy({ $0 != nil }) {
+                let positions = fixed.compactMap { $0 }
+                return [Candidate(positions: fixed, cost: 0, hand: handPosition(positions))]
+            }
             let pitches = chord.pitches
             var active = Array(pitches.indices)
             while true {

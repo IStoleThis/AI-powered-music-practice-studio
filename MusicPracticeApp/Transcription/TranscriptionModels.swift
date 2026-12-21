@@ -4,7 +4,7 @@ import Foundation
 // building. This folder only uses Foundation so the same files also build and run their
 // unit tests on Linux (see Package.swift at the repository root).
 
-/// One note found in an isolated instrument recording.
+/// One note found in an isolated instrument recording, or written in a lesson.
 struct DetectedNote: Codable, Equatable, Sendable {
     /// MIDI pitch (60 = middle C).
     var midi: Int
@@ -13,19 +13,29 @@ struct DetectedNote: Codable, Equatable, Sendable {
     var end: Double
     /// Mean model activation while the note sounds, 0...1. Low values are less certain.
     var amplitude: Double
+    /// Where the note is played, when that is known (lessons): string 0 = low E ... 5 = high E,
+    /// and the fret. Detected notes leave these out and get a suggested fingering in the score.
+    var string: Int?
+    var fret: Int?
+    /// Fretting finger: 1 index ... 4 little finger.
+    var finger: Int?
 
     var duration: Double { end - start }
 
-    init(midi: Int, start: Double, end: Double, amplitude: Double) {
+    init(midi: Int, start: Double, end: Double, amplitude: Double,
+         string: Int? = nil, fret: Int? = nil, finger: Int? = nil) {
         self.midi = midi
         self.start = start
         self.end = end
         self.amplitude = amplitude
+        self.string = string
+        self.fret = fret
+        self.finger = finger
     }
 
     // Short keys keep a few thousand notes per song small on disk.
     private enum CodingKeys: String, CodingKey {
-        case midi = "p", start = "s", end = "e", amplitude = "a"
+        case midi = "p", start = "s", end = "e", amplitude = "a", string = "g", fret = "f", finger = "h"
     }
 }
 

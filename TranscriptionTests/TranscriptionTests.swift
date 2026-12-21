@@ -386,6 +386,45 @@ final class ScoreBuilderTests: XCTestCase {
         XCTAssertEqual(tiedNote["tied"] as? Bool, true, "note.tied")
     }
 
+    func testWrittenPositionsAreKept() throws {
+        // E4 written on string 2 (B), fret 5 with the little finger: the suggested fingering would
+        // be the open high E string.
+        var written = note(64, beat: 0, beats: 2)
+        written.string = 4
+        written.fret = 5
+        written.finger = 4
+        let suggested = note(64, beat: 2, beats: 2)
+        let document = ScoreBuilder.build(transcription([written, suggested]), title: "Positions", songDuration: 20)
+        let notes = document.bars[0].beats.flatMap(\.notes)
+        XCTAssertEqual(notes.count, 2)
+        XCTAssertEqual(notes[0].string, 5, "alphaTab counts strings from the lowest, starting at 1")
+        XCTAssertEqual(notes[0].fret, 5)
+        XCTAssertEqual(notes[0].finger, 4)
+        XCTAssertEqual(notes[1].fret, 0)
+        XCTAssertNil(notes[1].finger)
+        // An octave written on purpose isn't dropped as an overtone.
+        var low = note(52, beat: 0, beats: 1)
+        low.string = 2
+        low.fret = 2
+        var high = note(64, beat: 0, beats: 1)
+        high.amplitude = 0.3
+        high.string = 5
+        high.fret = 0
+        let chord = ScoreBuilder.build(transcription([low, high]), title: "Octave", songDuration: 20)
+        XCTAssertEqual(chord.bars[0].beats[0].notes.count, 2)
+    }
+
+    func testNotesWithoutPositionsStillDecode() throws {
+        let old = try JSONDecoder().decode(DetectedNote.self, from: Data(#"{"p":60,"s":1,"e":2,"a":0.5}"#.utf8))
+        XCTAssertNil(old.string)
+        XCTAssertNil(old.finger)
+        let written = DetectedNote(midi: 60, start: 1, end: 2, amplitude: 0.9, string: 4, fret: 1, finger: 1)
+        let data = try JSONEncoder().encode(written)
+        XCTAssertEqual(try JSONDecoder().decode(DetectedNote.self, from: data), written)
+        let plain = String(data: try JSONEncoder().encode(old), encoding: .utf8) ?? ""
+        XCTAssertFalse(plain.contains("\"g\""), "detected notes stay as small on disk as before")
+    }
+
     func testNoNotesStillGivesOneEmptyBar() {
         let document = ScoreBuilder.build(transcription([]), title: "Empty", songDuration: 20)
         XCTAssertEqual(document.bars.count, 1)
