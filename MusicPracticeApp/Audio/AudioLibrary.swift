@@ -24,8 +24,11 @@ final class AudioLibrary: ObservableObject {
     @Published private(set) var stemVolumes: [InstrumentStem: Float] = [:]
     @Published private(set) var duration: TimeInterval = 0
     @Published private(set) var currentTime: TimeInterval = 0
-    /// Notes, beat and key detected in the current song's guitar track, if any.
+    /// Notes, beat and key detected in the guitar the sheet music follows (`tabPart`), if any.
     @Published private(set) var guitarTranscription: GuitarTranscription?
+    /// The guitar the sheet music follows: `.guitar` (the whole guitar track) or, when the guitar
+    /// track was split into separate guitars, one of them.
+    @Published private(set) var tabPart: InstrumentStem = .guitar
     @Published var playbackRate: Float = 1.0 {
         didSet {
             player?.rate = playbackRate
@@ -222,6 +225,8 @@ final class AudioLibrary: ObservableObject {
         }
         let previousGuitar = project.stems.filter { $0.instrument == .guitar }
         project.stems.removeAll { $0.instrument == .guitar }
+        // The separate guitars belong to the old guitar track.
+        let previousParts = Self.removeGuitarParts(from: &project)
         project.stems.append(contentsOf: generated)
 
         do {
@@ -238,6 +243,7 @@ final class AudioLibrary: ObservableObject {
         for previous in previousGuitar {
             try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
         }
+        deleteGuitarParts(previousParts, of: project.id)
     }
 
     /// Imports a user-supplied stem and copies it into the app's private song folder.
@@ -261,12 +267,15 @@ final class AudioLibrary: ObservableObject {
             _ = try AVAudioFile(forReading: destination)
             let previousStems = project.stems.filter { $0.instrument == instrument }
             project.stems.removeAll { $0.instrument == instrument }
+            // A new guitar track replaces the separate guitars found in the old one.
+            let previousParts = instrument == .guitar ? Self.removeGuitarParts(from: &project) : []
             project.stems.append(StemAsset(instrument: instrument, fileName: destination.lastPathComponent))
             try loadStemFiles(for: project)
             update(project)
             for previous in previousStems {
                 try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(previous.fileName))
             }
+            deleteGuitarParts(previousParts, of: project.id)
         } catch {
             try? loadStemFiles(for: originalProject)
             try? FileManager.default.removeItem(at: destination)
@@ -291,7 +300,8 @@ final class AudioLibrary: ObservableObject {
         currentSong = refreshed
         duration = newPlayer.duration
         currentTime = 0
-        guitarTranscription = readTranscription(for: refreshed.id)
+        tabPart = Self.resolvedTabPart(refreshed.tabPart, in: refreshed)
+        guitarTranscription = readTranscription(for: refreshed.id, part: tabPart)
         do {
             try loadStemFiles(for: refreshed)
         } catch {
@@ -386,12 +396,15 @@ final class AudioLibrary: ObservableObject {
             mutedStems = []
             stemVolumes = [:]
             guitarTranscription = nil
+            tabPart = .guitar
             playbackSource = .original
         }
         for name in [song.fileName] + song.stems.map(\.fileName) {
             try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(name))
         }
-        try? FileManager.default.removeItem(at: transcriptionURL(for: song.id))
+        for part in [InstrumentStem.guitar] + InstrumentStem.guitarParts {
+            try? FileManager.default.removeItem(at: transcriptionURL(for: song.id, part: part))
+        }
         songs.removeAll { $0.id == song.id }
         saveLibrary()
     }
@@ -407,11 +420,161 @@ final class AudioLibrary: ObservableObject {
 
     // MARK: - Guitar notes
 
-    /// File of the current song's guitar track, if it has one on disk.
-    var guitarStemURL: URL? {
-        guard let stem = currentSong?.stems.last(where: { $0.instrument == .guitar }) else { return nil }
+    /// File of the guitar the sheet music follows (`tabPart`), if it is on disk.
+    var guitarStemURL: URL? { stemURL(for: tabPart) }
+
+    /// File of one of the current song's tracks, if it is on disk.
+    func stemURL(for instrument: InstrumentStem) -> URL? {
+        guard let stem = currentSong?.stems.last(where: { $0.instrument == instrument }) else { return nil }
         let url = songsDirectory.appendingPathComponent(stem.fileName)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    // MARK: - Separate guitars
+
+    /// The separate guitars found in the current song's guitar track, left to right.
+    var guitarParts: [InstrumentStem] {
+        let present = Set(currentSong?.stems.map(\.instrument) ?? [])
+        return InstrumentStem.guitarParts.filter { present.contains($0) }
+    }
+
+    /// The name to show for a track: a separate guitar's own name ("Left guitar"), "All guitars"
+    /// for the whole guitar track once it has been split, or the instrument's name.
+    func title(for stem: InstrumentStem) -> String {
+        if let label = currentSong?.stems.last(where: { $0.instrument == stem })?.label, !label.isEmpty {
+            return label
+        }
+        if stem == .guitar && !guitarParts.isEmpty { return "All guitars" }
+        return stem.title
+    }
+
+    /// The name of the guitar the sheet music follows.
+    var tabTitle: String { title(for: tabPart) }
+
+    /// The mixer tracks that sound the guitar the sheet music follows.
+    var tabStems: [InstrumentStem] {
+        tabPart == .guitar ? availableStems.filter(\.isGuitar) : availableStems.filter { $0 == tabPart }
+    }
+
+    /// True when the guitar track has not been searched for separate guitars yet.
+    var canLookForGuitarParts: Bool {
+        guard let song = currentSong, guitarParts.isEmpty,
+              let guitar = song.stems.last(where: { $0.instrument == .guitar }), stemURL(for: .guitar) != nil else {
+            return false
+        }
+        return song.checkedGuitarFile != guitar.fileName
+    }
+
+    /// Looks for separate guitars in the current song's guitar track and, when there are
+    /// several, gives each its own track (replacing the guitar track in the mix) and points the
+    /// sheet music at the loudest. Returns what was found.
+    @discardableResult
+    func splitGuitarParts(using splitter: GuitarPartSplitService) async throws -> GuitarSplitResult {
+        guard var project = currentSong else {
+            throw NSError(domain: "MusicPractice", code: 7, userInfo: [NSLocalizedDescriptionKey: "Choose a song first."])
+        }
+        guard let guitar = project.stems.last(where: { $0.instrument == .guitar }), let guitarURL = stemURL(for: .guitar) else {
+            throw NSError(domain: "MusicPractice", code: 8, userInfo: [NSLocalizedDescriptionKey: "This song has no guitar track yet. Isolate the guitar first."])
+        }
+        let result = try await splitter.split(guitarURL: guitarURL, projectID: project.id, outputDirectory: songsDirectory)
+        // The user may have opened another song meanwhile; work on the song that was split, as
+        // it is now. If it was deleted or got a new guitar track, these guitars are of no use.
+        guard let latest = songs.first(where: { $0.id == project.id }),
+              latest.stems.contains(where: { $0.fileName == guitar.fileName }) else {
+            deleteFiles(of: result.parts)
+            return result
+        }
+        project = latest
+        project.checkedGuitarFile = guitar.fileName
+        guard result.foundSeveral else {
+            update(project)
+            return result
+        }
+        let originalProject = project
+        let previousParts = Self.removeGuitarParts(from: &project)
+        project.stems.append(contentsOf: result.parts)
+        if let loudest = result.shares.indices.max(by: { result.shares[$0] < result.shares[$1] }) {
+            project.tabPart = result.parts[loudest].instrument
+        }
+        if currentSong?.id == project.id {
+            do {
+                try loadStemFiles(for: project)
+            } catch {
+                try? loadStemFiles(for: originalProject)
+                deleteFiles(of: result.parts)
+                throw error
+            }
+        }
+        update(project)
+        // Old notes for these track names belong to the old guitars: remove them before reading.
+        deleteGuitarParts(previousParts, of: project.id)
+        if currentSong?.id == project.id {
+            tabPart = Self.resolvedTabPart(project.tabPart, in: project)
+            guitarTranscription = readTranscription(for: project.id, part: tabPart)
+        }
+        return result
+    }
+
+    /// Puts the separate guitars back together: the guitar track plays again as one track.
+    func mergeGuitarParts() {
+        guard var project = currentSong else { return }
+        let parts = Self.removeGuitarParts(from: &project)
+        guard !parts.isEmpty else { return }
+        if let guitar = project.stems.last(where: { $0.instrument == .guitar }) {
+            project.checkedGuitarFile = guitar.fileName   // don't offer to split it again
+        }
+        try? loadStemFiles(for: project)
+        update(project)
+        tabPart = .guitar
+        guitarTranscription = readTranscription(for: project.id, part: .guitar)
+        deleteGuitarParts(parts, of: project.id)
+    }
+
+    /// Points the sheet music at one of the separate guitars, or at all of them (`.guitar`).
+    func setTabPart(_ part: InstrumentStem) {
+        guard var project = currentSong else { return }
+        let resolved = Self.resolvedTabPart(part, in: project)
+        guard resolved != tabPart else { return }
+        tabPart = resolved
+        project.tabPart = resolved == .guitar ? nil : resolved
+        update(project)
+        guitarTranscription = readTranscription(for: project.id, part: resolved)
+    }
+
+    private static func resolvedTabPart(_ part: InstrumentStem?, in project: SongProject) -> InstrumentStem {
+        guard let part, part.isGuitarPart, project.stems.contains(where: { $0.instrument == part }) else { return .guitar }
+        return part
+    }
+
+    /// Takes the separate guitars out of `project` (and the sheet music off them); returns them so
+    /// their files can be deleted once the change is safely in place.
+    private static func removeGuitarParts(from project: inout SongProject) -> [StemAsset] {
+        let parts = project.stems.filter { $0.instrument.isGuitarPart }
+        project.stems.removeAll { $0.instrument.isGuitarPart }
+        project.tabPart = nil
+        return parts
+    }
+
+    /// Deletes separate guitars' files and notes. If the sheet music followed one that is gone,
+    /// it follows the whole guitar track again.
+    private func deleteGuitarParts(_ parts: [StemAsset], of songID: UUID) {
+        guard !parts.isEmpty else { return }
+        deleteFiles(of: parts)
+        for part in parts {
+            try? FileManager.default.removeItem(at: transcriptionURL(for: songID, part: part.instrument))
+        }
+        guard let song = currentSong, song.id == songID, tabPart.isGuitarPart else { return }
+        let current = tabPart
+        if !song.stems.contains(where: { $0.instrument == current }) {
+            tabPart = .guitar
+            guitarTranscription = readTranscription(for: songID, part: .guitar)
+        }
+    }
+
+    private func deleteFiles(of stems: [StemAsset]) {
+        for stem in stems {
+            try? FileManager.default.removeItem(at: songsDirectory.appendingPathComponent(stem.fileName))
+        }
     }
 
     /// True when the saved notes were detected in a guitar track that has since been replaced.
@@ -428,18 +591,24 @@ final class AudioLibrary: ObservableObject {
         guard let guitarURL = guitarStemURL else {
             throw NSError(domain: "MusicPractice", code: 6, userInfo: [NSLocalizedDescriptionKey: "This song has no guitar track yet. Isolate the guitar (or add a guitar track file) first."])
         }
+        let part = tabPart
         let songURL = songsDirectory.appendingPathComponent(song.fileName)
         var result = try await transcriber.transcribe(guitarURL: guitarURL, songURL: songURL)
-        // Detecting again keeps the reader's key, tempo and time signature choices.
-        if let previous = readTranscription(for: song.id) {
+        // Detecting again keeps the reader's key, tempo and time signature choices; a guitar
+        // without notes yet starts from the choices made for the song's other guitars.
+        var previous = readTranscription(for: song.id, part: part)
+        for other in [InstrumentStem.guitar] + InstrumentStem.guitarParts where previous == nil && other != part {
+            previous = readTranscription(for: song.id, part: other)
+        }
+        if let previous {
             result.settings.keyOverride = previous.settings.keyOverride
             result.settings.tempoMultiplier = previous.settings.tempoMultiplier
             if previous.settings.beatsPerBar != previous.detectedBeatsPerBar {
                 result.settings.beatsPerBar = previous.settings.beatsPerBar
             }
         }
-        writeTranscription(result, for: song.id)
-        if currentSong?.id == song.id { guitarTranscription = result }
+        writeTranscription(result, for: song.id, part: part)
+        if currentSong?.id == song.id && tabPart == part { guitarTranscription = result }
     }
 
     /// Saves changes to how the score is laid out (time signature, bar lines, tempo, key).
@@ -448,37 +617,40 @@ final class AudioLibrary: ObservableObject {
               transcription.settings != settings else { return }
         transcription.settings = settings
         guitarTranscription = transcription
-        writeTranscription(transcription, for: song.id)
+        writeTranscription(transcription, for: song.id, part: tabPart)
     }
 
-    /// The detected notes are kept next to the song's audio, one file per song.
-    nonisolated static func transcriptionFileName(for songID: UUID) -> String {
-        "\(songID.uuidString)-guitar-notes.json"
+    /// The detected notes are kept next to the song's audio: one file for the guitar track and
+    /// one for each separate guitar found in it.
+    nonisolated static func transcriptionFileName(for songID: UUID, part: InstrumentStem = .guitar) -> String {
+        part == .guitar ? "\(songID.uuidString)-guitar-notes.json" : "\(songID.uuidString)-\(part.rawValue)-notes.json"
     }
 
-    private func transcriptionURL(for songID: UUID) -> URL {
-        songsDirectory.appendingPathComponent(Self.transcriptionFileName(for: songID))
+    private func transcriptionURL(for songID: UUID, part: InstrumentStem) -> URL {
+        songsDirectory.appendingPathComponent(Self.transcriptionFileName(for: songID, part: part))
     }
 
-    private func readTranscription(for songID: UUID) -> GuitarTranscription? {
-        guard let data = try? Data(contentsOf: transcriptionURL(for: songID)),
+    private func readTranscription(for songID: UUID, part: InstrumentStem) -> GuitarTranscription? {
+        guard let data = try? Data(contentsOf: transcriptionURL(for: songID, part: part)),
               let decoded = try? JSONDecoder().decode(GuitarTranscription.self, from: data),
               decoded.format == GuitarTranscription.currentFormat else { return nil }
         return decoded
     }
 
-    private func writeTranscription(_ transcription: GuitarTranscription, for songID: UUID) {
+    private func writeTranscription(_ transcription: GuitarTranscription, for songID: UUID, part: InstrumentStem) {
         guard let data = try? JSONEncoder().encode(transcription) else { return }
-        try? data.write(to: transcriptionURL(for: songID), options: .atomic)
+        try? data.write(to: transcriptionURL(for: songID, part: part), options: .atomic)
     }
 
     private func loadStemFiles(for project: SongProject) throws {
-        let urls = project.stems.reduce(into: [InstrumentStem: URL]()) { result, stem in
+        var urls = project.stems.reduce(into: [InstrumentStem: URL]()) { result, stem in
             let url = songsDirectory.appendingPathComponent(stem.fileName)
             if FileManager.default.fileExists(atPath: url.path) {
                 result[stem.instrument] = url
             }
         }
+        // The separate guitars add up to the guitar track, so they play instead of it.
+        if urls.keys.contains(where: \.isGuitarPart) { urls[.guitar] = nil }
         // Reloading stops the stem engine; pause the mix cleanly instead of leaving it marked
         // as playing (this happens when a split finishes while the mix is playing).
         if isStemMixPlaying {

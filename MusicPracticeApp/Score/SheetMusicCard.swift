@@ -6,6 +6,7 @@ struct SheetMusicCard: View {
     @ObservedObject var library: AudioLibrary
     @ObservedObject var transcriber: GuitarTranscriber
     @ObservedObject var sixStemSeparator: HTDemucsSixStemService
+    @ObservedObject var guitarSplitter: GuitarPartSplitService
     /// The four-track split is running; the guitar models wait so they don't compete for memory.
     var isSplitting: Bool
     let onOpen: () -> Void
@@ -16,10 +17,11 @@ struct SheetMusicCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             CardHeader(title: "Sheet music & tab", systemImage: "music.note.list", tint: Self.tint) {
-                if library.guitarTranscription != nil, !transcriber.isBusy {
+                if library.guitarTranscription != nil, !transcriber.isBusy, library.guitarParts.isEmpty {
                     Badge(text: "Guitar", color: InstrumentStem.guitar.color)
                 }
             }
+            if !library.guitarParts.isEmpty { partPicker }
             content
         }
         .card()
@@ -30,12 +32,58 @@ struct SheetMusicCard: View {
         }
     }
 
+    /// Which guitar the tab is for, when the guitar track holds several.
+    private var partPicker: some View {
+        Menu {
+            Picker("Guitar", selection: Binding(get: { library.tabPart }, set: { library.setTabPart($0) })) {
+                ForEach(library.guitarParts) { part in
+                    Text(library.title(for: part)).tag(part)
+                }
+                Text(library.title(for: .guitar)).tag(InstrumentStem.guitar)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                InstrumentIcon(stem: library.tabPart, size: 13)
+                    .frame(width: 28, height: 28)
+                    .background(library.tabPart.color.opacity(0.18), in: Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Tab for")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.tertiaryText)
+                    Text(library.tabTitle)
+                        .font(.rounded(.subheadline, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .disabled(transcriber.isBusy)
+        .accessibilityLabel("Tab for \(library.tabTitle)")
+        .accessibilityHint("Choose which guitar the sheet music follows")
+    }
+
+    /// What finding the notes will listen to.
+    private var findExplanation: String {
+        let rest = "then read them as notation or tab that follows the song as it plays."
+        if library.guitarParts.isEmpty { return "Find the notes in the guitar track, \(rest)" }
+        if library.tabPart == .guitar { return "Find the notes of all the guitars together, \(rest)" }
+        return "Find the notes the \(library.tabTitle.lowercased()) plays, \(rest)"
+    }
+
     @ViewBuilder private var content: some View {
         if transcriber.isBusy {
             ProgressRow(title: "Finding the notes", value: transcriber.progress, status: transcriber.status) {
                 Button("Stop", role: .destructive) { transcriber.cancel() }
                     .font(.caption.weight(.bold))
             }
+        } else if guitarSplitter.isBusy && library.guitarTranscription == nil {
+            ProgressRow(title: "Finding each guitar", value: guitarSplitter.progress, status: guitarSplitter.status)
         } else if sixStemSeparator.isBusy && library.guitarTranscription == nil {
             ProgressRow(title: "Isolating the guitar", value: sixStemSeparator.progress, status: sixStemSeparator.status) {
                 Button("Stop", role: .destructive) { sixStemSeparator.cancel() }
@@ -64,14 +112,14 @@ struct SheetMusicCard: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.plain)
-            .disabled(isSplitting || sixStemSeparator.isBusy || library.guitarStemURL == nil)
+            .disabled(isSplitting || sixStemSeparator.isBusy || guitarSplitter.isBusy || library.guitarStemURL == nil)
         } else if library.guitarStemURL != nil {
-            explanation("Find the notes in the guitar track, then read them as notation or tab that follows the song as it plays.")
+            explanation(findExplanation)
             Button(action: detect) {
-                Label("Find the guitar notes", systemImage: "waveform.and.magnifyingglass")
+                Label(library.guitarParts.isEmpty ? "Find the guitar notes" : "Find the notes", systemImage: "waveform.and.magnifyingglass")
             }
             .buttonStyle(GradientButtonStyle())
-            .disabled(isSplitting || sixStemSeparator.isBusy)
+            .disabled(isSplitting || sixStemSeparator.isBusy || guitarSplitter.isBusy)
             waitingNote
         } else {
             explanation("See exactly what the guitar plays, as tab and notation that follow the song. The app isolates the guitar, then finds its notes. It takes a few minutes and runs privately on this iPhone.")
@@ -79,7 +127,7 @@ struct SheetMusicCard: View {
                 Label("Write out the guitar part", systemImage: "wand.and.stars")
             }
             .buttonStyle(GradientButtonStyle())
-            .disabled(isSplitting || sixStemSeparator.isBusy)
+            .disabled(isSplitting || sixStemSeparator.isBusy || guitarSplitter.isBusy)
             waitingNote
         }
     }
@@ -141,12 +189,15 @@ struct SheetMusicCard: View {
         }
     }
 
-    /// One tap from a plain song to its tab: isolate the guitar if needed, then find the notes.
+    /// One tap from a plain song to its tab: isolate the guitar if needed (and give each guitar
+    /// its own track, so the tab follows one guitar), then find the notes.
     private func writeOutGuitarPart() {
         Task {
             do {
                 if library.guitarStemURL == nil {
                     try await library.separateCurrentSong(using: sixStemSeparator)
+                    // If this fails or is stopped, the notes come from the whole guitar track.
+                    _ = try? await library.splitGuitarParts(using: guitarSplitter)
                 }
                 try await library.transcribeGuitar(using: transcriber)
                 Haptics.success()

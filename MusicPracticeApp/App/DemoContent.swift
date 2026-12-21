@@ -34,7 +34,7 @@ enum DemoContent {
     /// Screens that signal readiness themselves once their content has loaded (the sheet music
     /// page after drawing, note detection after finishing) instead of after a fixed delay.
     static var marksReadyLater: Bool {
-        flag("screenshotDetect") || flag("screenshotSheet")
+        flag("screenshotDetect") || flag("screenshotSheet") || flag("screenshotFindGuitars")
     }
 
     /// Tells the screenshot workflow that the first screen has finished drawing.
@@ -80,7 +80,11 @@ enum DemoContent {
         ]
         for (instrument, frequency, shape) in stems {
             let name = "demo-morning-riff-\(instrument.rawValue).wav"
-            writeTone(to: songs.appendingPathComponent(name), seconds: 24, base: frequency, shape: shape)
+            if instrument == .guitar && flag("screenshotGuitars") {
+                writeTwoGuitars(to: songs.appendingPathComponent(name), seconds: 24)
+            } else {
+                writeTone(to: songs.appendingPathComponent(name), seconds: 24, base: frequency, shape: shape)
+            }
             mainWithStems.stems.append(StemAsset(instrument: instrument, fileName: name))
         }
         projects.append(mainWithStems)
@@ -151,6 +155,56 @@ enum DemoContent {
                                    detectedKey: key?.key ?? MusicalKey(tonic: 4, mode: .minor),
                                    keyConfidence: key?.confidence ?? 0.5,
                                    detectedBeatsPerBar: 4, detectedBarOffset: 0)
+    }
+
+    /// The demo song's guitar track as two guitars, one on each side: the demo tab's riff on the
+    /// left and strummed chords on the right, for the screens that find each guitar.
+    private static func writeTwoGuitars(to url: URL, seconds: Double) {
+        let rate = 44_100.0
+        let frames = Int(seconds * rate)
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2),
+              let file = try? AVAudioFile(forWriting: url, settings: format.settings,
+                                          commonFormat: .pcmFormatFloat32, interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let channels = buffer.floatChannelData else { return }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        let riff = demoTranscription(guitarFile: "").notes.map {
+            DemoNote(midi: $0.midi, start: $0.start, end: $0.end, velocity: Float($0.amplitude))
+        }
+        var chords: [DemoNote] = []
+        let beat = 0.625, start = 0.5
+        let shapes = [[52, 55, 59, 64], [52, 55, 59, 64], [55, 59, 62, 67], [57, 61, 64, 69]]
+        for bar in 0..<9 {
+            for half in 0..<2 {
+                let time = start + Double(bar * 4 + half * 2) * beat
+                for (index, midi) in shapes[bar % 4].enumerated() {
+                    chords.append(DemoNote(midi: midi, start: time + Double(index) * 0.012,
+                                           end: time + 2 * beat * 0.95, velocity: 0.6))
+                }
+            }
+        }
+        renderGuitar(riff, seed: 3, gain: 0.6, rate: rate, into: channels[0], count: frames)
+        renderGuitar(chords, seed: 5, gain: 0.45, rate: rate, into: channels[1], count: frames)
+        try? file.write(from: buffer)
+    }
+
+    private struct DemoNote {
+        var midi: Int
+        var start: Double
+        var end: Double
+        var velocity: Float
+    }
+
+    private static func renderGuitar(_ notes: [DemoNote], seed: UInt64, gain: Float, rate: Double,
+                                     into output: UnsafeMutablePointer<Float>, count: Int) {
+        let synth = GuitarSynth(sampleRate: rate, seed: seed)
+        for (index, note) in notes.enumerated() {
+            synth.schedule(.pluck(id: index + 1, midi: note.midi, string: nil, velocity: note.velocity),
+                           at: Int64(note.start * rate))
+            synth.schedule(.release(id: index + 1), at: Int64(note.end * rate))
+        }
+        synth.render(into: output, count: count)
+        for i in 0..<count { output[i] *= gain }
     }
 
     private enum ToneShape { case song, phrases, strums, pulse, hits, pad }

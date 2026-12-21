@@ -12,6 +12,7 @@ struct ContentView: View {
     @StateObject private var separator = DemucsSeparationService()
     @StateObject private var sixStemSeparator = HTDemucsSixStemService()
     @StateObject private var transcriber = GuitarTranscriber()
+    @StateObject private var guitarSplitter = GuitarPartSplitService()
     @State private var selectedTab = DemoContent.initialTab.rawValue
     @AppStorage("keepScreenAwake") private var keepScreenAwake = false
     @AppStorage("appearanceTheme") private var appearanceTheme = AppearanceTheme.original.rawValue
@@ -45,6 +46,7 @@ struct ContentView: View {
                     separator: separator,
                     sixStemSeparator: sixStemSeparator,
                     transcriber: transcriber,
+                    guitarSplitter: guitarSplitter,
                     selectedTab: $selectedTab,
                     errorMessage: $errorMessage,
                     onImport: { requestImport(.song) },
@@ -107,13 +109,14 @@ struct ContentView: View {
         .onChange(of: separator.isBusy) { _ in refreshScreenAwake() }
         .onChange(of: sixStemSeparator.isBusy) { _ in refreshScreenAwake() }
         .onChange(of: transcriber.isBusy) { _ in refreshScreenAwake() }
+        .onChange(of: guitarSplitter.isBusy) { _ in refreshScreenAwake() }
     }
 
     /// The screen stays on while a song plays or a model is working, and always when the user
     /// turned on "Keep screen awake".
     private func refreshScreenAwake() {
         UIApplication.shared.isIdleTimerDisabled = keepScreenAwake || library.isAnythingPlaying
-            || separator.isBusy || sixStemSeparator.isBusy || transcriber.isBusy
+            || separator.isBusy || sixStemSeparator.isBusy || transcriber.isBusy || guitarSplitter.isBusy
     }
 
     private func open(_ song: SongProject) {

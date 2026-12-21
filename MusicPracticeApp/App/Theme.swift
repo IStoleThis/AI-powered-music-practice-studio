@@ -406,7 +406,10 @@ extension InstrumentStem {
     var color: Color {
         switch self {
         case .vocals: return Color(red: 1.00, green: 0.38, blue: 0.62)
-        case .guitar: return Color(red: 1.00, green: 0.60, blue: 0.25)
+        case .guitar, .guitarPart1: return Color(red: 1.00, green: 0.60, blue: 0.25)
+        case .guitarPart2: return Color(red: 1.00, green: 0.82, blue: 0.30)
+        case .guitarPart3: return Color(red: 1.00, green: 0.44, blue: 0.32)
+        case .guitarPart4: return Color(red: 0.93, green: 0.72, blue: 0.54)
         case .bass: return Color(red: 0.62, green: 0.47, blue: 1.00)
         case .drums: return Color(red: 0.26, green: 0.72, blue: 1.00)
         case .piano: return Color(red: 0.25, green: 0.86, blue: 0.70)
@@ -417,7 +420,7 @@ extension InstrumentStem {
     var symbol: String {
         switch self {
         case .vocals: return "music.mic"
-        case .guitar: return "guitars.fill"
+        case .guitar, .guitarPart1, .guitarPart2, .guitarPart3, .guitarPart4: return "guitars.fill"
         case .bass: return "guitars"
         case .drums: return "circle.circle.fill"
         case .piano: return "pianokeys"
@@ -465,7 +468,7 @@ struct InstrumentIcon: View {
     var body: some View {
         let tint = color ?? stem.color
         switch stem {
-        case .guitar:
+        case .guitar, .guitarPart1, .guitarPart2, .guitarPart3, .guitarPart4:
             PickShape()
                 .fill(tint)
                 .frame(width: size * 0.86, height: size)

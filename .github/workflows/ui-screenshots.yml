@@ -57,7 +57,7 @@ jobs:
             -scheme MusicPracticeApp -sdk iphonesimulator -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
             ARCHS=arm64 EXCLUDED_ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build \
-            | grep -E "error:|warning: .*(App|Audio|Guitar|Spotify|Score|Transcription)/|BUILD (SUCCEEDED|FAILED)" || true
+            | grep -E "error:|warning: .*(App|Audio|Guitar|Spotify|Score|Transcription|Separation|Synth)/|BUILD (SUCCEEDED|FAILED)" || true
           test -d build/dd/Build/Products/Debug-iphonesimulator/MusicPracticeApp.app
 
       - name: Wait for the simulator and install
@@ -123,6 +123,20 @@ jobs:
                 f"{t['detectedBeatsPerBar']}/4, bar offset {t['detectedBarOffset']}")
           PY
           done
+          # The demo song's guitar track holds two guitars (riff left, chords right): the prompt, then
+          # the real guitar finder splitting it in the simulator.
+          shoot 18-practice-more-guitars -screenshotTab practice -screenshotScroll instruments -screenshotGuitars YES
+          WAIT=240 shoot 19-practice-guitars-found -screenshotTab practice -screenshotScroll instruments -screenshotGuitars YES -screenshotFindGuitars YES
+          python3 - "$DATA/Documents/Songs/library.json" <<'PY' || echo "warning: couldn't read the library"
+          import json, sys
+          for song in json.load(open(sys.argv[1])):
+              parts = [s for s in song["stems"] if s["instrument"].startswith("guitarPart")]
+              if parts:
+                  print(f"{song['title']}: " + ", ".join(f"{s['instrument']} = {s.get('label')}" for s in parts)
+                        + f"; sheet music follows {song.get('tabPart', 'guitar')}")
+          PY
+          ls -la "$DATA"/Documents/Songs/*guitarPart* 2>/dev/null || echo "warning: no separate guitar tracks were written"
+          WAIT=240 shoot 20-practice-tab-for-a-guitar -screenshotTab practice -screenshotScroll sheetmusic -screenshotGuitars YES -screenshotFindGuitars YES
           ls -la shots
 
       - name: Print screenshots into the log
