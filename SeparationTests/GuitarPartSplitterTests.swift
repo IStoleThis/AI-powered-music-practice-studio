@@ -84,7 +84,7 @@ final class GuitarPartSplitterTests: XCTestCase {
         let rhythm = pan(Self.rhythmA, -1), lead = pan(Self.lead, -0.3), acoustic = pan(Self.acoustic, 1)
         let result = try split(mix(rhythm, mix(lead, acoustic)))
         XCTAssertEqual(result.analysis.parts.map(\.title), ["Left guitar", "Middle guitar", "Right guitar"])
-        try assertParts(result, match: [rhythm, lead, acoustic], atLeast: [4, 3, 7])
+        try assertParts(result, match: [rhythm, lead, acoustic], atLeast: [8, 6, 11])
     }
 
     func testTwoDifferentGuitarsThatOverlap() throws {
@@ -98,7 +98,7 @@ final class GuitarPartSplitterTests: XCTestCase {
         let rhythm = pan(Self.rhythmA, -1), acoustic = pan(Self.acoustic, 1)
         let strummed = try split(mix(rhythm, acoustic))
         XCTAssertEqual(strummed.analysis.parts.map(\.title), ["Left guitar", "Right guitar"])
-        try assertParts(strummed, match: [rhythm, acoustic], atLeast: [18, 8])
+        try assertParts(strummed, match: [rhythm, acoustic], atLeast: [22, 22])
     }
 
     func testTwoDifferentGuitarsPannedPartway() throws {

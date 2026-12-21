@@ -455,11 +455,14 @@ enum GuitarPartSplitter {
 // MARK: - Masks
 
 /// Turns a bin's position and alignment into each part's share of it. In-phase sound goes to
-/// the panned guitars by position (Gaussian weights that add up to one); out-of-phase sound goes
-/// to the side regions by channel, or to the outermost panned guitar on a side without one.
+/// the panned guitars by position (Gaussian weights that add up to one); near an edge with no
+/// panned guitar of its own, it goes to that edge's side region, since a guitar panned hard to
+/// one side sounds in phase wherever it plays alone. Out-of-phase sound goes to the side regions
+/// by channel, or to the outermost panned guitar on a side without one.
 private struct MaskModel {
-    let panned: [Int]
-    /// `panned.count` rows of `lookupSteps + 1` weights.
+    /// The region that each row of `weights` belongs to.
+    let anchors: [Int]
+    /// `anchors.count` rows of `lookupSteps + 1` weights.
     let weights: [Float]
     let realShare: [Float]
     let coherentLeft: Int
@@ -472,8 +475,18 @@ private struct MaskModel {
         let panned = regions.indices.filter { regions[$0].side == 0 }
         let leftSide = regions.indices.first { regions[$0].side == -1 }
         let rightSide = regions.indices.first { regions[$0].side == 1 }
-        var weights = [Float](repeating: 0, count: panned.count * (steps + 1))
-        if !panned.isEmpty {
+        var anchors = panned
+        var anchorPositions = panned.map { regions[$0].position }
+        if let left = leftSide, !panned.contains(where: { regions[$0].position <= -0.7 }) {
+            anchors.append(left)
+            anchorPositions.append(-1)
+        }
+        if let right = rightSide, !panned.contains(where: { regions[$0].position >= 0.7 }) {
+            anchors.append(right)
+            anchorPositions.append(1)
+        }
+        var weights = [Float](repeating: 0, count: anchors.count * (steps + 1))
+        if !anchors.isEmpty {
             let positions = panned.map { regions[$0].position }.sorted()
             var gap = 1.0
             if positions.count > 1 {
@@ -482,18 +495,18 @@ private struct MaskModel {
             let width = min(max(0.35 * gap, 0.08), 0.2)
             for step in 0...steps {
                 let position = -1 + 2 * Double(step) / Double(steps)
-                let exponents = panned.map { 0.5 * pow((position - regions[$0].position) / width, 2) }
+                let exponents = anchorPositions.map { 0.5 * pow((position - $0) / width, 2) }
                 let smallest = exponents.min() ?? 0
                 let raw = exponents.map { exp(-($0 - smallest)) }
                 let sum = raw.reduce(0, +)
-                for row in panned.indices {
+                for row in anchors.indices {
                     weights[row * (steps + 1) + step] = Float(raw[row] / sum)
                 }
             }
         }
         let leftmost = panned.min { regions[$0].position < regions[$1].position }
         let rightmost = panned.max { regions[$0].position < regions[$1].position }
-        self.panned = panned
+        self.anchors = anchors
         self.weights = weights
         self.realShare = realShare
         coherentLeft = leftSide ?? rightSide ?? 0
@@ -513,14 +526,14 @@ private struct MaskModel {
             left[group] = 0
             right[group] = 0
         }
-        if panned.isEmpty {
+        if anchors.isEmpty {
             left[groupOf[coherentLeft]] += coherent
             right[groupOf[coherentRight]] += coherent
         } else {
             let stride = GuitarPartSplitter.lookupSteps + 1
-            for row in 0..<panned.count {
+            for row in 0..<anchors.count {
                 let share = coherent * weights[row * stride + step]
-                let group = groupOf[panned[row]]
+                let group = groupOf[anchors[row]]
                 left[group] += share
                 right[group] += share
             }
