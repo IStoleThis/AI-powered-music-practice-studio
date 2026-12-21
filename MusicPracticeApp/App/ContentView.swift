@@ -13,7 +13,8 @@ struct ContentView: View {
     @StateObject private var sixStemSeparator = HTDemucsSixStemService()
     @StateObject private var transcriber = GuitarTranscriber()
     @StateObject private var guitarSplitter = GuitarPartSplitService()
-    @State private var selectedTab = DemoContent.initialTab.rawValue
+    @StateObject private var learning = LearningStore()
+    @State private var selectedTab = ContentView.startingTab()
     @AppStorage("keepScreenAwake") private var keepScreenAwake = false
     @AppStorage("appearanceTheme") private var appearanceTheme = AppearanceTheme.original.rawValue
     @State private var showingImporter = false
@@ -30,6 +31,10 @@ struct ContentView: View {
         // change doesn't close Settings.
         ZStack {
             TabView(selection: $selectedTab) {
+                LearnView(library: library, store: learning)
+                    .tabItem { Label("Learn", systemImage: "graduationcap.fill") }
+                    .tag(DemoContent.Tab.learn.rawValue)
+
                 LibraryView(
                     library: library,
                     onImport: { requestImport(.song) },
@@ -104,12 +109,24 @@ struct ContentView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showingDiscover = true }
             }
         }
+        .onChange(of: selectedTab) { tab in
+            if !DemoContent.isActive { UserDefaults.standard.set(tab, forKey: "lastTab") }
+        }
         .onChange(of: keepScreenAwake) { _ in refreshScreenAwake() }
         .onChange(of: library.isAnythingPlaying) { _ in refreshScreenAwake() }
         .onChange(of: separator.isBusy) { _ in refreshScreenAwake() }
         .onChange(of: sixStemSeparator.isBusy) { _ in refreshScreenAwake() }
         .onChange(of: transcriber.isBusy) { _ in refreshScreenAwake() }
         .onChange(of: guitarSplitter.isBusy) { _ in refreshScreenAwake() }
+    }
+
+    /// The tab the user had open last time; new users start with the course.
+    private static func startingTab() -> Int {
+        if DemoContent.isActive { return DemoContent.initialTab.rawValue }
+        if let saved = UserDefaults.standard.object(forKey: "lastTab") as? Int, DemoContent.Tab(rawValue: saved) != nil {
+            return saved
+        }
+        return DemoContent.Tab.learn.rawValue
     }
 
     /// The screen stays on while a song plays or a model is working, and always when the user

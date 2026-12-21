@@ -5,8 +5,8 @@
 <h1 align="center">Music Practice</h1>
 
 <p align="center">
-  Learn songs one instrument at a time. Split a song into parts with on-device AI,<br>
-  slow it down, solo the part you're learning, and play along.
+  Learn guitar from your very first note, then learn real songs one instrument at a time.<br>
+  Split a song into parts with on-device AI, slow it down, solo the part you're learning, and play along.
 </p>
 
 <p align="center">
@@ -48,6 +48,8 @@ AltStore signs the app with your Apple ID when it installs it. With a free Apple
 
 ## What it does
 
+**Learn guitar from zero.** The Learn tab is a course in ten levels, from your first open string to chords, strumming, power chords, the pentatonic box, the blues and fast riffs. Each lesson is a short riff or a public-domain melody (*Ode to Joy*, *Greensleeves*, *Für Elise*…) that plays along with you, with a click and count-in, the tab, and a fretboard that shows which finger goes where. Play it through to earn stars (three at full speed) and open the next lesson, or skip ahead if you already know the basics. There's a new **daily challenge** every day, made for your level, and a **riff generator** that writes fresh riffs in rock, blues, folk or metal using only what you've learned. More in [`Docs/LEARNING.md`](MusicPracticeApp/Docs/LEARNING.md).
+
 **Add songs.** Import audio from Files, or look songs up through your Spotify account from the Library's **+** menu.
 
 **Split a song into instruments.** An on-device AI model separates any song you import into vocals, drums, bass and other instruments. A larger beta model can also pull out a dedicated guitar track. Nothing is uploaded; it all runs on your iPhone.
@@ -80,14 +82,15 @@ Every push is built by GitHub Actions on macOS, so no Mac is needed to work on t
 - **Build IPA and publish AltStore source** archives the app for iPhone. On `main` it publishes a GitHub release with the IPA and `altstore-source.json`. On pull requests the IPA is a test artifact only.
 - **Music Practice iOS Build** compiles the app for the iOS Simulator.
 - **UI screenshots** runs on `ui/**` branches. It launches the app in an iPhone simulator with built-in demo songs and captures every screen.
-- **Transcription tests** runs the unit tests for note, beat, key and score detection, the guitar synth and the guitar splitter on Linux. Run them yourself with `swift test -c release -Xswiftc -enable-testing` from the repository root (an optimized build, since the splitter tests process whole minutes of audio).
+- **Transcription tests** runs the unit tests for note, beat, key and score detection, the guitar synth, the guitar splitter and the guitar course on Linux. Run them yourself with `swift test -c release -Xswiftc -enable-testing` from the repository root (an optimized build, since the splitter tests process whole minutes of audio).
 
 With a Mac: open `MusicPracticeApp/MusicPracticeApp.xcodeproj`, select the `MusicPracticeApp` scheme and run. The app targets iOS 16 and later.
 
 ## Project structure
 
-- `MusicPracticeApp/App/` – app entry, design system (`Theme.swift`), Library, Practice and Metronome screens
-- `MusicPracticeApp/Audio/` – import, playback, stem separation (Core ML and ONNX), note detection, waveform, metronome
+- `MusicPracticeApp/App/` – app entry, design system (`Theme.swift`), Learn, Library, Practice and Metronome screens
+- `MusicPracticeApp/Learning/` – the guitar course: lessons, tab notation, riff generator, daily challenge and progress (plain Swift, unit-tested by `LearningTests/`)
+- `MusicPracticeApp/Audio/` – import, playback, stem separation (Core ML and ONNX), note detection, lesson audio, waveform, metronome
 - `MusicPracticeApp/Transcription/` – turns detected notes into beats, key, bars and tab (plain Swift, unit-tested by `TranscriptionTests/`)
 - `MusicPracticeApp/Score/`, `MusicPracticeApp/ScoreWeb/` – the sheet music screen and the alphaTab page that draws it
 - `MusicPracticeApp/BasicPitch/` – the bundled note detection model
