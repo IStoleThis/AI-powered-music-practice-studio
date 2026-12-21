@@ -48,24 +48,26 @@ AltStore signs the app with your Apple ID when it installs it. With a free Apple
 
 ## What it does
 
+**Add songs.** Import audio from Files, or look songs up through your Spotify account from the Library's **+** menu.
+
 **Split a song into instruments.** An on-device AI model separates any song you import into vocals, drums, bass and other instruments. A larger beta model can also pull out a dedicated guitar track. Nothing is uploaded; it all runs on your iPhone.
 
 **Practice the part you're learning.**
-- Play the full song or your own mix of the separated tracks
+- Play the original song or your own mix of the separated tracks
 - Mute or solo any instrument and set its level
 - Slow down to 0.5× or speed up to 1.5×, and the pitch stays the same
 - Scrub on the song's real waveform and skip back or forward 5 seconds
 
-**Read the guitar part.** The app listens to the guitar track and writes out what it plays as sheet music, tab, or both, with the song's key and tempo. Press play and the score follows along, lighting up the notes as they're played. Tap any note to jump there. If the detector gets the time signature, bar lines, tempo or key wrong, you can fix them on the score.
+**Read the guitar part.** One tap isolates the guitar and writes out what it plays as sheet music, tab, or both, with the song's key and tempo. Press play and the score follows along, lighting up the notes as they're played, while a fretboard shows where to put your fingers. Tap any note to jump there, step through the song bar by bar, or loop a bar until you have it. For the guitar you can hear the original recording, the notes from the tab played with a realistic plucked-guitar sound, or nothing at all so you can play the part yourself. If the detector gets the time signature, bar lines, tempo or key wrong, you can fix them on the score.
 
-**Keep time.** A metronome with beat lights, tempo names and tap tempo.
+**Learn the fretboard.** Tap any string and fret to see the note, which finger to use, and hear it. Switch to *Chords* to build a chord shape, see its name and strum it. Turn on *All notes* to see the whole neck.
 
-**Learn the fretboard.** Tap any string and fret to see the note, which finger to use, and hear it. Turn on *Show every note* to see the whole neck.
+**Keep time.** A metronome with beat lights, tempo names, presets and tap tempo.
 
 ## Coming next
 
 - Sheet music for the other instruments
-- Looping a section, with a restart point you choose
+- Looping a longer section, with a restart point you choose (single bars loop already)
 - Listening through the microphone to check your timing and notes
 - Lyrics that scroll with the vocals
 
@@ -76,18 +78,19 @@ Every push is built by GitHub Actions on macOS, so no Mac is needed to work on t
 - **Build IPA and publish AltStore source** archives the app for iPhone. On `main` it publishes a GitHub release with the IPA and `altstore-source.json`. On pull requests the IPA is a test artifact only.
 - **Music Practice iOS Build** compiles the app for the iOS Simulator.
 - **UI screenshots** runs on `ui/**` branches. It launches the app in an iPhone simulator with built-in demo songs and captures every screen.
-- **Transcription tests** runs the unit tests for note, beat, key and score detection on Linux. Run them yourself with `swift test` from the repository root.
+- **Transcription tests** runs the unit tests for note, beat, key and score detection and for the guitar synth on Linux. Run them yourself with `swift test` from the repository root.
 
 With a Mac: open `MusicPracticeApp/MusicPracticeApp.xcodeproj`, select the `MusicPracticeApp` scheme and run. The app targets iOS 16 and later.
 
 ## Project structure
 
-- `MusicPracticeApp/App/` – app entry, design system (`Theme.swift`), Library and Practice screens
+- `MusicPracticeApp/App/` – app entry, design system (`Theme.swift`), Library, Practice and Metronome screens
 - `MusicPracticeApp/Audio/` – import, playback, stem separation (Core ML and ONNX), note detection, waveform, metronome
 - `MusicPracticeApp/Transcription/` – turns detected notes into beats, key, bars and tab (plain Swift, unit-tested by `TranscriptionTests/`)
 - `MusicPracticeApp/Score/`, `MusicPracticeApp/ScoreWeb/` – the sheet music screen and the alphaTab page that draws it
 - `MusicPracticeApp/BasicPitch/` – the bundled note detection model
-- `MusicPracticeApp/Guitar/` – interactive fretboard and note player
+- `MusicPracticeApp/Guitar/` – interactive fretboard with notes and chords
+- `MusicPracticeApp/Synth/` – the plucked-guitar sound every played note uses (plain Swift, unit-tested by `SynthTests/`)
 - `MusicPracticeApp/Spotify/` – Spotify sign-in and discovery
 - `MusicPracticeApp/Models/` – song and stem models
 - `MusicPracticeApp/Docs/` – architecture notes and model evaluations

@@ -127,16 +127,37 @@ struct GuitarFretboardView: View {
         let notes = chordMIDI
         let name = Self.chordName(notes)
         return VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(name ?? (notes.isEmpty ? "Build a chord" : "Your chord"))
-                    .font(.rounded(.title2, weight: .bold))
-                Text(notes.isEmpty
-                     ? "Tap a fret on each string you want to play. Tap the row above the nut for an open string."
-                     : notes.map { Self.noteLetter($0) }.joined(separator: " · "))
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 16) {
+                Group {
+                    if let name {
+                        Text(name)
+                            .font(.system(size: 30, weight: .heavy, design: .rounded))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.45)
+                            .padding(.horizontal, 6)
+                    } else {
+                        Image(systemName: notes.isEmpty ? "hand.point.up.left.fill" : "music.note")
+                            .font(.system(size: 28, weight: .bold))
+                    }
+                }
+                .foregroundStyle(.white)
+                .frame(width: 78, height: 78)
+                .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .shadow(color: Theme.accent.opacity(0.4), radius: 14, y: 6)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(name.map { "\($0) chord" } ?? (notes.isEmpty ? "Build a chord" : "Your chord"))
+                        .font(.rounded(.headline, weight: .bold))
+                    Text(notes.isEmpty
+                         ? "Tap a fret on each string you want to play, or the row above the nut for an open string."
+                         : notes.map { Self.noteLetter($0) }.joined(separator: " · "))
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
             }
+            .accessibilityElement(children: .combine)
 
             // The shape as a chord chart writes it: a fret per string, × where a string isn't played.
             HStack(spacing: 6) {

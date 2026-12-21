@@ -473,7 +473,7 @@ struct SheetMusicView: View {
             HStack(spacing: 0) {
                 loopButton
                 Spacer()
-                CircleIconButton(systemImage: "backward.fill", size: 46, accessibilityLabel: "Previous bar") {
+                CircleIconButton(systemImage: "backward.end.fill", size: 46, accessibilityLabel: "Previous bar") {
                     goToBar(previous: true)
                 }
                 Spacer()
@@ -492,7 +492,7 @@ struct SheetMusicView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(library.isAnythingPlaying ? "Pause" : "Play")
                 Spacer()
-                CircleIconButton(systemImage: "forward.fill", size: 46, accessibilityLabel: "Next bar") {
+                CircleIconButton(systemImage: "forward.end.fill", size: 46, accessibilityLabel: "Next bar") {
                     goToBar(previous: false)
                 }
                 Spacer()
