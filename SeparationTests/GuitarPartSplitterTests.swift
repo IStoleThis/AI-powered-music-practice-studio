@@ -87,6 +87,27 @@ final class GuitarPartSplitterTests: XCTestCase {
         try assertParts(result, match: [rhythm, lead, acoustic], atLeast: [4, 3, 7])
     }
 
+    func testTwoDifferentGuitarsThatOverlap() throws {
+        // Where both play at once, each channel's sound is out of phase with the other's; that
+        // must not turn into a third "guitar" or a part recorded twice.
+        let riff = pan(Self.riff, -1), chords = pan(Self.chords, 1)
+        let result = try split(mix(riff, chords))
+        XCTAssertEqual(result.analysis.parts.map(\.title), ["Left guitar", "Right guitar"])
+        try assertParts(result, match: [riff, chords], atLeast: [14, 11])
+
+        let rhythm = pan(Self.rhythmA, -1), acoustic = pan(Self.acoustic, 1)
+        let strummed = try split(mix(rhythm, acoustic))
+        XCTAssertEqual(strummed.analysis.parts.map(\.title), ["Left guitar", "Right guitar"])
+        try assertParts(strummed, match: [rhythm, acoustic], atLeast: [18, 8])
+    }
+
+    func testTwoDifferentGuitarsPannedPartway() throws {
+        let riff = pan(Self.riff, -0.8), chords = pan(Self.chords, 0.8)
+        let result = try split(mix(riff, chords))
+        XCTAssertEqual(result.analysis.parts.map(\.title), ["Left guitar", "Right guitar"])
+        try assertParts(result, match: [riff, chords], atLeast: [11, 8])
+    }
+
     func testGuitarsInAReverberantMix() throws {
         let rhythm = reverb(mix(pan(Self.rhythmA, -1), pan(Self.rhythmB, 1)))
         let lead = reverb(pan(Self.lead, 0))
@@ -291,12 +312,16 @@ final class GuitarPartSplitterTests: XCTestCase {
         .map { $0 * 0.9 }
     static let lead = normalized(render(leadLine(), seed: 37))
     static let acoustic = normalized(render(strums(), seed: 53))
+    /// The app's demo riff (single notes and power chords) and higher chords strummed every two
+    /// beats, a second guitar that overlaps it most of the time.
+    static let riff = normalized(render(demoRiff(), seed: 3))
+    static let chords = normalized(render(halfNoteChords(), seed: 5)).map { $0 * 0.7 }
 
     struct Note {
         var start: Double
         var duration: Double
         var midi: Int
-        var string: Int
+        var string: Int?
         var velocity: Float
     }
 
@@ -347,6 +372,53 @@ final class GuitarPartSplitterTests: XCTestCase {
                 notes.append(Note(start: time, duration: beats * beat * 0.95, midi: midi,
                                   string: midi < 71 ? 4 : 5, velocity: 0.85))
                 time += beats * beat
+            }
+        }
+        return notes
+    }
+
+    /// E minor riffs at 96 BPM: two bass-string riffs, power chords and a fast lick.
+    static func demoRiff() -> [Note] {
+        let beat = 0.625, start = 0.5
+        var notes: [Note] = []
+        func add(_ pitches: [Int], at position: Double, beats length: Double, velocity: Float = 0.75) {
+            for pitch in pitches {
+                notes.append(Note(start: start + position * beat, duration: length * beat * 0.92, midi: pitch,
+                                  string: nil, velocity: velocity))
+            }
+        }
+        let riffA = [40, 40, 43, 40, 45, 40, 47, 45], riffB = [40, 40, 43, 40, 50, 47, 45, 43]
+        let lick = [64, 62, 59, 57, 59, 57, 55, 52]
+        for bar in 0..<9 {
+            let first = Double(bar * 4)
+            switch bar % 4 {
+            case 0: for (index, pitch) in riffA.enumerated() { add([pitch], at: first + Double(index) * 0.5, beats: 0.5) }
+            case 1: for (index, pitch) in riffB.enumerated() { add([pitch], at: first + Double(index) * 0.5, beats: 0.5) }
+            case 2:
+                add([40, 47, 52], at: first, beats: 2, velocity: 0.85)
+                add([43, 50, 55], at: first + 2, beats: 1, velocity: 0.8)
+                add([45, 52, 57], at: first + 3, beats: 1, velocity: 0.8)
+            default:
+                for (index, pitch) in lick.enumerated() { add([pitch], at: first + Double(index) * 0.25, beats: 0.25) }
+                add([55], at: first + 2, beats: 1)
+                add([52], at: first + 3, beats: 1)
+            }
+        }
+        return notes
+    }
+
+    /// Em Em G A, strummed every two beats in a higher register.
+    static func halfNoteChords() -> [Note] {
+        let beat = 0.625, start = 0.5
+        let shapes = [[52, 55, 59, 64], [52, 55, 59, 64], [55, 59, 62, 67], [57, 61, 64, 69]]
+        var notes: [Note] = []
+        for bar in 0..<9 {
+            for half in 0..<2 {
+                let time = start + Double(bar * 4 + half * 2) * beat
+                for (index, midi) in shapes[bar % 4].enumerated() {
+                    notes.append(Note(start: time + Double(index) * 0.012, duration: 2 * beat * 0.95, midi: midi,
+                                      string: nil, velocity: 0.6))
+                }
             }
         }
         return notes

@@ -341,34 +341,57 @@ enum GuitarPartSplitter {
                 similarity[b][a] = value
             }
         }
-        let sides = regions.indices.filter { regions[$0].side != 0 }
-        var sidesMatch = false
-        if sides.count == 2 {
-            let value = similarity[sides[0]][sides[1]]
-            sidesMatch = value.pitch >= 0.88 && value.rhythm >= 0.5
+        func general(_ value: (pitch: Double, rhythm: Double)) -> Bool {
+            (value.pitch >= 0.85 && value.rhythm >= 0.5) || (value.rhythm >= 0.92 && value.pitch >= 0.5)
         }
         func edge(_ region: Region) -> Int {
             if region.side != 0 { return region.side }
             return region.position > 0 ? 1 : (region.position < 0 ? -1 : 0)
+        }
+        // Two different guitars on opposite sides overlap in time and pitch. Where they do, each
+        // channel's sound is out of phase with the other's, which looks like one part recorded
+        // twice (a take per side) but is each guitar where the other one also plays.
+        func strongest(towards sign: Double) -> Int? {
+            regions.indices.filter { regions[$0].side == 0 && regions[$0].position * sign >= 0.5 }
+                .max { regions[$0].mass < regions[$1].mass }
+        }
+        let edgeLeft = strongest(towards: -1), edgeRight = strongest(towards: 1)
+        var edgesDiffer = false
+        if let left = edgeLeft, let right = edgeRight { edgesDiffer = !general(similarity[left][right]) }
+        let sideLeft = regions.indices.first { regions[$0].side == -1 }
+        let sideRight = regions.indices.first { regions[$0].side == 1 }
+        var sidesMatch = false
+        if let left = sideLeft, let right = sideRight, !edgesDiffer {
+            sidesMatch = similarity[left][right].pitch >= 0.88 && similarity[left][right].rhythm >= 0.5
+        }
+        func pairs(_ a: Int, _ b: Int, _ x: Int?, _ y: Int?) -> Bool {
+            guard let x, let y else { return false }
+            return (a == x && b == y) || (a == y && b == x)
         }
         var same = [[Bool]](repeating: [Bool](repeating: false, count: count), count: count)
         for a in 0..<count {
             for b in (a + 1)..<max(a + 1, count) {
                 let (pitch, rhythm) = similarity[a][b]
                 let ra = regions[a], rb = regions[b]
+                let sideAndPanned = (ra.side != 0) != (rb.side != 0) && edge(ra) == edge(rb)
+                let nearest = min(abs(ra.position), abs(rb.position))
                 let joined: Bool
                 if ra.side != 0 && rb.side != 0 {
                     // One part recorded twice, a take on each side.
-                    joined = pitch >= 0.88 && rhythm >= 0.5
-                } else if !sidesMatch, (ra.side != 0) != (rb.side != 0), edge(ra) == edge(rb),
-                          max(abs(ra.position), abs(rb.position)) >= 0.99,
-                          min(abs(ra.position), abs(rb.position)) >= 0.7 {
+                    joined = sidesMatch
+                } else if edgesDiffer && (pairs(a, b, sideLeft, edgeLeft) || pairs(a, b, sideRight, edgeRight)) {
+                    // Each side's guitar where the other side's guitar overlaps it.
+                    joined = true
+                } else if !sidesMatch && sideAndPanned && nearest >= 0.95 {
+                    // A guitar panned hard to one side, where another guitar overlaps it.
+                    joined = true
+                } else if !sidesMatch && sideAndPanned && nearest >= 0.7 {
                     // A guitar near one edge and that edge's out-of-phase sound: the same guitar
                     // where it overlaps another, unless the two clearly play different things.
                     joined = pitch >= 0.6 || rhythm >= 0.75
                 } else {
                     // A guitar and its own reverb, echo or chorus.
-                    joined = (pitch >= 0.85 && rhythm >= 0.5) || (rhythm >= 0.92 && pitch >= 0.5)
+                    joined = general(similarity[a][b])
                 }
                 same[a][b] = joined
                 same[b][a] = joined
