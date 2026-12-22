@@ -15,6 +15,7 @@ struct LessonKey: Equatable, Hashable, Sendable {
     static let eMinor = LessonKey(tonic: 4, isMinor: true)
     static let aMinor = LessonKey(tonic: 9, isMinor: true)
     static let bMinor = LessonKey(tonic: 11, isMinor: true)
+    static let cSharpMinor = LessonKey(tonic: 1, isMinor: true)
     static let dMinor = LessonKey(tonic: 2, isMinor: true)
 }
 
@@ -144,6 +145,16 @@ enum LessonTier: Int, CaseIterable, Identifiable, Sendable {
         case .advanced: return 11...15
         case .master: return 16...20
         case .god: return 21...25
+        }
+    }
+
+    /// Harder lessons are worth more.
+    var pointsPerStar: Int {
+        switch self {
+        case .essentials: return 10
+        case .advanced: return 20
+        case .master: return 30
+        case .god: return 50
         }
     }
 }

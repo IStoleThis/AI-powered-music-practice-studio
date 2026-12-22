@@ -49,6 +49,9 @@
         scoreInfoColor: '#eeebf7'
     };
 
+    // Fret numbers to play harder.
+    var ACCENT = '#ffb347';
+
     var state = {
         api: null,
         doc: null,
@@ -129,6 +132,7 @@
         legato: function (note, beat, from) { if (from) from.isHammerPullOrigin = true; },
         slide: function (note, beat, from) { if (from) from.slideOutType = model.SlideOutType.Legato; },
         tap: function (note, beat) { beat.tap = true; },
+        hammer: function (note) { note.isLeftHandTapped = true; },
         bend: function (note) { bend(note, [[0, 0], [20, 4], [60, 4]]); },
         halfBend: function (note) { bend(note, [[0, 0], [20, 2], [60, 2]]); },
         bendRelease: function (note) { bend(note, [[0, 0], [15, 4], [35, 4], [50, 0], [60, 0]]); },
@@ -139,9 +143,23 @@
             note.harmonicType = model.HarmonicType.Natural;
             note.harmonicValue = note.fret;
         },
-        accent: function (note) { note.accentuated = model.AccentuationType.Normal; },
+        accent: function (note) {
+            note.accentuated = model.AccentuationType.Normal;
+            // The tab has no sign for accents, so its number stands out instead.
+            note.style = new model.NoteStyle();
+            note.style.colors.set(model.NoteSubElement.GuitarTabFretNumber, model.Color.fromJson(ACCENT));
+        },
         letRing: function (note) { note.isLetRing = true; }
     };
+
+    // Beams join the notes of one group (7/8 as 2+2+3). Every bar says so, because alphaTab carries
+    // the last bar's groups on into bars that don't.
+    function beaming(meter, groups) {
+        var unit = Math.max(8, meter[1]);
+        return model.BeamingRules.createSimple(meter[0], meter[1], unit, groups.map(function (count) {
+            return count * unit / meter[1];
+        }));
+    }
 
     // Points of a bend: where in the note (0 to 60) and how far, in quarter tones.
     function bend(note, points) {
@@ -162,6 +180,7 @@
         // The last note on every string: hammer-ons, pull-offs and slides start there.
         var lastOnString = {};
 
+        var isOdd = doc.bars.some(function (barDoc) { return barDoc.meter && barDoc.meter[1] !== 4; });
         var keySignature = Math.max(-7, Math.min(7, doc.keyFifths | 0));
         var keyType = doc.keyMinor ? model.KeySignatureType.Minor : model.KeySignatureType.Major;
 
@@ -169,6 +188,10 @@
             var master = new model.MasterBar();
             master.timeSignatureNumerator = barDoc.meter ? barDoc.meter[0] : doc.beatsPerBar;
             master.timeSignatureDenominator = barDoc.meter ? barDoc.meter[1] : doc.beatUnit || 4;
+            if (isOdd) {
+                var beats = Array(master.timeSignatureNumerator).fill(1);
+                master.beamingRules = beaming(barDoc.meter, barDoc.meter[1] === 4 ? beats : barDoc.groups || beats);
+            }
             if (index === 0) {
                 master.tempoAutomations.push(model.Automation.buildTempoAutomation(false, 0, doc.tempo, 2));
             }
@@ -245,7 +268,9 @@
             if (beat.tuplet) sixteenths *= beat.tuplet[1] / beat.tuplet[0];
             var own = 18.75 * Math.sqrt(sixteenths), digits = 1, sign = false;
             (beat.notes || []).forEach(function (note) {
-                digits = Math.max(digits, String(note.fret).length);
+                // Harmonics are written in brackets: <12>.
+                var brackets = (note.technique || []).indexOf('harmonic') >= 0 ? 2 : 0;
+                digits = Math.max(digits, String(note.fret).length + brackets);
                 if (!tabOnly && !note.tied && !inKey[note.midi % 12] && !seen[note.midi]) sign = seen[note.midi] = true;
             });
             room += own;

@@ -11,11 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Unit tests
-        run: swift test -c release -Xswiftc -enable-testing --filter "LearningTests|SynthTests|TranscriptionTests" 2>&1 | grep -v "^Test Case.*passed\|^Test Case.*started" | tail -150
+        run: swift test -c release -Xswiftc -enable-testing --filter "LearningTests|SynthTests|TranscriptionTests" 2>&1 | grep -v "^Test Case.*passed\|^Test Case.*started" | tail -400
         env:
           LAB_OUT: ${{ github.workspace }}/lab-out
+          LAB_WAV: ""
       - name: Results
         if: always()
         run: |
-          ls lab-out 2>/dev/null | head -50 || true
-          [ -d lab-out ] && for f in lab-out/*.b64ok; do [ -e "$f" ] || continue; n=$(basename "$f" .b64ok); echo "=====BEGIN $n====="; base64 -w 120 "lab-out/$n"; echo "=====END $n====="; done || true
+          cd lab-out 2>/dev/null || exit 0
+          for f in *.pcm; do [ -e "$f" ] && gzip -9 "$f"; done || true
+          for f in *.json; do gzip -9 "$f"; done
+          for n in *; do echo "=====BEGIN $n====="; base64 -w 200 "$n"; echo "=====END $n====="; done

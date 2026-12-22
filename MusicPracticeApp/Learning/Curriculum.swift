@@ -1,10 +1,14 @@
 import Foundation
 
-/// The built-in course, from never having held a guitar to sixteenth-note riffs: ten levels,
-/// each a few short lessons. Riffs and exercises are original; the songs are public domain.
+/// The built-in course, from never having held a guitar to two-handed counterpoint: 25 levels in
+/// four tiers, each level a few short lessons. Riffs and exercises are original; the songs are
+/// public domain. The tiers after the first have files of their own.
 enum Curriculum {
     static let units: [LessonUnit] = [
         level1, level2, level3, level4, level5, level6, level7, level8, level9, level10,
+        level11, level12, level13, level14, level15,
+        level16, level17, level18, level19, level20,
+        level21, level22, level23, level24, level25,
     ]
 
     /// Every lesson in course order.
@@ -17,6 +21,14 @@ enum Curriculum {
     }
 
     static func index(of lessonID: String) -> Int? { lessons.firstIndex { $0.id == lessonID } }
+
+    static func units(in tier: LessonTier) -> [LessonUnit] { units.filter { $0.tier == tier } }
+
+    /// How the guitar is tuned after the lesson before this one.
+    static func tuning(before lessonID: String) -> Tuning {
+        guard let index = index(of: lessonID), index > 0 else { return .standard }
+        return lessons[index - 1].tuning
+    }
 
     // MARK: - Level 1
 
