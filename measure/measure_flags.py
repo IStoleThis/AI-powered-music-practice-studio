@@ -27,6 +27,17 @@ edit("MusicPracticeApp/Score/SheetMusicView.swift", """            for stem in b
             }
             return
 """)
+if "@Binding var repeats" in open(f"{root}/MusicPracticeApp/Score/SheetMusicView.swift").read():
+    edit("MusicPracticeApp/Score/SheetMusicView.swift", """                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { library.play() }
+            }
+            return
+""", """                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    if DemoContent.flag("measureRepeat") { repeats = .bar(1) ; library.seek(to: bars.count > 1 ? bars[1].start : 0) }
+                    library.play()
+                }
+            }
+            return
+""")
 with open(f"{root}/MusicPracticeApp/App/DemoContent.swift", "a") as f:
     f.write("""
 

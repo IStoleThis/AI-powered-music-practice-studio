@@ -45,6 +45,11 @@ SCENARIOS = {
 SHEET = SCENARIOS["Playing with sheet music"][0]
 SCENARIOS["Sheet music, stepping cursor"] = (SHEET + ["-measureCalm", "YES"], True)
 SCENARIOS["Sheet music, original guitar"] = (SHEET + ["-practiceGuitarSound", "original"], True)
+LESSON = SCENARIOS["Playing a lesson"][0]
+SCENARIOS["Sheet music, zoom off"] = (SHEET + ["-zoomWhilePlaying", "NO"], True)
+SCENARIOS["Lesson, zoom off"] = (LESSON + ["-zoomWhilePlaying", "NO"], True)
+SCENARIOS["Sheet music, sideways"] = (SHEET + ["-screenshotLandscape", "YES"], True)
+SCENARIOS["Lesson, one bar repeating"] = (LESSON + ["-measureRepeat", "YES"], True)
 SCENARIOS["Lesson, stepping cursor"] = (SCENARIOS["Playing a lesson"][0] + ["-measureCalm", "YES"], True)
 if os.environ.get("ONLY"):
     SCENARIOS = {name: SCENARIOS[name] for name in os.environ["ONLY"].split("|")}
