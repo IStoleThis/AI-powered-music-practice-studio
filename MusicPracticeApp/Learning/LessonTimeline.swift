@@ -52,7 +52,7 @@ struct LessonTimeline: Sendable {
             for (index, group) in meter.groups.enumerated() {
                 for offset in 0..<group {
                     // Sixteenth-note counts would run into each other: their groups are enough.
-                    if offset == 0 || meter.unit == 8 {
+                    if offset == 0 || meter.unit != 16 {
                         let weight: Click.Weight = offset > 0 ? .light : index == 0 ? .bar : .beat
                         result.append(Click(time: start + Double(count) * meter.countLength * secondsPerBeat, weight: weight))
                     }
@@ -100,7 +100,8 @@ enum LessonScore {
                 bars.append(ScoreDocument.Bar(beats: beats, sync: sync,
                                               start: timeline.time(ofBeat: bar.start, pass: pass),
                                               end: timeline.time(ofBeat: bar.end, pass: pass),
-                                              meter: [bar.meter.count, bar.meter.unit]))
+                                              meter: [bar.meter.count, bar.meter.unit],
+                                              groups: bar.meter.grouping == nil ? nil : bar.meter.groups))
             }
         }
         let first = piece.bars[0].meter

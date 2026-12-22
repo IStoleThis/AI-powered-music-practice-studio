@@ -46,6 +46,8 @@ struct ScoreDocument: Codable, Equatable, Sendable {
         var end: Double
         /// Its own time signature ([7, 8]), for music that changes it. Lessons only.
         var meter: [Int]? = nil
+        /// How odd time is felt and beamed ([2, 2, 3]).
+        var groups: [Int]? = nil
     }
 
     var title: String
