@@ -101,7 +101,7 @@ struct PracticeTransport: View {
         let isOn = repeats != .off
         let isThisBar = if case .bar = repeats { true } else { false }
         let chosen: ClosedRange<Int>? = if case let .bars(range) = repeats { range } else { nil }
-        let caption = chosen.map(Self.numbers) ?? (repeats == .song ? "All" : nil)
+        let caption = chosen.map { Self.numbers($0) } ?? (repeats == .song ? "All" : nil)
 
         return Menu {
             Section("Repeat") {
@@ -132,7 +132,7 @@ struct PracticeTransport: View {
         .disabled(barCount == 0)
         .opacity(barCount == 0 ? 0.4 : 1)
         .accessibilityLabel("Repeat")
-        .accessibilityValue(isThisBar ? "This bar" : chosen.map(Self.name) ?? (isOn ? "Whole \(wholeName)" : "Off"))
+        .accessibilityValue(isThisBar ? "This bar" : chosen.map { Self.name(of: $0) } ?? (isOn ? "Whole \(wholeName)" : "Off"))
     }
 
     private func choose(_ mode: RepeatMode) {

@@ -2,7 +2,8 @@
 
 The Practice screen's **Sheet music & tab** card finds the notes in the song's guitar track and
 writes them out as standard notation, tab, or both. The score follows the song while it plays:
-the notes being played light up and the page scrolls along. Tapping a note jumps the song there.
+the notes being played light up and the page zooms in and scrolls along. Tapping a note jumps the
+song there.
 
 Everything runs on the iPhone. On a desktop CPU the note model needs about 11 seconds for a
 2½-minute song; it hasn't been timed on an iPhone yet.
@@ -48,9 +49,26 @@ score opens instantly next time. If the guitar track is replaced, the card asks 
 - **Bar lines**: move the first beat of the bar one beat earlier or later, or go back to the detected position.
 - **Tempo**: as detected, half time or double time. This fixes the usual "tempo octave" mistake.
 - **Key**: the detected key or any of the 24 keys. This changes the key signature and accidentals only.
-- **Size**: six zoom steps.
+- **Size**: six zoom steps, and whether to zoom in while playing.
 
 These settings are saved with the notes. Detecting again keeps the key, tempo and time signature you chose.
+
+## Zooming in while playing
+
+When the song plays, the page lays the score out again up to 1.7 times larger, and goes back to the
+normal size shortly after it pauses. Lines then hold fewer bars, usually one on a phone held upright,
+so the bar being played fills the width with the next one below it. How large depends on the music
+and the screen: `score.js` estimates the width the busiest bar needs for its fret numbers not to
+touch, and keeps at least half of the next line in view (or, on a phone on its side, the whole line
+being played). While you scroll by hand the page doesn't pull you back for three seconds.
+
+## Repeating
+
+The repeat button offers the bar you're in, bars you choose, or the whole song. To choose bars, tap
+the first and the last on the score, or set them with the buttons. They stay framed on the score.
+The rules are in `Transcription/PracticeRepeat.swift` and the controls in
+`Score/PracticeTransport.swift`. The separated tracks need 0.08 seconds to start together after a
+jump, so the app jumps back that much before the end, and the first beat arrives on time.
 
 ## Limits
 
