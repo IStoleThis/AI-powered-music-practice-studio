@@ -889,6 +889,8 @@ struct LessonPracticeView: View {
         session = nil
         failure = nil
         repeats = .off
+        // What got faster and faster starts over at the next lesson. A slower speed stays.
+        library.playbackRate = min(library.playbackRate, 1)
         loading = next
         loadTask?.cancel()
         loadTask = Task {

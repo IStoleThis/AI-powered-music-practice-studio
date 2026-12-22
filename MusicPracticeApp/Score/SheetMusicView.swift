@@ -185,8 +185,10 @@ struct SheetMusicView: View {
     }
 
     @ViewBuilder private var tuningCard: some View {
-        if let lesson, let before = lesson.lesson.retuning, !isTuned {
+        if let lesson, !isTuned, let before = lesson.lesson.retuning {
             TuningCard(tuning: lesson.lesson.tuning, from: before) {
+                Haptics.success()
+                GuitarInHand.tuning = lesson.lesson.tuning
                 withAnimation(.easeInOut(duration: 0.2)) { isTuned = true }
             }
         }

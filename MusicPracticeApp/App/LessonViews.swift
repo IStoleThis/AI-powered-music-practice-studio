@@ -522,12 +522,18 @@ extension Lesson {
         return meters.first.flatMap { $0.name == "4/4" ? nil : "\($0.name) time" }
     }
 
-    /// The tuning the guitar has when a player gets here, if it has to change for this lesson.
-    var retuning: Tuning? {
-        if tuning != .standard { return .standard }
-        let before = Curriculum.tuning(before: id)
-        return before == .standard ? nil : before
+    /// The tuning the guitar most likely has now, if it has to change for this lesson.
+    @MainActor var retuning: Tuning? {
+        let now = GuitarInHand.tuning ?? (tuning == .standard ? Curriculum.tuning(before: id) : .standard)
+        return now == tuning ? nil : now
     }
+}
+
+/// The player's own guitar.
+@MainActor enum GuitarInHand {
+    /// What the player last tuned it to for a lesson. Nil when the app can't know: until then a lesson
+    /// goes by the one before it.
+    static var tuning: Tuning?
 }
 
 // MARK: - Finishing
