@@ -39,9 +39,8 @@ struct SheetMusicView: View {
     /// Set when practising a lesson from the Learn tab: adds the lesson's guide, keeps the click
     /// on, and offers to finish the lesson.
     var lesson: LessonSession? = nil
-    /// Called with the playback speed when a lesson has been played to the end, or the player
-    /// taps Done.
-    var onLessonFinished: ((Double) -> Void)? = nil
+    /// Called when a lesson has been played to the end, or the player taps Done.
+    var onLessonFinished: ((LessonRun) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -52,6 +51,7 @@ struct SheetMusicView: View {
     @AppStorage("practiceGuitarSound") private var guitarSound: GuitarSound = .tab
     @StateObject private var guitarPart = GuitarPartPlayer()
     @StateObject private var loopAlarm = Alarm()
+    @StateObject private var clickAlarm = Alarm()
     @ObservedObject private var power = PowerState.shared
     @State private var document: ScoreDocument?
     /// Changes whenever the score is rebuilt; cheaper to compare than the score itself.
@@ -69,12 +69,27 @@ struct SheetMusicView: View {
     /// In a lesson: play along with the lesson's guitar, or just the click.
     @State private var lessonGuitarOn = true
     @State private var guideExpanded = false
+    /// The guitar is tuned the way the lesson needs it.
+    @State private var isTuned = false
+
+    // What the player has turned on to make it harder.
+    @State private var getsFaster = false
+    @State private var clickDropsOut = false
+    @State private var fromMemory = false
+    @State private var isPeeking = false
+    /// The notes were shown at some point during this run.
+    @State private var hasPeeked = false
+    /// Times the music has started over, to count bars with and without the click.
+    @State private var roundsPlayed = 0
+    /// The speed of the last full round, while it gets faster.
+    @State private var lastRoundRate: Float?
 
     private let zoomSteps = [0.8, 0.9, 1.0, 1.15, 1.3, 1.5]
     private var bars: [ScoreDocument.Bar] { document?.bars ?? [] }
     /// A phone on its side: little height, so the music gets what there is.
     private var isCompact: Bool { verticalSizeClass == .compact }
     private var repeatSpan: RepeatSpan? { RepeatSpan(repeats, bars: bars, songEnd: library.playbackEnd) }
+    private var hidesNotes: Bool { fromMemory && !isPeeking && picker == nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -98,7 +113,7 @@ struct SheetMusicView: View {
                 }
             }
             PracticeTransport(library: library, barIndex: barIndex, barCount: bars.count, wholeName: wholeName,
-                              isCompact: isCompact, repeats: $repeats, picker: $picker,
+                              isCompact: isCompact, getsFaster: getsFaster, repeats: $repeats, picker: $picker,
                               onChooseBars: chooseBars, onFinishChoosing: finishChoosing,
                               onStep: { goToBar(previous: $0) })
         }
@@ -110,7 +125,25 @@ struct SheetMusicView: View {
         .onReceive(library.clock.changes) { _ in tick() }
         .onReceive(library.ended) { playedToTheEnd() }
         .onChange(of: library.isAnythingPlaying) { _ in tick() }
-        .onChange(of: repeats) { _ in tick() }
+        .onChange(of: repeats) { mode in
+            if mode == .off { getsFaster = false }
+            roundsPlayed = 0
+            tick()
+        }
+        .onChange(of: getsFaster) { isOn in
+            lastRoundRate = nil
+            // There has to be a next time around.
+            if isOn, repeats == .off { repeats = .song }
+        }
+        .onChange(of: clickDropsOut) { _ in
+            roundsPlayed = 0
+            tick()
+        }
+        .onChange(of: isPeeking) { peeking in if peeking { hasPeeked = true } }
+        .onChange(of: fromMemory) { isOn in
+            isPeeking = false
+            hasPeeked = isOn && library.currentTime > (bars.first?.start ?? 0)   // seen what came before
+        }
         .onChange(of: guitarSound) { _ in
             applyGuitarSound()
             tick()
@@ -122,22 +155,41 @@ struct SheetMusicView: View {
 
     private func content(scoreHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: isCompact ? 10 : 14) {
-            if !isCompact { guide }
-            scorePanel(height: scoreHeight).id("score")
-            VStack(spacing: 0) {
-                LiveGuitarFretboardCard(library: library, isPlaying: library.isAnythingPlaying,
-                                        document: document, repeating: repeatSpan, isLesson: lesson != nil)
-                    .id(documentVersion)
+            if !isCompact {
+                tuningCard
+                guide
             }
-            .id("fretboard")
+            scorePanel(height: scoreHeight).id("score")
+            if !fromMemory {
+                VStack(spacing: 0) {
+                    LiveGuitarFretboardCard(library: library, isPlaying: library.isAnythingPlaying,
+                                            document: document, repeating: repeatSpan, isLesson: lesson != nil)
+                        .id(documentVersion)
+                }
+                .id("fretboard")
+            }
             // On its side the phone has no room to spare above the music.
-            if isCompact { guide }
+            if isCompact {
+                tuningCard
+                guide
+            }
             soundCard.id("sound")
+            HarderCard(getsFaster: $getsFaster, clickDropsOut: $clickDropsOut, fromMemory: $fromMemory,
+                       hasClick: lesson != nil, hasCrown: lesson?.hasCrown ?? false)
+                .id("harder")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, isCompact ? 6 : 12)
         .frame(maxWidth: isCompact ? .infinity : 760)
         .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var tuningCard: some View {
+        if let lesson, let before = lesson.lesson.retuning, !isTuned {
+            TuningCard(tuning: lesson.lesson.tuning, from: before) {
+                withAnimation(.easeInOut(duration: 0.2)) { isTuned = true }
+            }
+        }
     }
 
     @ViewBuilder private var guide: some View {
@@ -154,6 +206,13 @@ struct SheetMusicView: View {
         if DemoContent.flag("screenshotSound") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 proxy.scrollTo("sound", anchor: .bottom)
+            }
+        }
+        if DemoContent.flag("screenshotHarder") {
+            getsFaster = true
+            fromMemory = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                proxy.scrollTo("harder", anchor: .bottom)
             }
         }
     }
@@ -175,7 +234,7 @@ struct SheetMusicView: View {
             }
         }
         if DemoContent.flag("screenshotLessonDone") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { onLessonFinished?(1) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { onLessonFinished?(LessonRun(speed: 1)) }
         }
     }
 
@@ -200,7 +259,7 @@ struct SheetMusicView: View {
                         library: library,
                         isPlaying: library.isAnythingPlaying,
                         rate: library.playbackRate,
-                        isCalm: power.shouldSaveEnergy,
+                        isCalm: power.shouldSaveEnergy || hidesNotes,
                         zoomsWhilePlaying: zoomsWhilePlaying,
                         markedBars: picker?.bars ?? repeats.barRange,
                         repeating: repeatSpan,
@@ -218,7 +277,11 @@ struct SheetMusicView: View {
                         },
                         onError: { renderError = $0 }
                     )
-                    .opacity(isRendered ? 1 : 0)
+                    .opacity(isRendered && !hidesNotes ? 1 : 0)
+                    .accessibilityHidden(hidesNotes)
+                    if isRendered, fromMemory, picker == nil {
+                        MemoryCover(bar: barIndex, barCount: bars.count, isCompact: isCompact, isPeeking: $isPeeking)
+                    }
                 }
                 if let renderError {
                     messageView(renderError, systemImage: "exclamationmark.triangle")
@@ -240,8 +303,10 @@ struct SheetMusicView: View {
             documentVersion += 1
             return
         }
-        // Rebuilt whenever a score setting changes; this takes a few milliseconds.
-        let built = ScoreBuilder.build(transcription, title: song.title, songDuration: library.duration)
+        // Rebuilt whenever a score setting changes; this takes a few milliseconds. A lesson's score
+        // is written straight from its tab.
+        let built = lesson.flatMap { try? LessonScore.document(for: $0.lesson) }
+            ?? ScoreBuilder.build(transcription, title: song.title, songDuration: library.duration)
         document = built
         guitarPart.load(built)
         documentVersion += 1
@@ -380,6 +445,8 @@ struct SheetMusicView: View {
 
     private func tearDown() {
         loopAlarm.cancel()
+        clickAlarm.cancel()
+        library.duckStem(.drums, false)
         guitarPart.stop()
         if let savedMutes {
             for stem in library.availableStems {
@@ -407,6 +474,8 @@ struct SheetMusicView: View {
     private func tick() {
         let time = library.livePlaybackTime
         updateBar(for: time)
+        gateClick(at: time)
+        if let first = bars.first, time < first.start, hasPeeked != isPeeking { hasPeeked = isPeeking }   // a new run
         loopAlarm.cancel()
         if case let .bar(bar) = repeats, bars.indices.contains(bar), barIndex != bar,
            time < bars[bar].start - 0.3 || time >= bars[bar].end + RepeatSpan.grace {
@@ -419,6 +488,7 @@ struct SheetMusicView: View {
             let wait = (span.end - time) / Double(max(library.playbackRate, 0.01)) - library.jumpDelay
             if wait <= 0 {
                 guitarPart.stop()
+                startNextRound()
                 library.seek(to: span.start)
                 return
             }
@@ -438,10 +508,51 @@ struct SheetMusicView: View {
     /// how it went, unless the player turned that off.
     private func playedToTheEnd() {
         if let span = repeatSpan {
+            startNextRound()
             library.seek(to: span.start)
             library.play()
         } else if lesson != nil, asksAfterLesson {
-            onLessonFinished?(Double(library.playbackRate))
+            finishLesson()
+        }
+    }
+
+    /// The music starts over: a notch faster if the player wants that, up to one and a half times.
+    private func startNextRound() {
+        roundsPlayed += 1
+        guard getsFaster else { return }
+        if repeats == .song { lastRoundRate = library.playbackRate }
+        library.playbackRate = min(((library.playbackRate + 0.05) * 20).rounded() / 20, 1.5)
+    }
+
+    /// What the player can be proud of: the speed of the last full round when it kept getting faster,
+    /// and whether the notes stayed hidden.
+    private func finishLesson() {
+        let rate = getsFaster ? lastRoundRate ?? library.playbackRate : library.playbackRate
+        onLessonFinished?(LessonRun(speed: Double(rate), fromMemory: fromMemory && !hasPeeked))
+    }
+
+    /// Two bars with the click, two without. It turns on and off halfway between the last click of a
+    /// bar and the first of the next, where nothing can be cut off.
+    private func gateClick(at time: Double) {
+        clickAlarm.cancel()
+        guard lesson != nil else { return }
+        guard clickDropsOut, library.isAnythingPlaying, bars.indices.contains(barIndex) else {
+            library.duckStem(.drums, false)
+            return
+        }
+        let bar = bars[barIndex]
+        // Bars since the music started, counting every time around.
+        let first = repeats.barRange?.lowerBound ?? 0
+        let perRound = repeats.barRange?.count ?? bars.count
+        let count = roundsPlayed * perRound + max(0, barIndex - first)
+        func isSilent(_ count: Int) -> Bool { (count / 2) % 2 == 1 }
+
+        let turn = bar.end - bar.lastCount / 2
+        library.duckStem(.drums, isSilent(time < turn ? count : count + 1))
+        guard time < turn, isSilent(count) != isSilent(count + 1) else { return }
+        let wait = (turn - time) / Double(max(library.playbackRate, 0.01))
+        if wait < PlaybackClock.interval * 1.5 {
+            clickAlarm.set(in: wait + 0.002) { gateClick(at: library.livePlaybackTime) }
         }
     }
 
@@ -450,7 +561,7 @@ struct SheetMusicView: View {
         switch lesson?.lesson.kind {
         case nil, .song?: return "song"
         case .riff?: return "riff"
-        case .technique?, .chords?: return "lesson"
+        case .technique?, .chords?, .boss?: return "lesson"
         }
     }
 
@@ -537,7 +648,7 @@ struct SheetMusicView: View {
         Button {
             Haptics.tap()
             library.pause()
-            onLessonFinished?(Double(library.playbackRate))
+            finishLesson()
         } label: {
             Text("Done")
                 .font(.rounded(.subheadline, weight: .bold))
@@ -677,7 +788,11 @@ private struct LiveGuitarFretboardCard: View {
         let fret: Int
         /// The finger the music asks for (lessons), if any.
         let finger: Int?
+        /// How to play it, beyond picking (lessons).
+        let techniques: [Technique]
         var id: String { "\(midi)-\(string)-\(fret)" }
+        /// The music itself says how to play it, so it isn't a guess.
+        var isExplained: Bool { finger != nil || !techniques.isEmpty }
     }
 
     private static let stringNames = ["Low E", "A", "D", "G", "B", "High E"]
@@ -685,7 +800,10 @@ private struct LiveGuitarFretboardCard: View {
 
     var body: some View {
         let shown = guide.shown
-        let positions = shown.notes.map { Position(midi: $0.midi, string: $0.string - 1, fret: $0.fret, finger: $0.finger) }
+        let positions = shown.notes.map { note in
+            Position(midi: note.midi, string: note.string - 1, fret: note.fret, finger: note.finger,
+                     techniques: (note.technique ?? []).compactMap(Technique.init(rawValue:)))
+        }
         VStack(alignment: .leading, spacing: 12) {
             CardHeader(title: shown.isUpcoming ? "Get ready" : "Play now", systemImage: "guitars",
                        tint: InstrumentStem.guitar.color) {
@@ -706,7 +824,7 @@ private struct LiveGuitarFretboardCard: View {
                     .foregroundStyle(Theme.secondaryText)
             } else {
                 LiveFretboardNeck(positions: positions, isUpcoming: shown.isUpcoming,
-                                  fretCount: isLesson ? lessonFrets : 24)
+                                  frets: isLesson ? NeckWindow.frets(around: Array(guide.usedFrets)) : 1...24)
                     .frame(height: isLesson ? 150 : 174)
 
                 VStack(alignment: .leading, spacing: 5) {
@@ -720,9 +838,11 @@ private struct LiveGuitarFretboardCard: View {
                             Text("\(Self.stringNames[min(max(position.string, 0), 5)]) string · \(position.fret == 0 ? "open" : "fret \(position.fret)")")
                                 .font(.caption.weight(.semibold))
                             Spacer()
-                            Text(Self.fingerHint(position))
-                                .font(position.finger == nil ? .caption2 : .caption2.weight(.bold))
-                                .foregroundStyle(position.finger == nil ? Theme.secondaryText : Theme.accent)
+                            Text(Self.hint(position))
+                                .font(position.isExplained ? .caption2.weight(.bold) : .caption2)
+                                .foregroundStyle(position.isExplained ? Theme.accent : Theme.secondaryText)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
                     }
                 }
@@ -746,8 +866,25 @@ private struct LiveGuitarFretboardCard: View {
         "\(noteNames[((midi % 12) + 12) % 12])\(midi / 12 - 1)"
     }
 
-    /// Frets shown for a lesson: from the nut to just past its highest note.
-    private var lessonFrets: Int { max(5, guide.highestFret + 2) }
+    /// What to do: the technique if there is one, and the finger.
+    private static func hint(_ position: Position) -> String {
+        let finger = fingerHint(position)
+        for technique in position.techniques {
+            switch technique {
+            case .tap: return "Tap: picking hand"
+            case .harmonic: return "Harmonic: touch, don't press"
+            case .dead: return "Muted click"
+            case .hammer: return "Hammer down · \(finger)"
+            case .legato: return "Don't pick · \(finger)"
+            case .slide: return "Slide · \(finger)"
+            case .bend, .halfBend, .bendRelease: return "Bend · \(finger)"
+            case .vibrato: return "Vibrato · \(finger)"
+            case .palmMute: return "Palm mute · \(finger)"
+            case .accent, .letRing: continue
+            }
+        }
+        return finger
+    }
 
     private static let fingerNames = ["Index finger", "Middle finger", "Ring finger", "Little finger"]
 
@@ -770,25 +907,27 @@ private struct LiveGuitarFretboardCard: View {
 private struct LiveFretboardNeck: View {
     let positions: [LiveGuitarFretboardCard.Position]
     let isUpcoming: Bool
-    /// The full 24 frets for songs, so high notes stay on the neck; fewer for lessons.
-    var fretCount = 24
+    /// All 24 frets for songs, so high notes stay on the neck; the part that is used for lessons.
+    let frets: ClosedRange<Int>
 
     var body: some View {
         ZStack {
-            BareNeck(fretCount: fretCount)
+            BareNeck(frets: frets)
             GeometryReader { geometry in
-                let layout = NeckLayout(size: geometry.size, fretCount: fretCount)
+                let layout = NeckLayout(size: geometry.size, frets: frets)
                 ForEach(positions) { position in
-                    let finger = position.fret > 0 ? position.finger : nil
+                    let isTap = position.techniques.contains(.tap)
+                    // The finger, or T for a tap. Anything else shows its note.
+                    let sign = position.fret > 0 ? (isTap ? "T" : position.finger.map(String.init)) : nil
                     Circle()
-                        .fill(Theme.accentGradient)
-                        .frame(width: finger == nil ? 22 : 26, height: finger == nil ? 22 : 26)
+                        .fill(isTap ? AnyShapeStyle(Theme.violet) : AnyShapeStyle(Theme.accentGradient))
+                        .frame(width: sign == nil ? 22 : 26, height: sign == nil ? 22 : 26)
                         .overlay {
-                            Text(finger.map(String.init) ?? Self.noteLetter(position.midi))
-                                .font(.system(size: finger == nil ? 8 : 13, weight: .heavy, design: .rounded))
+                            Text(sign ?? Self.noteLetter(position.midi))
+                                .font(.system(size: sign == nil ? 8 : 13, weight: .heavy, design: .rounded))
                                 .foregroundStyle(.white)
                         }
-                        .shadow(color: Theme.accent.opacity(0.55), radius: 4)
+                        .shadow(color: (isTap ? Theme.violet : Theme.accent).opacity(0.55), radius: 4)
                         .opacity(isUpcoming ? 0.72 : 1)
                         .position(x: layout.x(pressing: position.fret), y: layout.y(row: 5 - position.string))
                 }
@@ -807,38 +946,41 @@ private struct LiveFretboardNeck: View {
 /// Where the strings and frets are on the live fretboard. High E is at the top, as in tab.
 private struct NeckLayout {
     let board: CGRect
-    let fretCount: Int
+    let frets: ClosedRange<Int>
 
-    init(size: CGSize, fretCount: Int) {
+    init(size: CGSize, frets: ClosedRange<Int>) {
         // Room for the string names on the left, and on top for the fret numbers clear of a note on
         // the high E string.
         board = CGRect(x: 24, y: 24, width: max(1, size.width - 34), height: max(1, size.height - 36))
-        self.fretCount = fretCount
+        self.frets = frets
     }
 
     /// Row 0 is the high E string, row 5 the low E.
     func y(row: Int) -> CGFloat { board.minY + board.height * CGFloat(row) / 5 }
 
-    /// The metal wire of a fret; 0 is the nut.
-    func x(wire fret: Int) -> CGFloat { board.minX + board.width * CGFloat(fret) / CGFloat(fretCount) }
+    /// The metal wire at the far end of a fret; 0 is the nut.
+    func x(wire fret: Int) -> CGFloat {
+        board.minX + board.width * CGFloat(fret - frets.lowerBound + 1) / CGFloat(frets.count)
+    }
 
-    /// Where the finger goes: between two wires, or at the nut for an open string.
+    /// Where the finger goes: between two wires, or at the left end for an open string.
     func x(pressing fret: Int) -> CGFloat {
         guard fret > 0 else { return board.minX + board.width * 0.012 }
-        return board.minX + board.width * (CGFloat(min(fret, fretCount)) - 0.5) / CGFloat(fretCount)
+        let shown = min(max(fret, frets.lowerBound), frets.upperBound)
+        return x(wire: shown) - board.width * 0.5 / CGFloat(frets.count)
     }
 }
 
 /// The neck without any notes: wood, strings, frets and their labels. A view of its own because it
 /// stays the same while a song plays: only the notes are drawn again when they change.
 private struct BareNeck: View {
-    let fretCount: Int
+    let frets: ClosedRange<Int>
 
-    private var markers: [Int] { [3, 5, 7, 9, 12, 15, 17, 19, 21, 24].filter { $0 <= fretCount } }
+    private var markers: [Int] { NeckWindow.markers.filter(frets.contains) }
 
     var body: some View {
         GeometryReader { geometry in
-            let layout = NeckLayout(size: geometry.size, fretCount: fretCount)
+            let layout = NeckLayout(size: geometry.size, frets: frets)
             ZStack(alignment: .topLeading) {
                 Canvas { context, _ in draw(layout, in: &context) }
 
@@ -868,7 +1010,7 @@ private struct BareNeck: View {
             context.stroke(path, with: .color(row < 3 ? Color(white: 0.82) : Color(red: 0.88, green: 0.72, blue: 0.50)),
                            lineWidth: row < 3 ? 1.4 : 2.2)
         }
-        for fret in 0...fretCount {
+        for fret in (frets.lowerBound - 1)...frets.upperBound {
             var path = Path()
             path.move(to: CGPoint(x: layout.x(wire: fret), y: board.minY))
             path.addLine(to: CGPoint(x: layout.x(wire: fret), y: board.maxY))

@@ -38,6 +38,7 @@ enum DemoContent {
     static var marksReadyLater: Bool {
         flag("screenshotDetect") || flag("screenshotSheet") || flag("screenshotFindGuitars")
             || flag("screenshotLesson") || flag("screenshotLessonFingers") || flag("screenshotLessonDone")
+            || flag("screenshotHarder")
     }
 
     /// Tells the screenshot workflow that the first screen has finished drawing.
@@ -64,7 +65,13 @@ enum DemoContent {
         isActive && UserDefaults.standard.bool(forKey: key)
     }
 
-    /// Practice-screen section to scroll to: "sheetmusic" or "instruments".
+    /// The course lesson to have reached, instead of one in level 3.
+    static var lessonID: String? {
+        isActive ? UserDefaults.standard.string(forKey: "screenshotLessonID") : nil
+    }
+
+    /// Section to scroll to: "sheetmusic" or "instruments" on the practice screen, "challenge",
+    /// "riffs", "course" or a tier ("god") in the Learn tab.
     static var scrollTarget: String? {
         isActive ? UserDefaults.standard.string(forKey: "screenshotScroll") : nil
     }

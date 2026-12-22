@@ -127,6 +127,20 @@ enum ChordLibrary {
         chords.first { chord in (0..<6).allSatisfy { chord.frets[$0] == frets[$0] } }
     }
 
+    /// The chords whose name starts with, or contains, what someone typed: "am7", "F#", "sus". Plain
+    /// letters stand for the signs, so "bb" finds B♭.
+    static func matching(_ text: String, in chords: [GuitarChord] = chords) -> [GuitarChord] {
+        let wanted = plain(text)
+        guard !wanted.isEmpty else { return chords }
+        let starting = chords.filter { plain($0.name).hasPrefix(wanted) }
+        guard starting.isEmpty else { return starting }
+        return chords.filter { plain($0.name).contains(wanted) || wanted.count > 2 && plain($0.fullName).contains(wanted) }
+    }
+
+    private static func plain(_ text: String) -> String {
+        text.lowercased().filter { $0 != " " }.replacingOccurrences(of: "♯", with: "#").replacingOccurrences(of: "♭", with: "b")
+    }
+
     private static let byName = Dictionary(chords.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
 
     /// Frets and fingers from low E to high E; `x` for a string that isn't played, and 0 for an open

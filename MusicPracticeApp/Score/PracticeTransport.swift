@@ -16,6 +16,8 @@ struct PracticeTransport: View {
     /// What the repeat menu calls all of it: "song", "lesson" or "riff".
     let wholeName: String
     let isCompact: Bool
+    /// The speed goes up every time around.
+    var getsFaster = false
     @Binding var repeats: RepeatMode
     /// Set while the player chooses which bars repeat.
     @Binding var picker: BarPicker?
@@ -180,7 +182,7 @@ struct PracticeTransport: View {
         case .off: return bar
         case .bar: return "Repeating bar \(barIndex + 1)"
         case let .bars(range): return "Repeating " + Self.name(of: range).lowercased()
-        case .song: return isCompact ? bar : "\(bar) · repeating"
+        case .song: return isCompact ? bar : "\(bar) · \(getsFaster ? "getting faster" : "repeating")"
         }
     }
 }

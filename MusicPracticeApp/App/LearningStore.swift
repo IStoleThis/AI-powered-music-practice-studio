@@ -15,9 +15,15 @@ struct LessonSession: Identifiable, Equatable {
 
     var id: String { lesson.id }
 
+    /// Course lessons can be crowned; riffs come and go.
+    var hasCrown: Bool {
+        if case .course = source { return true } else { return false }
+    }
+
     /// "Level 2 · Lesson 3 of 4", "Today's challenge · Level 3"...
     var subtitle: String {
         switch source {
+        case let .course(level, _, _) where lesson.kind == .boss: return "Level \(level) · Boss"
         case let .course(level, number, count): return "Level \(level) · Lesson \(number) of \(count)"
         case .daily: return "Today's challenge · \(lesson.tempo) BPM"
         case .riff: return "Generated riff · \(lesson.tempo) BPM"
@@ -74,7 +80,13 @@ final class LearningStore: ObservableObject {
 
     func stars(_ lesson: Lesson) -> Int { progress.stars(for: lesson.id) }
     func isUnlocked(_ lesson: Lesson) -> Bool { progress.isUnlocked(lesson.id) }
-    func isComplete(_ lesson: Lesson) -> Bool { progress.isComplete(lesson.id) }
+    func isComplete(_ lesson: Lesson) -> Bool { progress.isComplete(lesson) }
+    func hasCrown(_ lesson: Lesson) -> Bool { progress.hasCrown(lesson.id) }
+
+    /// Lessons finished and in total in a tier.
+    func completion(of tier: LessonTier) -> (done: Int, total: Int) {
+        Curriculum.units(in: tier).map(progress.completion(of:)).reduce((0, 0)) { ($0.0 + $1.done, $0.1 + $1.total) }
+    }
 
     func session(for lesson: Lesson) -> LessonSession {
         let unit = Curriculum.unit(containing: lesson.id)
@@ -137,13 +149,13 @@ final class LearningStore: ObservableObject {
 
     // MARK: - Recording
 
-    /// Records playing `session` all the way through at `speed`.
-    func recordPlay(_ session: LessonSession, speed: Double) -> LessonReward {
+    /// Records playing `session` all the way through.
+    func recordPlay(_ session: LessonSession, run: LessonRun) -> LessonReward {
         let reward: LessonReward
         switch session.source {
-        case .course: reward = progress.recordLesson(session.lesson.id, speed: speed)
-        case let .daily(day): reward = progress.recordChallenge(day: day, speed: speed)
-        case .riff: reward = progress.recordRiff(session.lesson.id, speed: speed)
+        case .course: reward = progress.recordLesson(session.lesson.id, speed: run.speed, fromMemory: run.fromMemory)
+        case let .daily(day): reward = progress.recordChallenge(day: day, speed: run.speed)
+        case .riff: reward = progress.recordRiff(session.lesson.id, speed: run.speed)
         }
         save()
         return reward
@@ -155,11 +167,18 @@ final class LearningStore: ObservableObject {
         }
     }
 
-    /// Sample progress for the screenshot run: partway through level 3 with a streak going.
+    /// Sample progress for the screenshot run: partway through level 3 with a streak going, or up to
+    /// the lesson the run asks for.
     func loadDemoProgress() {
         var demo = LearningProgress()
-        for lesson in Curriculum.lessons.prefix(9) { _ = demo.recordLesson(lesson.id, speed: lesson.id.hasPrefix("1") ? 1 : 0.8) }
-        _ = demo.recordLesson("3-1", speed: 1)
+        if let wanted = DemoContent.lessonID, let index = Curriculum.index(of: wanted) {
+            for (place, lesson) in Curriculum.lessons.prefix(index).enumerated() {
+                _ = demo.recordLesson(lesson.id, speed: place % 7 == 3 ? 1.1 : place % 5 == 2 ? 0.8 : 1)
+            }
+        } else {
+            for lesson in Curriculum.lessons.prefix(9) { _ = demo.recordLesson(lesson.id, speed: lesson.id.hasPrefix("1") ? 1 : 0.8) }
+            _ = demo.recordLesson("3-1", speed: 1)
+        }
         let day = today
         for offset in (1...3).reversed() {
             if let past = DailyChallenge.shifted(day, by: -offset) { _ = demo.recordChallenge(day: past, speed: 0.8) }

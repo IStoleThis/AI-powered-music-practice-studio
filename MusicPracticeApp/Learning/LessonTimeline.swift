@@ -70,6 +70,15 @@ struct LessonTimeline: Sendable {
     }
 }
 
+extension ScoreDocument.Bar {
+    /// Seconds from the last click of the metronome in this bar to the bar line.
+    var lastCount: Double {
+        guard let meter, meter.count == 2, meter[0] > 0 else { return (end - start) / 4 }
+        let count = (end - start) / Double(meter[0])
+        return meter[1] == 16 ? count * Double(groups?.last ?? 1) : count
+    }
+}
+
 /// Writes a lesson out as a score, straight from its tab: exact note values, tuplets, changing time
 /// signatures and techniques. (Songs go through `ScoreBuilder`, which has to work the notes out
 /// from the recording.)

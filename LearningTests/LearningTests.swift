@@ -153,6 +153,8 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(score.bars[1].beats[0].dots, 1)
         XCTAssertTrue(score.bars[1].beats[1].notes[0].tied)
         XCTAssertEqual(score.bars[2].start, score.bars[1].end, accuracy: 1e-9)
+        XCTAssertEqual(score.bars.map(\.lastCount), [0.5, 1, 0.5, 1])
+        XCTAssertEqual(try LessonScore.document(for: lesson("13/16 6:0h. 6:0s")).bars[0].lastCount, 0.5, "two sixteenths")
         // Songs' scores don't change: nothing about techniques in what the page gets.
         XCTAssertFalse(try LessonScore.document(for: lesson("6:0w")).json.contains("technique"))
     }
@@ -273,6 +275,17 @@ final class LearningTests: XCTestCase {
         XCTAssertNil(ChordLibrary.chord(named: "C")?.barre)
         XCTAssertEqual(ChordLibrary.chord(withFrets: [1: 3, 2: 2, 3: 0, 4: 1, 5: 0])?.name, "C")
         XCTAssertNil(ChordLibrary.chord(withFrets: [0: 9]))
+    }
+
+    func testSearchingChords() {
+        func names(_ text: String) -> [String] { ChordLibrary.matching(text).map(\.name) }
+        XCTAssertEqual(names("").count, ChordLibrary.chords.count)
+        XCTAssertEqual(names("am7"), ["Am7"])
+        XCTAssertTrue(names("F#").contains("F♯m") && names("F#").allSatisfy { $0.hasPrefix("F♯") })
+        XCTAssertTrue(names("bb").contains("B♭m"))
+        XCTAssertTrue(names("sus4").contains("Dsus4"))
+        XCTAssertTrue(names("diminished").contains("Bdim"))
+        XCTAssertTrue(names("H").isEmpty)
     }
 
     // MARK: - The course

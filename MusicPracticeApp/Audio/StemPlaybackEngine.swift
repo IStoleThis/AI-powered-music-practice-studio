@@ -24,6 +24,8 @@ final class StemPlaybackEngine {
     private var files: [InstrumentStem: AVAudioFile] = [:]
     private var volumes: [InstrumentStem: Float] = [:]
     private var mutedStems: Set<InstrumentStem> = []
+    /// Silenced for a moment by the practice screen, whatever the player has set.
+    private var duckedStems: Set<InstrumentStem> = []
     private var playbackAnchor: TimeInterval = 0
     private var uptimeAnchor: TimeInterval = 0
     private var needsScheduling = true
@@ -80,6 +82,7 @@ final class StemPlaybackEngine {
         files.removeAll()
         volumes.removeAll()
         mutedStems.removeAll()
+        duckedStems.removeAll()
         availableStems = []
 
         for instrument in InstrumentStem.allCases {
@@ -164,12 +167,22 @@ final class StemPlaybackEngine {
     func setVolume(_ volume: Float, for instrument: InstrumentStem) {
         let bounded = min(max(volume, 0), 1)
         volumes[instrument] = bounded
-        players[instrument]?.volume = mutedStems.contains(instrument) ? 0 : bounded
+        players[instrument]?.volume = audibleVolume(of: instrument)
     }
 
     func setMuted(_ muted: Bool, for instrument: InstrumentStem) {
         if muted { mutedStems.insert(instrument) } else { mutedStems.remove(instrument) }
-        players[instrument]?.volume = muted ? 0 : (volumes[instrument] ?? 1)
+        players[instrument]?.volume = audibleVolume(of: instrument)
+    }
+
+    func setDucked(_ ducked: Bool, for instrument: InstrumentStem) {
+        guard duckedStems.contains(instrument) != ducked else { return }
+        if ducked { duckedStems.insert(instrument) } else { duckedStems.remove(instrument) }
+        players[instrument]?.volume = audibleVolume(of: instrument)
+    }
+
+    private func audibleVolume(of instrument: InstrumentStem) -> Float {
+        mutedStems.contains(instrument) || duckedStems.contains(instrument) ? 0 : volumes[instrument] ?? 1
     }
 
     func volume(for instrument: InstrumentStem) -> Float {
@@ -185,7 +198,7 @@ final class StemPlaybackEngine {
             let remainingFrames = file.length - startFrame
             guard remainingFrames > 0 else { continue }
             let frameCount = AVAudioFrameCount(min(remainingFrames, AVAudioFramePosition(UInt32.max)))
-            player.volume = mutedStems.contains(instrument) ? 0 : (volumes[instrument] ?? 1)
+            player.volume = audibleVolume(of: instrument)
             player.scheduleSegment(file, startingFrame: startFrame, frameCount: frameCount, at: nil)
         }
     }
