@@ -635,7 +635,7 @@ struct LearnView: View {
             openTiers = []
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo("course", anchor: .top) }
         }
-        if let tier = DemoContent.scrollTarget.flatMap(LessonTier.init(rawValue:)) {
+        if let tier = LessonTier.allCases.first(where: { $0.title.lowercased() == DemoContent.scrollTarget }) {
             openTiers = [tier]
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo("tier-\(tier.rawValue)", anchor: .top) }
         }
