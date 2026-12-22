@@ -61,8 +61,8 @@ so the bar being played fills the width with the next one below it. How large de
 and the screen: `score.js` estimates the width the busiest bar needs for its fret numbers not to
 touch, and keeps at least half of the next line in view (or, on a phone on its side, the whole line
 being played). When the next line can't be seen in full, the page turns to it halfway through the
-last note of this one, 0.45 to 1 second ahead. While you scroll by hand the page doesn't pull you
-back for three seconds.
+last note of this one, so it can be read 0.3 to 0.8 seconds before it starts. While you scroll by
+hand the page doesn't pull you back for three seconds.
 
 ## Repeating
 

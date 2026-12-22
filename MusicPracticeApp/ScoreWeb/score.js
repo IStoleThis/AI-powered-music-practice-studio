@@ -72,6 +72,7 @@
         lineHeight: 0,     // how tall a line of this score is at scale 1; 0 until it has been drawn
         barWidth: 0,       // how wide its busiest bar has to be at scale 1
         before: null,      // the bar being played as it was, while the score is drawn at another size
+        page: null,        // {top, height}: where the score starts and how long the page is
         lineTop: NaN,      // the line the page last scrolled to
         scrollTimer: 0,
         handsOff: 0,       // the page doesn't scroll by itself before this moment (performance.now())
@@ -94,9 +95,9 @@
     // How long the page waits before it scrolls again after the reader scrolled by hand (ms).
     var HANDS_ON = 3000;
 
-    // When the next line isn't in view, the page turns to it halfway through the last note of this
-    // one: so many seconds ahead at the least, and at the most.
-    var TURN_LATEST = 0.45, TURN_EARLIEST = 1;
+    // A next line that isn't in view can be read from halfway through the last note of this one, or
+    // at least and at most so many seconds before it starts. Scrolling there takes a moment too.
+    var AHEAD_LEAST = 0.3, AHEAD_MOST = 0.8, SCROLLING = 0.25;
 
     // The app may take this long (in seconds) to go back at the end of what repeats. RepeatSpan has
     // the same number.
@@ -387,6 +388,7 @@
             // The lines have moved: go straight to the right one, without the page rolling there.
             var before = state.before;
             state.before = null;
+            state.page = null;
             state.lineTop = NaN;
             if (state.playing) showLine(reading(currentTime()).line, 'auto');
             else if (before) showLine(lineOf(barNow()), 'auto');
@@ -465,15 +467,21 @@
 
     var calmMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    function scoreTop() { return document.getElementById('score').offsetTop; }
+    // Measured once after drawing: asking on every beat makes the browser work out the whole page.
+    function page() {
+        if (!state.page) {
+            state.page = { top: document.getElementById('score').offsetTop, height: scroller().scrollHeight };
+        }
+        return state.page;
+    }
 
     // Where the page has to be to show `line` at the top.
     function topFor(line) {
         var box = line.visualBounds;
         // A line that fills the screen sits in the middle of it.
         var above = Math.max(0, Math.min(HEADROOM, (window.innerHeight - box.h) / 2));
-        var top = Math.max(0, scoreTop() + box.y - above);
-        return Math.round(Math.min(top, scroller().scrollHeight - window.innerHeight));
+        var top = Math.max(0, page().top + box.y - above);
+        return Math.round(Math.min(top, page().height - window.innerHeight));
     }
 
     function showLine(line, behavior) {
@@ -495,7 +503,7 @@
     // Brings a line into view when it isn't.
     function reveal(line) {
         if (!line) return;
-        var box = line.visualBounds, middle = scoreTop() + box.y + box.h / 2 - scroller().scrollTop;
+        var box = line.visualBounds, middle = page().top + box.y + box.h / 2 - scroller().scrollTop;
         if (middle > 0 && middle < window.innerHeight) return;
         state.lineTop = NaN;
         showLine(line, 'smooth');
@@ -503,7 +511,7 @@
 
     // Whether all of `other` can be seen while `line` is at the top.
     function inViewWith(line, other) {
-        var top = topFor(line), y = scoreTop() + other.visualBounds.y;
+        var top = topFor(line), y = page().top + other.visualBounds.y;
         return y >= top && y + other.visualBounds.h * 0.95 <= top + window.innerHeight;
     }
 
@@ -538,8 +546,8 @@
         }
         var out = line && wayOut(index), next = out && lineOf(out.bar);
         if (next && next !== line && !inViewWith(line, next)) {
-            var ahead = Math.max(TURN_LATEST, Math.min(TURN_EARLIEST, out.length / state.rate / 2));
-            turn = out.time - ahead * state.rate;
+            var ahead = Math.max(AHEAD_LEAST, Math.min(AHEAD_MOST, out.length / state.rate / 2));
+            turn = out.time - (ahead + SCROLLING) * state.rate;
             if (time > turn - 0.005) return { line: next, turn: Infinity };
         }
         return { line: line, turn: turn };
@@ -948,6 +956,7 @@
     // Turning the phone changes the width, and with it the size that fits best.
     var resizeTimer = 0;
     window.addEventListener('resize', function () {
+        state.page = null;
         window.clearTimeout(resizeTimer);
         resizeTimer = window.setTimeout(function () {
             state.lineTop = NaN;
