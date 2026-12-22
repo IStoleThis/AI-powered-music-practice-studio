@@ -32,7 +32,10 @@ if "@Binding var repeats" in open(f"{root}/MusicPracticeApp/Score/SheetMusicView
             }
             return
 """, """                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                    if DemoContent.flag("measureRepeat") { repeats = .bar(1) ; library.seek(to: bars.count > 1 ? bars[1].start : 0) }
+                    if DemoContent.flag("measureRepeat"), bars.count > 1 {
+                        repeats = .bar(1)
+                        library.seek(to: bars[1].start)
+                    }
                     library.play()
                 }
             }
