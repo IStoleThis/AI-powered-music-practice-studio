@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import WebKit
 
@@ -16,13 +17,6 @@ enum ScoreLayout: String, CaseIterable, Identifiable {
     }
 }
 
-/// The playback clock as the score page needs it.
-struct ScorePlayback: Equatable {
-    var time: TimeInterval
-    var isPlaying: Bool
-    var rate: Float
-}
-
 /// Shows the bundled score page (ScoreWeb/score.html), which draws the score with alphaTab
 /// and lights up the notes as the song plays. Playback stays in the app: this view reports the
 /// app's clock to the page and turns taps on notes into seeks.
@@ -30,7 +24,13 @@ struct ScoreWebView: UIViewRepresentable {
     var document: ScoreDocument
     var layout: ScoreLayout
     var zoom: Double
-    var playback: ScorePlayback
+    /// Not observed: the page keeps its own time between reports, so the moving song position
+    /// doesn't have to pass through SwiftUI.
+    let library: AudioLibrary
+    var isPlaying: Bool
+    var rate: Float
+    /// Step the cursor from note to note instead of gliding (Low Power Mode, or a hot phone).
+    var isCalm = false
     var onSeek: (TimeInterval) -> Void
     var onRendered: () -> Void = {}
     var onError: (String) -> Void = { _ in }
@@ -50,6 +50,7 @@ struct ScoreWebView: UIViewRepresentable {
         #endif
         context.coordinator.parent = self
         context.coordinator.webView = webView
+        context.coordinator.follow(library.clock)
         if let page = Bundle.main.url(forResource: "score", withExtension: "html", subdirectory: "ScoreWeb") {
             webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
         } else {
@@ -76,8 +77,27 @@ struct ScoreWebView: UIViewRepresentable {
         private var shownDocument: ScoreDocument?
         private var shownLayout: ScoreLayout?
         private var shownZoom: Double?
-        private var lastSync: ScorePlayback?
-        private var lastSyncDate = Date.distantPast
+        private var shownCalm = false
+        private var lastReport: Report?
+        private var clockWatch: AnyCancellable?
+
+        /// What the page was last told: `time` was (or will be) heard at `heardAt` on the host clock.
+        private struct Report {
+            var time: TimeInterval
+            var heardAt: TimeInterval
+            var isPlaying: Bool
+            var rate: Float
+
+            /// The position the page shows by now, if it was told nothing since.
+            func position(at now: TimeInterval) -> TimeInterval {
+                isPlaying ? time + max(0, now - heardAt) * Double(rate) : time
+            }
+        }
+
+        /// Reports jumps as they happen; every tick checks that the page is still in step.
+        func follow(_ clock: PlaybackClock) {
+            clockWatch = clock.changes.sink { [weak self] _ in self?.sync() }
+        }
 
         func receive(_ body: Any) {
             guard let message = body as? [String: Any], let type = message["type"] as? String else { return }
@@ -102,7 +122,7 @@ struct ScoreWebView: UIViewRepresentable {
                 shownDocument = parent.document
                 shownLayout = parent.layout
                 shownZoom = parent.zoom
-                lastSync = nil
+                lastReport = nil
                 webView.evaluateJavaScript(
                     "ScoreBridge.load(\(parent.document.json), {view: '\(parent.layout.rawValue)', zoom: \(parent.zoom)})",
                     completionHandler: nil)
@@ -116,25 +136,32 @@ struct ScoreWebView: UIViewRepresentable {
                     evaluate("ScoreBridge.setZoom(\(parent.zoom))")
                 }
             }
-            sync(parent.playback)
+            if shownCalm != parent.isCalm {
+                shownCalm = parent.isCalm
+                evaluate("ScoreBridge.setCalm(\(parent.isCalm))")
+            }
+            sync()
         }
 
-        /// The page keeps its own clock running between reports, so the app only reports
-        /// play/pause, speed changes and jumps, plus a correction twice a second while playing.
-        private func sync(_ playback: ScorePlayback) {
-            let now = Date()
-            if let last = lastSync {
-                let elapsed = now.timeIntervalSince(lastSyncDate)
-                let expected = last.time + (last.isPlaying ? elapsed * Double(last.rate) : 0)
-                let jumped = abs(expected - playback.time) > 0.3
-                let changed = last.isPlaying != playback.isPlaying || last.rate != playback.rate
-                guard changed || jumped || (playback.isPlaying && elapsed >= 0.5) else { return }
+        /// The page keeps its own clock running between reports, so the app only reports play and
+        /// pause, speed changes and jumps, plus a check-in every few seconds.
+        private func sync() {
+            guard pageReady, shownDocument != nil, let library = parent?.library else { return }
+            let now = HostClock.now
+            let time = library.livePlaybackTime
+            let report = Report(time: time, heardAt: library.hostTime(atSongTime: time) ?? now,
+                                isPlaying: library.isAnythingPlaying, rate: library.playbackRate)
+            if let last = lastReport, last.isPlaying == report.isPlaying, last.rate == report.rate,
+               abs(last.position(at: now) - report.position(at: now)) < 0.05,
+               !report.isPlaying || now - last.heardAt < 5 {
+                return
             }
-            lastSync = playback
-            lastSyncDate = now
-            let time = playback.time.isFinite ? playback.time : 0
-            let rate = playback.rate.isFinite && playback.rate > 0 ? playback.rate : 1
-            evaluate("ScoreBridge.sync({time: \(time), playing: \(playback.isPlaying), rate: \(rate)})")
+            lastReport = report
+            let safeTime = report.time.isFinite ? report.time : 0
+            let safeRate = report.rate.isFinite && report.rate > 0 ? report.rate : 1
+            // The page and the app share the wall clock; the page works out how long the report took.
+            let heardAt = (Date().timeIntervalSince1970 + (report.heardAt - now)) * 1000
+            evaluate("ScoreBridge.sync({time: \(safeTime), playing: \(report.isPlaying), rate: \(safeRate), at: \(heardAt)})")
         }
 
         private func evaluate(_ script: String) {

@@ -75,11 +75,6 @@ struct PracticeView: View {
 
     private var isPlaying: Bool { library.isAnythingPlaying }
 
-    private var progress: Double {
-        guard library.duration > 0 else { return 0 }
-        return min(1, max(0, library.currentTime / library.duration))
-    }
-
     private func playerCard(_ song: SongProject) -> some View {
         VStack(spacing: 14) {
             HStack(spacing: 14) {
@@ -97,22 +92,9 @@ struct PracticeView: View {
             }
             .accessibilityElement(children: .combine)
 
-            WaveformScrubber(samples: waveform, progress: progress) { fraction in
+            SongPosition(clock: library.clock, duration: library.duration, samples: waveform) { fraction in
                 library.seek(to: fraction * library.duration)
             }
-            .frame(height: 64)
-            .accessibilityElement()
-            .accessibilityLabel("Song position")
-            .accessibilityValue("\(TimeFormat.clock(library.currentTime)) of \(TimeFormat.clock(library.duration))")
-
-            HStack {
-                Text(TimeFormat.clock(library.currentTime))
-                Spacer()
-                Text("-" + TimeFormat.clock(max(0, library.duration - library.currentTime)))
-            }
-            .font(.caption.weight(.semibold).monospacedDigit())
-            .foregroundStyle(Theme.secondaryText)
-            .padding(.top, -6)
 
             HStack(spacing: 0) {
                 CircleIconButton(systemImage: "backward.end.fill", size: 44, accessibilityLabel: "Back to start") {
@@ -486,6 +468,38 @@ struct PracticeView: View {
 
 // MARK: - Components
 
+/// The waveform and the time played and left. A view of its own, so only this small part is
+/// redrawn as the song moves on.
+private struct SongPosition: View {
+    @ObservedObject var clock: PlaybackClock
+    let duration: TimeInterval
+    let samples: [Float]
+    /// Called with the place tapped or dragged to, 0 at the start of the song and 1 at the end.
+    let onSeek: (Double) -> Void
+
+    private var progress: Double {
+        guard duration > 0 else { return 0 }
+        return min(1, max(0, clock.time / duration))
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            WaveformScrubber(samples: samples, progress: progress, onSeek: onSeek)
+                .frame(height: 64)
+                .accessibilityElement()
+                .accessibilityLabel("Song position")
+                .accessibilityValue("\(TimeFormat.clock(clock.time)) of \(TimeFormat.clock(duration))")
+            HStack {
+                Text(TimeFormat.clock(clock.time))
+                Spacer()
+                Text("-" + TimeFormat.clock(max(0, duration - clock.time)))
+            }
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .foregroundStyle(Theme.secondaryText)
+        }
+    }
+}
+
 /// A progress bar with what is happening under it, and an optional button (such as Stop).
 struct ProgressRow<Accessory: View>: View {
     let title: String
@@ -600,18 +614,23 @@ struct WaveformScrubber: View {
 
     @State private var dragFraction: Double?
 
+    /// Shown until the real waveform is ready.
+    private static let placeholder = [Float](repeating: 0.12, count: 80)
+
     var body: some View {
         GeometryReader { geometry in
             let shown = dragFraction ?? progress
-            let bars = samples.isEmpty ? Array(repeating: Float(0.12), count: 80) : samples
+            let bars = samples.isEmpty ? Self.placeholder : samples
             ZStack(alignment: .leading) {
                 WaveformShape(samples: bars)
                     .fill(Color.white.opacity(0.16))
+                // The played part: the same shape in colour, cut off at the playhead. Only the cut
+                // moves, so the shape itself isn't drawn again.
                 WaveformShape(samples: bars)
                     .fill(Theme.accentGradientHorizontal)
-                    .mask(alignment: .leading) {
-                        Rectangle().frame(width: geometry.size.width * shown)
-                    }
+                    .frame(width: geometry.size.width)
+                    .frame(width: max(0, geometry.size.width * shown), alignment: .leading)
+                    .clipped()
                 Capsule()
                     .fill(Color.white)
                     .frame(width: 3, height: geometry.size.height)

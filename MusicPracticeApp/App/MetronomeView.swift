@@ -2,7 +2,9 @@ import SwiftUI
 
 /// A metronome for practising on your own: tempo, beat lights, tempo names and tap tempo.
 struct MetronomeView: View {
-    @State private var metronome = MetronomeEngine()
+    /// A `StateObject`, so it is made once. With `State` a whole audio engine would be set up and
+    /// thrown away every time the tab bar is rebuilt.
+    @StateObject private var metronome = MetronomeEngine()
     @AppStorage("metronomeBPM") private var bpm = 80
     @State private var isRunning = false
     @State private var beat = -1

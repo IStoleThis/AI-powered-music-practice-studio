@@ -1,6 +1,8 @@
 import AVFoundation
+import Combine
 import Foundation
 import SwiftUI
+import UIKit
 
 /// What the play button plays.
 enum PlaybackSource: String, CaseIterable, Identifiable {
@@ -23,7 +25,6 @@ final class AudioLibrary: ObservableObject {
     @Published private(set) var mutedStems: Set<InstrumentStem> = []
     @Published private(set) var stemVolumes: [InstrumentStem: Float] = [:]
     @Published private(set) var duration: TimeInterval = 0
-    @Published private(set) var currentTime: TimeInterval = 0
     /// Notes, beat and key detected in the guitar the sheet music follows (`tabPart`), if any.
     @Published private(set) var guitarTranscription: GuitarTranscription?
     /// The guitar the sheet music follows: `.guitar` (the whole guitar track) or, when the guitar
@@ -42,7 +43,17 @@ final class AudioLibrary: ObservableObject {
 
     var isAnythingPlaying: Bool { isPlaying || isStemMixPlaying }
 
-    /// The song position right now, more precise than `currentTime` between timer ticks.
+    /// The song position for views to follow. The library itself doesn't announce position
+    /// changes: a view that shows the position observes the clock.
+    let clock = PlaybackClock()
+
+    /// The song position at the last tick or jump.
+    private(set) var currentTime: TimeInterval {
+        get { clock.time }
+        set { clock.move(to: newValue) }
+    }
+
+    /// The song position right now, more precise than `currentTime` between ticks.
     var livePlaybackTime: TimeInterval {
         if isStemMixPlaying { return stemEngine.livePosition }
         if isPlaying, let player { return player.currentTime }
@@ -107,6 +118,7 @@ final class AudioLibrary: ObservableObject {
     private var player: AVAudioPlayer?
     private var progressTimer: Timer?
     private let stemEngine = StemPlaybackEngine()
+    private var backgroundWatch: AnyCancellable?
 
     var songsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -118,6 +130,14 @@ final class AudioLibrary: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(true)
         try? FileManager.default.createDirectory(at: songsDirectory, withIntermediateDirectories: true)
         loadLibrary()
+        // iOS silences the app when it leaves the screen. Pausing keeps the player's place and lets
+        // the audio hardware rest.
+        backgroundWatch = NotificationCenter.default
+            .publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in
+                self?.pause()
+                self?.stemEngine.rest()
+            }
     }
 
     /// Copies the picker URL into app-owned storage before the picker permission expires.
@@ -311,6 +331,8 @@ final class AudioLibrary: ObservableObject {
         guard newPlayer.prepareToPlay() else {
             throw ImportError.invalidAudio
         }
+        // That proved the file plays. Let go of the audio hardware until it does.
+        newPlayer.stop()
 
         stop()
         player = newPlayer
@@ -804,25 +826,30 @@ final class AudioLibrary: ObservableObject {
 
     private func startProgressTimer() {
         progressTimer?.invalidate()
-        // A 20 Hz clock keeps score-note starts, releases and measure changes responsive.
-        // The score renderer independently throttles its WebView synchronization.
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                if self.isStemMixPlaying {
-                    self.currentTime = self.stemEngine.livePosition
-                    if self.currentTime >= self.stemEngine.duration {
-                        self.stemEngine.stop()
-                        self.isStemMixPlaying = false
-                        self.progressTimer?.invalidate()
-                    }
-                } else if let player = self.player {
-                    self.currentTime = player.currentTime
-                    if !player.isPlaying {
-                        self.isPlaying = false
-                        self.progressTimer?.invalidate()
-                    }
-                }
+        let timer = Timer(timeInterval: PlaybackClock.interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.followPlayback() }
+        }
+        // Lets iOS line the ticks up with other work instead of waking the processor for each.
+        timer.tolerance = PlaybackClock.interval / 5
+        // Common modes: the clock keeps going while the user scrolls.
+        RunLoop.main.add(timer, forMode: .common)
+        progressTimer = timer
+    }
+
+    /// Moves the clock along while something plays, and notices when it reaches the end.
+    private func followPlayback() {
+        if isStemMixPlaying {
+            currentTime = stemEngine.livePosition
+            if currentTime >= stemEngine.duration {
+                stemEngine.stop()
+                isStemMixPlaying = false
+                progressTimer?.invalidate()
+            }
+        } else if let player {
+            currentTime = player.currentTime
+            if !player.isPlaying {
+                isPlaying = false
+                progressTimer?.invalidate()
             }
         }
     }

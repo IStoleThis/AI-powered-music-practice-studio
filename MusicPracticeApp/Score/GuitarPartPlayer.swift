@@ -2,8 +2,8 @@ import Foundation
 
 /// Plays the guitar part written in the score along with the song, with the app's guitar sound.
 ///
-/// Notes go to the synth a quarter of a second ahead with exact start and stop times on the
-/// host clock, so the rhythm stays steady however busy the screen is. Each note keeps the
+/// Notes go to the synth a little ahead with exact start and stop times on the host clock, so the
+/// rhythm stays steady however busy the screen is. Each note keeps the
 /// string the tab puts it on, so a new note on a string stops the previous one, chords are
 /// strummed low to high, and notes ring for exactly as long as they are written.
 @MainActor
@@ -24,7 +24,8 @@ final class GuitarPartPlayer: ObservableObject {
     private var lastTime: Double?
     private var lastRate: Double = 1
     private var isSounding = false
-    private let lookahead = 0.25
+    /// Seconds. A few ticks of the playback clock, so a late one doesn't cost a note.
+    private let lookahead = 0.4
     /// Gap between the strings of a strummed chord, in seconds.
     private let strumSpread = 0.009
 

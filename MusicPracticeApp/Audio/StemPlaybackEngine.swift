@@ -1,15 +1,18 @@
 import AVFoundation
 import AudioToolbox
-import Combine
 import Foundation
 
 /// Synchronized multi-track playback for stems produced by an on-device separator.
+///
+/// The audio engine only runs while tracks play. A running engine keeps the phone's audio hardware
+/// and part of the processor awake even when every track is paused.
 @MainActor
-final class StemPlaybackEngine: ObservableObject {
-    @Published private(set) var availableStems: [InstrumentStem] = []
-    @Published private(set) var isPlaying = false
-    @Published private(set) var duration: TimeInterval = 0
-    @Published private(set) var currentTime: TimeInterval = 0
+final class StemPlaybackEngine {
+    private(set) var availableStems: [InstrumentStem] = []
+    private(set) var isPlaying = false
+    private(set) var duration: TimeInterval = 0
+    /// Where playback last started, paused or jumped to; `livePosition` moves on while playing.
+    private(set) var currentTime: TimeInterval = 0
 
     private let engine = AVAudioEngine()
     /// All stems are mixed here, then pass through one time-pitch unit so speed
@@ -24,7 +27,9 @@ final class StemPlaybackEngine: ObservableObject {
     private var playbackAnchor: TimeInterval = 0
     private var uptimeAnchor: TimeInterval = 0
     private var needsScheduling = true
-    private var progressTimer: Timer?
+    /// Turns the engine off a moment after the tracks stop, so pausing and playing on is instant.
+    private let restAlarm = Alarm()
+    private static let restDelay: TimeInterval = 2
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
@@ -51,9 +56,7 @@ final class StemPlaybackEngine: ObservableObject {
         timePitch.bypass = abs(bounded - 1) < 0.001
     }
 
-    /// The song position right now, computed from the clock rather than the last timer tick.
-    /// `currentTime` only updates twenty times a second; the guitar part and the score cursor
-    /// need the exact position.
+    /// The song position right now, computed from the system clock.
     var livePosition: TimeInterval {
         guard isPlaying else { return currentTime }
         let elapsed = max(0, ProcessInfo.processInfo.systemUptime - uptimeAnchor)
@@ -69,7 +72,8 @@ final class StemPlaybackEngine: ObservableObject {
     /// Loads the supplied stem files. Missing stems are allowed; only supplied stems appear.
     func load(stems: [InstrumentStem: URL]) throws {
         stop()
-        if engine.isRunning { engine.stop() }
+        restAlarm.cancel()
+        engine.stop()
         detachPlayers()
         files.removeAll()
         volumes.removeAll()
@@ -90,11 +94,13 @@ final class StemPlaybackEngine: ObservableObject {
         }
 
         currentTime = 0
-        if !players.isEmpty && !engine.isRunning { try engine.start() }
+        // Sets everything up so the first play starts quickly, without turning the engine on yet.
+        if !players.isEmpty { engine.prepare() }
     }
 
     func play() {
         guard !players.isEmpty else { return }
+        restAlarm.cancel()
         if !engine.isRunning {
             do { try engine.start() } catch { return }
         }
@@ -110,7 +116,6 @@ final class StemPlaybackEngine: ObservableObject {
         playbackAnchor = currentTime
         uptimeAnchor = startUptime
         isPlaying = true
-        startProgressTimer()
     }
 
     func pause() {
@@ -118,16 +123,31 @@ final class StemPlaybackEngine: ObservableObject {
         currentTime = livePosition
         players.values.forEach { $0.pause() }
         isPlaying = false
-        progressTimer?.invalidate()
+        restSoon()
     }
 
     func stop() {
         players.values.forEach { $0.stop() }
-        progressTimer?.invalidate()
         needsScheduling = true
         currentTime = 0
         playbackAnchor = 0
         isPlaying = false
+        restSoon()
+    }
+
+    /// Turns the audio hardware off until the next play.
+    func rest() {
+        restAlarm.cancel()
+        guard engine.isRunning, !isPlaying else { return }
+        // Start from a clean slate next time rather than from what the players still hold.
+        players.values.forEach { $0.stop() }
+        needsScheduling = true
+        engine.pause()
+    }
+
+    private func restSoon() {
+        guard engine.isRunning else { return }
+        restAlarm.set(in: Self.restDelay) { [weak self] in self?.rest() }
     }
 
     func seek(to time: TimeInterval) {
@@ -152,22 +172,6 @@ final class StemPlaybackEngine: ObservableObject {
 
     func volume(for instrument: InstrumentStem) -> Float {
         volumes[instrument] ?? 1
-    }
-
-    private func startProgressTimer() {
-        progressTimer?.invalidate()
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.isPlaying else { return }
-                self.currentTime = self.livePosition
-                if self.currentTime >= self.duration {
-                    self.players.values.forEach { $0.stop() }
-                    self.needsScheduling = true
-                    self.isPlaying = false
-                    self.progressTimer?.invalidate()
-                }
-            }
-        }
     }
 
     private func scheduleAll(from time: TimeInterval) {

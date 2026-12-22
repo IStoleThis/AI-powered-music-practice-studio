@@ -44,12 +44,12 @@ body.standalone {
     border-radius: 6px;
 }
 
-/* Line that sweeps through the bar with the music. */
+/* Line that sweeps through the bar with the music. It moves on every screen refresh, so no blur
+   or shadow here: they cost battery the whole time a song plays. */
 .at-cursor-beat {
     background: var(--accent);
     width: 3px;
     border-radius: 2px;
-    box-shadow: 0 0 10px rgba(255, 120, 69, 0.8);
 }
 
 /* Notes being played right now. */

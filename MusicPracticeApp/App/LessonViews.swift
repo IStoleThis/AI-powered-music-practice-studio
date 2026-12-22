@@ -39,7 +39,7 @@ struct LessonDiagrams: View {
             }
         } else {
             NeckDiagram(notes: piece.positions)
-                .frame(height: 150)
+                .frame(height: 156)
         }
     }
 }
@@ -116,7 +116,7 @@ struct NeckDiagram: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let left: CGFloat = 22, right: CGFloat = 8, top: CGFloat = 16, bottom: CGFloat = 10
+            let left: CGFloat = 22, right: CGFloat = 8, top: CGFloat = 22, bottom: CGFloat = 10
             let width = max(1, geometry.size.width - left - right)
             let height = max(1, geometry.size.height - top - bottom)
             let frets = lastFret
