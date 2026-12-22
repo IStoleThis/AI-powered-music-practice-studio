@@ -756,51 +756,12 @@ private struct LiveFretboardNeck: View {
     /// The full 24 frets for songs, so high notes stay on the neck; fewer for lessons.
     var fretCount = 24
 
-    private let left: CGFloat = 24
-    private let right: CGFloat = 10
-    private let top: CGFloat = 18
-    private let bottom: CGFloat = 12
-    private var markers: [Int] { [3, 5, 7, 9, 12, 15, 17, 19, 21, 24].filter { $0 <= fretCount } }
-
     var body: some View {
-        GeometryReader { geometry in
-            let boardWidth = max(1, geometry.size.width - left - right)
-            let boardHeight = max(1, geometry.size.height - top - bottom)
-            ZStack(alignment: .topLeading) {
-                Canvas { context, _ in
-                    let board = CGRect(x: left, y: top, width: boardWidth, height: boardHeight)
-                    context.fill(Path(roundedRect: board, cornerRadius: 8),
-                                 with: .color(Color(red: 0.25, green: 0.15, blue: 0.10)))
-                    for string in 0..<6 {
-                        let y = top + boardHeight * CGFloat(string) / 5
-                        var path = Path()
-                        path.move(to: CGPoint(x: left, y: y))
-                        path.addLine(to: CGPoint(x: left + boardWidth, y: y))
-                        context.stroke(path, with: .color(string < 3 ? Color(white: 0.82) : Color(red: 0.88, green: 0.72, blue: 0.50)),
-                                       lineWidth: string < 3 ? 1.4 : 2.2)
-                    }
-                    for fret in 0...fretCount {
-                        let x = left + boardWidth * CGFloat(fret) / CGFloat(fretCount)
-                        var path = Path()
-                        path.move(to: CGPoint(x: x, y: top))
-                        path.addLine(to: CGPoint(x: x, y: top + boardHeight))
-                        context.stroke(path, with: .color(fret == 0 ? Color.white.opacity(0.9) : Color.white.opacity(0.30)),
-                                       lineWidth: fret == 0 ? 3 : 0.8)
-                    }
-                    for fret in markers {
-                        let x = left + boardWidth * (CGFloat(fret) - 0.5) / CGFloat(fretCount)
-                        let y = top + boardHeight / 2
-                        let radius: CGFloat = fret == 12 || fret == 24 ? 3.2 : 2.2
-                        context.fill(Path(ellipseIn: CGRect(x: x - radius, y: y - radius,
-                                                            width: radius * 2, height: radius * 2)),
-                                     with: .color(Color.white.opacity(0.35)))
-                    }
-                }
-
+        ZStack {
+            BareNeck(fretCount: fretCount)
+            GeometryReader { geometry in
+                let layout = NeckLayout(size: geometry.size, fretCount: fretCount)
                 ForEach(positions) { position in
-                    let fret = min(max(position.fret, 0), fretCount)
-                    let x = left + boardWidth * (position.fret == 0 ? 0.012 : (CGFloat(fret) - 0.5) / CGFloat(fretCount))
-                    let y = top + boardHeight * CGFloat(5 - position.string) / 5
                     let finger = position.fret > 0 ? position.finger : nil
                     Circle()
                         .fill(Theme.accentGradient)
@@ -812,20 +773,7 @@ private struct LiveFretboardNeck: View {
                         }
                         .shadow(color: Theme.accent.opacity(0.55), radius: 4)
                         .opacity(isUpcoming ? 0.72 : 1)
-                        .position(x: x, y: y)
-                }
-
-                ForEach(0..<6, id: \.self) { index in
-                    Text(["e", "B", "G", "D", "A", "E"][index])
-                        .font(.system(size: 9, weight: .heavy, design: .rounded))
-                        .foregroundStyle(Theme.secondaryText)
-                        .position(x: 8, y: top + boardHeight * CGFloat(index) / 5)
-                }
-                ForEach(markers, id: \.self) { fret in
-                    Text("\(fret)")
-                        .font(.system(size: 8, weight: .medium, design: .rounded))
-                        .foregroundStyle(Theme.tertiaryText)
-                        .position(x: left + boardWidth * (CGFloat(fret) - 0.5) / CGFloat(fretCount), y: 7)
+                        .position(x: layout.x(pressing: position.fret), y: layout.y(row: 5 - position.string))
                 }
             }
         }
@@ -836,5 +784,85 @@ private struct LiveFretboardNeck: View {
 
     private static func noteLetter(_ midi: Int) -> String {
         ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"][((midi % 12) + 12) % 12]
+    }
+}
+
+/// Where the strings and frets are on the live fretboard. High E is at the top, as in tab.
+private struct NeckLayout {
+    let board: CGRect
+    let fretCount: Int
+
+    init(size: CGSize, fretCount: Int) {
+        // Room for the string names on the left, and on top for the fret numbers clear of a note on
+        // the high E string.
+        board = CGRect(x: 24, y: 24, width: max(1, size.width - 34), height: max(1, size.height - 36))
+        self.fretCount = fretCount
+    }
+
+    /// Row 0 is the high E string, row 5 the low E.
+    func y(row: Int) -> CGFloat { board.minY + board.height * CGFloat(row) / 5 }
+
+    /// The metal wire of a fret; 0 is the nut.
+    func x(wire fret: Int) -> CGFloat { board.minX + board.width * CGFloat(fret) / CGFloat(fretCount) }
+
+    /// Where the finger goes: between two wires, or at the nut for an open string.
+    func x(pressing fret: Int) -> CGFloat {
+        guard fret > 0 else { return board.minX + board.width * 0.012 }
+        return board.minX + board.width * (CGFloat(min(fret, fretCount)) - 0.5) / CGFloat(fretCount)
+    }
+}
+
+/// The neck without any notes: wood, strings, frets and their labels. A view of its own because it
+/// stays the same while a song plays: only the notes are drawn again when they change.
+private struct BareNeck: View {
+    let fretCount: Int
+
+    private var markers: [Int] { [3, 5, 7, 9, 12, 15, 17, 19, 21, 24].filter { $0 <= fretCount } }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let layout = NeckLayout(size: geometry.size, fretCount: fretCount)
+            ZStack(alignment: .topLeading) {
+                Canvas { context, _ in draw(layout, in: &context) }
+
+                ForEach(0..<6, id: \.self) { index in
+                    Text(["e", "B", "G", "D", "A", "E"][index])
+                        .font(.system(size: 9, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Theme.secondaryText)
+                        .position(x: 8, y: layout.y(row: index))
+                }
+                ForEach(markers, id: \.self) { fret in
+                    Text("\(fret)")
+                        .font(.system(size: 8, weight: .medium, design: .rounded))
+                        .foregroundStyle(Theme.tertiaryText)
+                        .position(x: layout.x(pressing: fret), y: 7)
+                }
+            }
+        }
+    }
+
+    private func draw(_ layout: NeckLayout, in context: inout GraphicsContext) {
+        let board = layout.board
+        context.fill(Path(roundedRect: board, cornerRadius: 8), with: .color(Color(red: 0.25, green: 0.15, blue: 0.10)))
+        for row in 0..<6 {
+            var path = Path()
+            path.move(to: CGPoint(x: board.minX, y: layout.y(row: row)))
+            path.addLine(to: CGPoint(x: board.maxX, y: layout.y(row: row)))
+            context.stroke(path, with: .color(row < 3 ? Color(white: 0.82) : Color(red: 0.88, green: 0.72, blue: 0.50)),
+                           lineWidth: row < 3 ? 1.4 : 2.2)
+        }
+        for fret in 0...fretCount {
+            var path = Path()
+            path.move(to: CGPoint(x: layout.x(wire: fret), y: board.minY))
+            path.addLine(to: CGPoint(x: layout.x(wire: fret), y: board.maxY))
+            context.stroke(path, with: .color(fret == 0 ? Color.white.opacity(0.9) : Color.white.opacity(0.30)),
+                           lineWidth: fret == 0 ? 3 : 0.8)
+        }
+        for fret in markers {
+            let radius: CGFloat = fret == 12 || fret == 24 ? 3.2 : 2.2
+            context.fill(Path(ellipseIn: CGRect(x: layout.x(pressing: fret) - radius, y: board.midY - radius,
+                                                width: radius * 2, height: radius * 2)),
+                         with: .color(Color.white.opacity(0.35)))
+        }
     }
 }
