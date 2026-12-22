@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -90,6 +90,12 @@ jobs:
           run -only-testing:Checks/PracticeChecks/test1RepeatingTheWholeSong
           kill -INT $RECORDER; wait $RECORDER || true
           run -skip-testing:Checks/PracticeChecks/test1RepeatingTheWholeSong
+          # How the iPhone's web view treats a scroll that follows right behind another one.
+          python3 checks/scroll_server.py & SERVER=$!
+          sleep 1
+          xcrun simctl openurl "$UDID" http://127.0.0.1:8099/
+          for _ in $(seq 1 45); do [ -f /tmp/checks/scroll.json ] && break; sleep 1; done
+          kill $SERVER || true
 
       - name: Show what it saw
         if: always()
@@ -97,6 +103,8 @@ jobs:
           set -uo pipefail
           ls -la /tmp/checks
           echo "TURNS"; grep -h " TURN " /tmp/checks/log-*.txt || true
+          echo "SCROLL"; cat /tmp/checks/scroll.json || true; echo
+          python3 checks/reading.py || true
           python3 checks/frames.py || true
           for f in /tmp/checks/*.png; do
             jpg="${f%.png}.jpg"

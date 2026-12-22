@@ -5,8 +5,8 @@ final class PracticeChecks: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "com.istolethis.musicpractice")
     private let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHOTS"] ?? "/tmp/checks")
     private var logPath: String { folder.appendingPathComponent("log-\(logNumber).txt").path }
+    /// Seconds since 1970, so no launch overwrites the notes of another.
     private var logNumber = 0
-    private static var launches = 0
     private static let question = "Did you play it all the way through?"
 
     override func setUp() {
@@ -20,8 +20,7 @@ final class PracticeChecks: XCTestCase {
 
     private func launch(_ arguments: [String]) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        Self.launches += 1
-        logNumber = Self.launches
+        logNumber = Int(Date().timeIntervalSince1970)
         app.launchArguments = ["-screenshotDemo", "YES", "-checkLog", logPath] + arguments
         app.launch()
     }
@@ -74,6 +73,16 @@ final class PracticeChecks: XCTestCase {
 
     private func wait(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
 
+    /// Marks a stretch of playing, so the score page's own record of it can be looked at afterwards.
+    private func phase(_ name: String, _ work: () -> Void) {
+        note("BEGIN \(name)"); work(); note("END \(name)")
+    }
+
+    private func drag(from start: CGVector, to end: CGVector) {
+        app.coordinate(withNormalizedOffset: start).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: end))
+        sleep(1)
+    }
+
     // MARK: - Checks
 
     func test1RepeatingTheWholeSong() {
@@ -89,9 +98,11 @@ final class PracticeChecks: XCTestCase {
         let start = Date()
         note("PLAY")
         tap("Play")
-        wait(5)
-        shot("t04-playing")
-        wait(24)
+        phase("whole song, upright, tab") {
+            wait(5)
+            shot("t04-playing")
+            wait(24)
+        }
         shot("t05-second-time")
         XCTAssertFalse(app.staticTexts[Self.question].exists, "nothing pops up while the song repeats")
         let turned = turns(since: start)
@@ -164,9 +175,11 @@ final class PracticeChecks: XCTestCase {
         shot("t22-chosen")
         var start = Date()
         tap("Play these bars")
-        wait(4)
-        shot("t23-playing-chosen")
-        wait(14)
+        phase("bars 3-4, upright, tab") {
+            wait(4)
+            shot("t23-playing-chosen")
+            wait(14)
+        }
         let played = ticks(since: start.addingTimeInterval(1))
         note("bars heard: \(Set(played.map(\.bar)).sorted()), turns: \(turns(since: start))")
         XCTAssertGreaterThanOrEqual(turns(since: start).count, 1)
@@ -177,12 +190,14 @@ final class PracticeChecks: XCTestCase {
         choose("This bar")
         start = Date()
         tap("Play")
-        wait(6)
-        shot("t24-this-bar")
+        phase("this bar, upright, tab") {
+            wait(6)
+            shot("t24-this-bar")
+        }
         let first = Set(ticks(since: start.addingTimeInterval(1)).map(\.bar))
         let moved = Date()
         tap("Next bar")
-        wait(6)
+        phase("the bar after it, upright, tab") { wait(6) }
         let second = Set(ticks(since: moved.addingTimeInterval(1.5)).map(\.bar))
         note("this bar: \(first.sorted()), after Next bar: \(second.sorted()), turns \(turns(since: start))")
         XCTAssertEqual(first.count, 1)
@@ -202,8 +217,11 @@ final class PracticeChecks: XCTestCase {
         sleep(3)
         shot("t30-sideways")
         tap("Play")
-        wait(5)
-        shot("t31-sideways-playing")
+        phase("lesson, sideways, tab") {
+            wait(5)
+            shot("t31-sideways-playing")
+            wait(12)
+        }
         tap("Pause")
         sleep(2)
         tap("Repeat")
@@ -212,11 +230,32 @@ final class PracticeChecks: XCTestCase {
         tap("Choose bars…")
         sleep(2)
         shot("t33-sideways-choosing")
-        tap("Cancel")
+        XCTAssertEqual(app.buttons.matching(identifier: "Done").count, 1, "only one Done while choosing")
+        let score = app.webViews.firstMatch
+        score.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
         sleep(1)
-        app.staticTexts["Play now"].firstMatch.swipeUp()
+        score.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.45)).tap()
         sleep(1)
-        shot("t34-sideways-below")
+        shot("t34-sideways-chosen")
+        tap("Play these bars")
+        phase("two bars, sideways, tab") { wait(14) }
+        shot("t36-sideways-repeating")
+        tap("Pause")
+        sleep(2)
+        // Can the player get to what is below the score, by the strip at the bottom or beside it?
+        let below = app.staticTexts["What you hear"].firstMatch
+        let resting = below.frame.minY
+        drag(from: CGVector(dx: 0.3, dy: 0.78), to: CGVector(dx: 0.3, dy: 0.15))
+        let byStrip = below.frame.minY
+        shot("t37-sideways-dragged-strip")
+        drag(from: CGVector(dx: 0.5, dy: 0.25), to: CGVector(dx: 0.5, dy: 0.98))
+        drag(from: CGVector(dx: 0.5, dy: 0.25), to: CGVector(dx: 0.5, dy: 0.98))
+        let back = below.frame.minY
+        drag(from: CGVector(dx: 0.045, dy: 0.7), to: CGVector(dx: 0.045, dy: 0.1))
+        let bySide = below.frame.minY
+        shot("t38-sideways-dragged-side")
+        note("below the score at \(Int(resting)); after dragging the strip \(Int(byStrip)); back \(Int(back)); after dragging the side \(Int(bySide))")
+        XCTAssertLessThan(byStrip, resting - 60, "dragging the strip below the score scrolls the page")
         XCUIDevice.shared.orientation = .portrait
         sleep(3)
         shot("t35-upright-again")
@@ -231,7 +270,10 @@ final class PracticeChecks: XCTestCase {
         app.terminate()
         launch(["-screenshotTab", "practice", "-screenshotSheet", "YES", "-screenshotSheetPlay", "YES", "-sheetMusicLayout", "both"])
         XCTAssertTrue(app.buttons["Repeat"].waitForExistence(timeout: 60))
-        sleep(6)
-        shot("t41-song-sideways-playing")
+        phase("song, sideways, both") {
+            sleep(6)
+            shot("t41-song-sideways-playing")
+            sleep(8)
+        }
     }
 }

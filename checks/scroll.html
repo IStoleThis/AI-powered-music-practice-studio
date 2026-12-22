@@ -1,0 +1,19 @@
+<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><body style="margin:0"><div style="height:6000px;background:linear-gradient(red,blue)"></div><script>
+const wait = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const out = [], page = document.scrollingElement;
+  await wait(1500);
+  for (const gap of [0, 16, 33, 50, 80, 120, 200, 300]) {
+    page.scrollTo({top: 1000, behavior: 'auto'}); await wait(700);
+    const start = scrollY;
+    page.scrollTo({top: 1200, behavior: 'smooth'}); await wait(gap);
+    const between = scrollY;
+    page.scrollTo({top: 1000, behavior: 'smooth'}); await wait(900);
+    out.push({gap, start, between, end: scrollY});
+  }
+  const moves = []; page.scrollTo({top: 1000, behavior: 'auto'}); await wait(700);
+  const begun = performance.now(); page.scrollTo({top: 1200, behavior: 'smooth'});
+  while (performance.now() - begun < 700) { moves.push([Math.round(performance.now() - begun), Math.round(scrollY)]); await new Promise(requestAnimationFrame); }
+  await fetch('/report', {method: 'POST', body: JSON.stringify({out, moves: moves.filter((_, i) => i % 3 === 0), agent: navigator.userAgent})});
+})();
+</script>

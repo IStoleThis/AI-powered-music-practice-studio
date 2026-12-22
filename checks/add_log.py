@@ -38,4 +38,39 @@ with open(f"{root}/MusicPracticeApp/App/DemoContent.swift", "a") as f:
     }
 }
 """)
+# What the score page shows, frame by frame, as the page itself sees it.
+edit("MusicPracticeApp/Score/ScoreWebView.swift", """                pageReady = true
+                apply()
+""", """                pageReady = true
+                apply()
+                watchPage()
+""")
+edit("MusicPracticeApp/Score/ScoreWebView.swift", """        private func evaluate(_ script: String) {
+""", """        private var watcher: Timer?
+        private func watchPage() {
+            guard UserDefaults.standard.string(forKey: "checkLog") != nil else { return }
+            evaluate(Self.watchScript)
+            watcher = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.webView?.evaluateJavaScript("(() => { const s = JSON.stringify(window.__seen || []); window.__seen = []; return s; })()") { result, _ in
+                        if let text = result as? String, text.count > 2 { CheckLog.write("SEEN " + text) }
+                    }
+                }
+            }
+        }
+
+        private static let watchScript = #\"\"\"
+        (() => { window.__seen = []; const look = () => { try {
+          const api = ScoreBridge.debugApi(), s = ScoreBridge.debugState(), l = api && s.rendered && api.renderer.boundsLookup;
+          if (l && l.staffSystems.length) {
+            const box = api.canvasElement.element.getBoundingClientRect(), cur = document.querySelector('.at-cursor-bar').getBoundingClientRect(); let on = -1; const lines = [];
+            l.staffSystems.forEach(line => { const y = box.top + line.visualBounds.y, h = line.visualBounds.h; const seen = Math.max(0, Math.min(y + h, innerHeight) - Math.max(y, 0)) / h;
+              line.bars.forEach(b => { if (Math.abs(box.left + b.visualBounds.x - cur.left) < 2 && Math.abs(box.top + b.visualBounds.y - cur.top) < 2) on = b.index; });
+              if (seen > 0) lines.push([line.bars[0].index, line.bars[line.bars.length - 1].index, Math.round(seen * 100) / 100]); });
+            window.__seen.push([Math.round(s.time * 1000) / 1000, Math.round(performance.timeOrigin + performance.now()), s.playing ? 1 : 0, s.bar, on, Math.round(scrollY), innerHeight, lines, s.scale]);
+          } } catch (e) {} requestAnimationFrame(look); }; look(); })()
+        \"\"\"#
+
+        private func evaluate(_ script: String) {
+""")
 print("log added")
