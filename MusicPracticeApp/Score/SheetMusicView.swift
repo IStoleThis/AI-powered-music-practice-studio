@@ -86,7 +86,7 @@ struct SheetMusicView: View {
                     }
                     .onAppear { showDemo(proxy) }
                     .onChange(of: isRendered) { rendered in
-                        if rendered { showLessonDemo(proxy) }
+                        if rendered { showDrawnDemo(proxy) }
                     }
                     // The score is what matters after turning the phone, and for tapping bars.
                     .onChange(of: isCompact) { _ in
@@ -158,7 +158,7 @@ struct SheetMusicView: View {
         }
     }
 
-    private func showLessonDemo(_ proxy: ScrollViewProxy) {
+    private func showDrawnDemo(_ proxy: ScrollViewProxy) {
         if DemoContent.flag("screenshotChooseBars"), !bars.isEmpty {
             chooseBars()
             picker?.tap(min(1, bars.count - 1))

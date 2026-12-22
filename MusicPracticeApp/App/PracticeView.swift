@@ -12,6 +12,7 @@ struct PracticeView: View {
     let onImport: () -> Void
     let onImportStem: (InstrumentStem) -> Void
 
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var waveform: [Float] = []
     @State private var soloStem: InstrumentStem?
     @State private var showingSheetMusic = false
@@ -78,60 +79,77 @@ struct PracticeView: View {
 
     private var isPlaying: Bool { library.isAnythingPlaying }
 
-    private func playerCard(_ song: SongProject) -> some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 14) {
-                SongArtwork(title: song.title, size: 58)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(song.title)
-                        .font(.rounded(.title3, weight: .bold))
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                    Text(detailLine)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Theme.secondaryText)
-                }
-                Spacer(minLength: 0)
-            }
-            .accessibilityElement(children: .combine)
+    /// A phone on its side is wide but low: the controls move up beside the title.
+    private var isCompact: Bool { verticalSizeClass == .compact }
 
-            SongPosition(clock: library.clock, duration: library.duration, samples: waveform) { fraction in
+    private func playerCard(_ song: SongProject) -> some View {
+        VStack(spacing: isCompact ? 10 : 14) {
+            HStack(spacing: 14) {
+                HStack(spacing: 14) {
+                    SongArtwork(title: song.title, size: isCompact ? 44 : 58)
+                    VStack(alignment: .leading, spacing: isCompact ? 2 : 4) {
+                        Text(song.title)
+                            .font(.rounded(isCompact ? .headline : .title3, weight: .bold))
+                            .lineLimit(isCompact ? 1 : 2)
+                            .minimumScaleFactor(0.8)
+                        Text(detailLine)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+                if isCompact { controls }
+            }
+
+            SongPosition(clock: library.clock, duration: library.duration, samples: waveform,
+                         height: isCompact ? 40 : 64) { fraction in
                 library.seek(to: fraction * library.duration)
             }
 
-            HStack(spacing: 0) {
-                CircleIconButton(systemImage: "backward.end.fill", size: 44, accessibilityLabel: "Back to start") {
-                    library.seek(to: 0)
-                }
-                Spacer()
-                CircleIconButton(systemImage: "gobackward.5", size: 50, accessibilityLabel: "Back 5 seconds") {
-                    library.seek(to: library.currentTime - 5)
-                }
-                Spacer()
-                Button {
-                    Haptics.tap()
-                    library.togglePlayback()
-                } label: {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 30, weight: .bold))
-                        .foregroundStyle(.white)
-                        .offset(x: isPlaying ? 0 : 2)
-                        .frame(width: 76, height: 76)
-                        .background(Theme.accentGradient, in: Circle())
-                        .shadow(color: Theme.accent.opacity(0.5), radius: 18, y: 8)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isPlaying ? "Pause" : "Play")
-                Spacer()
-                CircleIconButton(systemImage: "goforward.5", size: 50, accessibilityLabel: "Forward 5 seconds") {
-                    library.seek(to: library.currentTime + 5)
-                }
-                Spacer()
-                PlaybackSpeedButton(rate: $library.playbackRate, size: 44)
-            }
-            .padding(.horizontal, 2)
+            if !isCompact { controls.padding(.horizontal, 2) }
         }
-        .card(padding: 18)
+        .card(padding: isCompact ? 12 : 18)
+    }
+
+    private var controls: some View {
+        let playSize: CGFloat = isCompact ? 46 : 76
+        return HStack(spacing: isCompact ? 10 : 0) {
+            CircleIconButton(systemImage: "backward.end.fill", size: isCompact ? 36 : 44, accessibilityLabel: "Back to start") {
+                library.seek(to: 0)
+            }
+            gap
+            CircleIconButton(systemImage: "gobackward.5", size: isCompact ? 38 : 50, accessibilityLabel: "Back 5 seconds") {
+                library.seek(to: library.currentTime - 5)
+            }
+            gap
+            Button {
+                Haptics.tap()
+                library.togglePlayback()
+            } label: {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: playSize * 0.39, weight: .bold))
+                    .foregroundStyle(.white)
+                    .offset(x: isPlaying ? 0 : 2)
+                    .frame(width: playSize, height: playSize)
+                    .background(Theme.accentGradient, in: Circle())
+                    .shadow(color: Theme.accent.opacity(isCompact ? 0 : 0.5), radius: 18, y: 8)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isPlaying ? "Pause" : "Play")
+            gap
+            CircleIconButton(systemImage: "goforward.5", size: isCompact ? 38 : 50, accessibilityLabel: "Forward 5 seconds") {
+                library.seek(to: library.currentTime + 5)
+            }
+            gap
+            PlaybackSpeedButton(rate: $library.playbackRate, size: isCompact ? 36 : 44)
+        }
+        .fixedSize(horizontal: isCompact, vertical: false)
+    }
+
+    /// Between the controls: they spread over the width, except beside the title.
+    @ViewBuilder private var gap: some View {
+        if !isCompact { Spacer() }
     }
 
     /// "3:24 · Your mix": the length, and which version plays when the song has tracks.
@@ -477,6 +495,7 @@ private struct SongPosition: View {
     @ObservedObject var clock: PlaybackClock
     let duration: TimeInterval
     let samples: [Float]
+    var height: CGFloat = 64
     /// Called with the place tapped or dragged to, 0 at the start of the song and 1 at the end.
     let onSeek: (Double) -> Void
 
@@ -488,7 +507,7 @@ private struct SongPosition: View {
     var body: some View {
         VStack(spacing: 8) {
             WaveformScrubber(samples: samples, progress: progress, onSeek: onSeek)
-                .frame(height: 64)
+                .frame(height: height)
                 .accessibilityElement()
                 .accessibilityLabel("Song position")
                 .accessibilityValue("\(TimeFormat.clock(clock.time)) of \(TimeFormat.clock(duration))")

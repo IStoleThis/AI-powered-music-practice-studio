@@ -105,11 +105,11 @@ struct PracticeTransport: View {
 
         return Menu {
             Section("Repeat") {
-                choice("Off", isOn: !isOn) { repeats = .off }
-                choice("This bar", systemImage: "repeat.1", isOn: isThisBar) { repeats = .bar(barIndex) }
+                choice("Off", isOn: !isOn) { choose(.off) }
+                choice("This bar", systemImage: "repeat.1", isOn: isThisBar) { choose(.bar(barIndex)) }
                 choice(chosen.map { Self.name(of: $0) + "…" } ?? "Choose bars…",
                        systemImage: "selection.pin.in.out", isOn: chosen != nil, action: onChooseBars)
-                choice("Whole \(wholeName)", systemImage: "repeat", isOn: repeats == .song) { repeats = .song }
+                choice("Whole \(wholeName)", systemImage: "repeat", isOn: repeats == .song) { choose(.song) }
             }
         } label: {
             VStack(spacing: 0) {
@@ -133,6 +133,11 @@ struct PracticeTransport: View {
         .opacity(barCount == 0 ? 0.4 : 1)
         .accessibilityLabel("Repeat")
         .accessibilityValue(isThisBar ? "This bar" : chosen.map(Self.name) ?? (isOn ? "Whole \(wholeName)" : "Off"))
+    }
+
+    private func choose(_ mode: RepeatMode) {
+        picker = nil
+        repeats = mode
     }
 
     /// A menu entry with a check mark when it is on.
