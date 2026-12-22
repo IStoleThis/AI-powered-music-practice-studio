@@ -153,6 +153,8 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(score.bars[1].beats[0].dots, 1)
         XCTAssertTrue(score.bars[1].beats[1].notes[0].tied)
         XCTAssertEqual(score.bars[2].start, score.bars[1].end, accuracy: 1e-9)
+        XCTAssertEqual(score.bars.map(\.lastCount), [0.5, 1, 0.5, 1])
+        XCTAssertEqual(try LessonScore.document(for: lesson("13/16 6:0h. 6:0s")).bars[0].lastCount, 0.5, "two sixteenths")
         // Songs' scores don't change: nothing about techniques in what the page gets.
         XCTAssertFalse(try LessonScore.document(for: lesson("6:0w")).json.contains("technique"))
     }
@@ -273,6 +275,43 @@ final class LearningTests: XCTestCase {
         XCTAssertNil(ChordLibrary.chord(named: "C")?.barre)
         XCTAssertEqual(ChordLibrary.chord(withFrets: [1: 3, 2: 2, 3: 0, 4: 1, 5: 0])?.name, "C")
         XCTAssertNil(ChordLibrary.chord(withFrets: [0: 9]))
+    }
+
+    func testChordNotesAreSpelledLikeTheChord() {
+        func spelled(_ name: String) -> String {
+            let chord = ChordLibrary.chord(named: name)!
+            return GuitarChord.noteNames(chord.notes.map(\.midi), in: name).joined(separator: " ")
+        }
+        XCTAssertEqual(spelled("Cm"), "C G C E♭ G")
+        XCTAssertEqual(spelled("F♯m"), "F♯ C♯ F♯ A C♯ F♯")
+        XCTAssertEqual(spelled("Fm"), "F C F A♭ C F")
+        XCTAssertEqual(spelled("C♯"), "C♯ G♯ C♯ E♯ G♯")
+        XCTAssertEqual(spelled("Bdim7"), "B F A♭ D")
+        XCTAssertEqual(spelled("Caug"), "C E G♯ C E")
+        XCTAssertEqual(spelled("E7♯9"), "E G♯ D G")
+        XCTAssertEqual(spelled("Am/G"), "G A E A C E")
+        // Every name is the note that sounds.
+        let naturals: [Character: Int] = ["C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11]
+        for chord in ChordLibrary.chords {
+            let midis = chord.notes.map(\.midi)
+            for (midi, name) in zip(midis, GuitarChord.noteNames(midis, in: chord.name)) {
+                let sign = name.dropFirst()
+                let pitch = naturals[name.first!]! + (sign == "♯" ? 1 : sign == "♭" ? -1 : 0)
+                XCTAssertEqual((midi - pitch) % 12, 0, "\(chord.name): \(name)")
+                XCTAssertLessThanOrEqual(sign.count, 1, "\(chord.name): \(name)")
+            }
+        }
+    }
+
+    func testSearchingChords() {
+        func names(_ text: String) -> [String] { ChordLibrary.matching(text).map(\.name) }
+        XCTAssertEqual(names("").count, ChordLibrary.chords.count)
+        XCTAssertEqual(names("am7"), ["Am7"])
+        XCTAssertTrue(names("F#").contains("F♯m") && names("F#").allSatisfy { $0.hasPrefix("F♯") })
+        XCTAssertTrue(names("bb").contains("B♭m"))
+        XCTAssertTrue(names("sus4").contains("Dsus4"))
+        XCTAssertTrue(names("diminished").contains("Bdim"))
+        XCTAssertTrue(names("H").isEmpty)
     }
 
     // MARK: - The course

@@ -46,6 +46,30 @@ struct GuitarChord: Identifiable, Equatable, Hashable, Sendable {
         return halves.count > 1 ? "\(root) \(quality) with \(halves[1]) in the bass" : "\(root) \(quality)"
     }
 
+    /// The names notes have in the chord called `name`: the third of Cm is E♭, although the same fret
+    /// is D♯ in B.
+    static func noteNames(_ midis: [Int], in name: String) -> [String] {
+        let letters = Array("CDEFGAB"), naturals = [0, 2, 4, 5, 7, 9, 11]
+        guard let letter = name.first.flatMap(letters.firstIndex(of:)) else { return midis.map(Tuning.noteName) }
+        let sign = name.dropFirst().first
+        let root = naturals[letter] + (sign == "♯" ? 1 : sign == "♭" ? -1 : 0)
+        let chord = name.prefix { $0 != "/" }
+        return midis.map { midi in
+            let interval = ((midi - root) % 12 + 12) % 12
+            // Letters up from the root: two for a third, four for a fifth, six for a seventh.
+            var steps = [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6][interval]
+            if interval == 8, chord.hasSuffix("aug") { steps = 4 }    // its fifth is raised
+            if interval == 9, chord.hasSuffix("dim7") { steps = 6 }   // its seventh is lowered twice
+            let place = (letter + steps) % 7
+            switch ((midi - naturals[place]) % 12 + 18) % 12 - 6 {
+            case -1: return "\(letters[place])♭"
+            case 0: return "\(letters[place])"
+            case 1: return "\(letters[place])♯"
+            default: return Tuning.noteName(midi)
+            }
+        }
+    }
+
     private static let qualities = [
         "": "major", "m": "minor", "5": "power chord", "7": "seventh", "maj7": "major seventh", "m7": "minor seventh",
         "sus2": "suspended second", "sus4": "suspended fourth", "7sus4": "seventh, suspended fourth",
@@ -125,6 +149,20 @@ enum ChordLibrary {
     /// The chord with exactly these frets (string 0 = low E), if it is a well-known one.
     static func chord(withFrets frets: [Int: Int]) -> GuitarChord? {
         chords.first { chord in (0..<6).allSatisfy { chord.frets[$0] == frets[$0] } }
+    }
+
+    /// The chords whose name starts with, or contains, what someone typed: "am7", "F#", "sus". Plain
+    /// letters stand for the signs, so "bb" finds B♭.
+    static func matching(_ text: String, in chords: [GuitarChord] = chords) -> [GuitarChord] {
+        let wanted = plain(text)
+        guard !wanted.isEmpty else { return chords }
+        let starting = chords.filter { plain($0.name).hasPrefix(wanted) }
+        guard starting.isEmpty else { return starting }
+        return chords.filter { plain($0.name).contains(wanted) || wanted.count > 2 && plain($0.fullName).contains(wanted) }
+    }
+
+    private static func plain(_ text: String) -> String {
+        text.lowercased().filter { $0 != " " }.replacingOccurrences(of: "♯", with: "#").replacingOccurrences(of: "♭", with: "b")
     }
 
     private static let byName = Dictionary(chords.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })

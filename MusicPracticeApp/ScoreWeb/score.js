@@ -183,6 +183,9 @@
         var isOdd = doc.bars.some(function (barDoc) { return barDoc.meter && barDoc.meter[1] !== 4; });
         var keySignature = Math.max(-7, Math.min(7, doc.keyFifths | 0));
         var keyType = doc.keyMinor ? model.KeySignatureType.Minor : model.KeySignatureType.Major;
+        // The note just below the home note of a minor key is written as a sharp: C♯ in D minor, B♯ in
+        // C♯ minor. alphaTab would write D♭ and C.
+        var leadingNote = doc.keyMinor ? (((keySignature * 7 + 8) % 12) + 12) % 12 : -1;
 
         doc.bars.forEach(function (barDoc, index) {
             var master = new model.MasterBar();
@@ -222,6 +225,7 @@
                         note.string = noteDoc.string;
                         note.fret = noteDoc.fret;
                         note.isTieDestination = !!noteDoc.tied;
+                        if (noteDoc.midi % 12 === leadingNote) note.accidentalMode = model.NoteAccidentalMode.ForceSharp;
                         beat.addNote(note);
                         (noteDoc.technique || []).forEach(function (name) {
                             if (TECHNIQUES[name]) TECHNIQUES[name](note, beat, lastOnString[note.string]);

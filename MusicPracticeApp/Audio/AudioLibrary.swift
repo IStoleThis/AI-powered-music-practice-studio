@@ -574,6 +574,11 @@ final class AudioLibrary: ObservableObject {
         mutedStems.contains(instrument)
     }
 
+    /// Silences a track for a moment. What the player has set for it stays as it is.
+    func duckStem(_ instrument: InstrumentStem, _ isDucked: Bool) {
+        stemEngine.setDucked(isDucked, for: instrument)
+    }
+
     // MARK: - Guitar notes
 
     /// File of the guitar the sheet music follows (`tabPart`), if it is on disk.

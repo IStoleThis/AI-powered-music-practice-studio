@@ -15,8 +15,8 @@ final class FretboardGuide: ObservableObject {
     }
 
     @Published private(set) var shown = Shown()
-    /// The highest fret in the score.
-    private(set) var highestFret = 0
+    /// Every fret in the score, 0 for open strings.
+    private(set) var usedFrets: Set<Int> = []
 
     private var timeline = NoteTimeline(nil)
     private let alarm = Alarm()
@@ -29,7 +29,7 @@ final class FretboardGuide: ObservableObject {
 
     func load(_ document: ScoreDocument?) {
         timeline = NoteTimeline(document)
-        highestFret = timeline.notes.map(\.fret).max() ?? 0
+        usedFrets = Set(timeline.notes.map(\.fret))
     }
 
     /// Shows what belongs to the song's position now. Call on every tick of the playback clock,
