@@ -406,7 +406,8 @@ final class LearningTests: XCTestCase {
         let minuet = try XCTUnwrap(Curriculum.lesson(id: "23-3")).piece().events.compactMap { event in
             event.notes.first { $0.techniques.contains(.tap) }?.midi
         }
-        XCTAssertEqual(minuet.prefix(12).map { $0 - 12 }, try melody("9-4").prefix(12))
+        let original = try melody("9-4")
+        XCTAssertEqual(minuet.prefix(12).map { $0 - 12 }, Array(original.prefix(12)))
     }
 
     func testContentKeyChangesWithTheMusic() throws {
