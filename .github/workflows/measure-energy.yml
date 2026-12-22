@@ -73,7 +73,7 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl ui "$UDID" appearance dark
           sleep 60   # let the freshly booted simulator settle
-          export ONLY_PLAYING=1
+          export PROFILE=1 ONLY="Playing with sheet music|Playing a lesson"
           for label in after; do
             python3 measure/measure_cpu.py "$UDID" "$label" "$RUNNER_TEMP/$label/Build/Products/Release-iphonesimulator/MusicPracticeApp.app"
           done

@@ -46,8 +46,8 @@ SHEET = SCENARIOS["Playing with sheet music"][0]
 SCENARIOS["Sheet music, stepping cursor"] = (SHEET + ["-measureCalm", "YES"], True)
 SCENARIOS["Sheet music, original guitar"] = (SHEET + ["-practiceGuitarSound", "original"], True)
 SCENARIOS["Lesson, stepping cursor"] = (SCENARIOS["Playing a lesson"][0] + ["-measureCalm", "YES"], True)
-if os.environ.get("ONLY_PLAYING"):
-    SCENARIOS = {name: value for name, value in SCENARIOS.items() if value[1]}
+if os.environ.get("ONLY"):
+    SCENARIOS = {name: SCENARIOS[name] for name in os.environ["ONLY"].split("|")}
 
 sh("xcrun", "simctl", "install", UDID, APP)
 data = sh("xcrun", "simctl", "get_app_container", UDID, BUNDLE, "data").strip()
@@ -99,6 +99,44 @@ for name, (arguments, plays) in SCENARIOS.items():
         results[name] = {k: statistics.median(r[k] for r in runs) for k in runs[0]}
         results[name]["drawing"] = statistics.median(r["drawing"] for r in runs)
         results[name]["app + score"] = statistics.median(r["app"] + r["score page"] + r["web graphics"] for r in runs)
+def profile(name, arguments):
+    """Where the app's time goes: samples its call stacks for ten seconds."""
+    sh("xcrun", "simctl", "terminate", UDID, BUNDLE, check=False); time.sleep(1.5)
+    if os.path.exists(state): os.remove(state)
+    pid = sh("xcrun", "simctl", "launch", UDID, BUNDLE, "-screenshotDemo", "YES", "-measureLog", "YES", *arguments).strip().split(":")[-1].strip()
+    deadline = time.time() + 40
+    while time.time() < deadline:
+        try:
+            if "playing=true" in open(state).read(): break
+        except FileNotFoundError: pass
+        time.sleep(0.25)
+    time.sleep(2)
+    out = f"/tmp/profile.txt"
+    subprocess.run(["sample", pid, "10", "1", "-mayDie", "-file", out], capture_output=True, timeout=90)
+    lines = open(out).read().splitlines()
+    print(f"PROFILE {name}")
+    graph = [l for l in lines[: next((i for i, l in enumerate(lines) if l.startswith("Total number in stack")), len(lines))]]
+    waiting = ("mach_msg", "__psynch", "__workq_kernreturn", "semaphore_wait", "__ulock_wait", "kevent", "__semwait", "start_wqthread")
+    for i, line in enumerate(graph):
+        m = re.match(r"^    (\d+) (Thread_.*)", line)
+        if m: print("THREAD", m.group(1), m.group(2)[:100])
+    # The app's own functions, and the big system ones, by samples spent below them.
+    totals = {}
+    for line in graph:
+        m = re.match(r"^[\s+!:|]*(\d+) (.+?)  \(in ([^)]+)\)", line)
+        if not m: continue
+        count, symbol, image = int(m.group(1)), m.group(2), m.group(3)
+        if image == "MusicPracticeApp" or re.search(r"CA::Transaction::commit|GraphHost|ViewGraph|render_block|AVAudio|AURemoteIO|IOThread|UISlider|_UI.*Slider|layoutSubviews|DisplayList|CGContext|RB::|CoreText|WKWebView", symbol):
+            totals[(symbol, image)] = max(totals.get((symbol, image), 0), count)
+    for (symbol, image), count in sorted(totals.items(), key=lambda x: -x[1])[:70]:
+        print(f"  {count:6} {symbol[:150]}  [{image}]")
+    start = next((i for i, l in enumerate(lines) if l.startswith("Sort by top of stack")), None)
+    if start is not None:
+        for line in lines[start:start + 45]: print("  TOP", line[:150])
+    sys.stdout.flush()
+
+for name in ("Playing with sheet music", "Playing a lesson"):
+    if name in SCENARIOS and os.environ.get("PROFILE"): profile(name, SCENARIOS[name][0])
 sh("xcrun", "simctl", "terminate", UDID, BUNDLE, check=False)
 json.dump(results, open(f"cpu-{LABEL}.json", "w"), indent=1)
 print(f"RESULT {LABEL} " + json.dumps(results), flush=True)
