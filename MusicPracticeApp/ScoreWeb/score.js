@@ -645,7 +645,8 @@
         var after = before && spot(), element = document.getElementById('score');
         if (!after || !element.animate) return;
         var ratio = before.scale / after.scale;
-        var timing = { duration: 380, easing: 'cubic-bezier(0.3, 0.1, 0.2, 1)' };
+        // Filled backwards: the first keyframe also holds for the moment before the motion gets going.
+        var timing = { duration: 380, easing: 'cubic-bezier(0.3, 0.1, 0.2, 1)', fill: 'backwards' };
         // The transform that puts the point `from` of `node` at `to`, at `scale` times its size.
         function moved(node, from, to, scale) {
             var box = node.getBoundingClientRect();

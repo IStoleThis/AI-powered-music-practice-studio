@@ -523,30 +523,31 @@ struct SheetMusicView: View {
             Spacer(minLength: 4)
             if isCompact { layoutPicker.frame(width: 230) }
             if lesson != nil {
-                Button {
-                    Haptics.tap()
-                    library.pause()
-                    onLessonFinished?(Double(library.playbackRate))
-                } label: {
-                    Text("Done")
-                        .font(.rounded(.subheadline, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .frame(height: isCompact ? 32 : 36)
-                        .background(Theme.accentGradient, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Finish the lesson and collect your stars")
-                // While choosing bars, "Done" is down there.
-                .opacity(picker == nil ? 1 : 0)
-                .disabled(picker != nil)
-                .accessibilityHidden(picker != nil)
+                // While choosing bars, "Done" is at the bottom.
+                if picker == nil { finishButton } else { finishButton.hidden() }
             }
             settingsMenu
         }
         .padding(.horizontal, 16)
         .padding(.top, isCompact ? 6 : 10)
         .padding(.bottom, isCompact ? 0 : 6)
+    }
+
+    private var finishButton: some View {
+        Button {
+            Haptics.tap()
+            library.pause()
+            onLessonFinished?(Double(library.playbackRate))
+        } label: {
+            Text("Done")
+                .font(.rounded(.subheadline, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .frame(height: isCompact ? 32 : 36)
+                .background(Theme.accentGradient, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Finish the lesson and collect your stars")
     }
 
     private var summary: String? {
