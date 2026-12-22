@@ -77,6 +77,12 @@ enum TabScript {
         return TabPiece(bars: bars, events: events, tuning: tuning)
     }
 
+    /// Length of one note, chord or rest token in beats; nil for anything else.
+    static func length(of token: String) -> Double? {
+        guard token != "|", !token.hasPrefix("@"), !(token.contains("/") && !token.contains(":")) else { return nil }
+        return try? Word(token).value.beats
+    }
+
     /// The usual finger for a fret with the index finger at `hand`: one finger per fret.
     static func finger(forFret fret: Int, hand: Int) -> Int? {
         guard fret > 0 else { return nil }
@@ -86,7 +92,7 @@ enum TabScript {
     // MARK: - Tokens
 
     /// Splits on spaces, keeping `[...]` together.
-    private static func tokenize(_ text: String) -> [String] {
+    static func tokenize(_ text: String) -> [String] {
         var tokens: [String] = []
         var current = ""
         var inChord = false
