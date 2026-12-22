@@ -221,7 +221,8 @@ struct NeckDiagram: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Notes: " + spots.map { note in
             if note.fret == 0 { return "string \(note.string) open" }
-            return "string \(note.string) fret \(note.fret), " + (note.techniques.contains(.tap) ? "tapped" : "finger \(note.finger ?? 1)")
+            let how = note.techniques.contains(.tap) ? "tapped" : note.techniques.contains(.harmonic) ? "harmonic" : "finger \(note.finger ?? 1)"
+            return "string \(note.string) fret \(note.fret), \(how)"
         }.joined(separator: "; "))
     }
 }

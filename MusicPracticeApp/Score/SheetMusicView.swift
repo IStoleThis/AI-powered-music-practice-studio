@@ -824,7 +824,8 @@ private struct LiveGuitarFretboardCard: View {
                     .foregroundStyle(Theme.secondaryText)
             } else {
                 LiveFretboardNeck(positions: positions, isUpcoming: shown.isUpcoming,
-                                  frets: isLesson ? NeckWindow.frets(around: Array(guide.usedFrets)) : 1...24)
+                                  frets: isLesson ? NeckWindow.frets(around: Array(guide.usedFrets)) : 1...24,
+                                  strings: neckStrings)
                     .frame(height: isLesson ? 150 : 174)
 
                 VStack(alignment: .leading, spacing: 5) {
@@ -835,7 +836,7 @@ private struct LiveGuitarFretboardCard: View {
                                 .font(.caption.weight(.heavy))
                                 .foregroundStyle(Theme.accent)
                                 .frame(width: 30, alignment: .leading)
-                            Text("\(Self.stringNames[min(max(position.string, 0), 5)]) string · \(position.fret == 0 ? "open" : "fret \(position.fret)")")
+                            Text("\(stringName(position.string)) · \(position.fret == 0 ? "open" : "fret \(position.fret)")")
                                 .font(.caption.weight(.semibold))
                             Spacer()
                             Text(Self.hint(position))
@@ -864,6 +865,18 @@ private struct LiveGuitarFretboardCard: View {
 
     private static func noteName(_ midi: Int) -> String {
         "\(noteNames[((midi % 12) + 12) % 12])\(midi / 12 - 1)"
+    }
+
+    /// "Low E string", or "String 6" when the guitar is tuned another way and the names don't fit.
+    private func stringName(_ string: Int) -> String {
+        let index = min(max(string, 0), 5)
+        return document?.tuningName == nil ? "\(Self.stringNames[index]) string" : "String \(6 - index)"
+    }
+
+    /// What the strings are tuned to, thinnest first.
+    private var neckStrings: [String] {
+        guard let document, document.tuningName != nil, document.tuning.count == 6 else { return ["e", "B", "G", "D", "A", "E"] }
+        return document.tuning.map { Self.noteNames[(($0 % 12) + 12) % 12] }
     }
 
     /// What to do: the technique if there is one, and the finger.
@@ -909,10 +922,12 @@ private struct LiveFretboardNeck: View {
     let isUpcoming: Bool
     /// All 24 frets for songs, so high notes stay on the neck; the part that is used for lessons.
     let frets: ClosedRange<Int>
+    /// The notes of the open strings, thinnest first.
+    let strings: [String]
 
     var body: some View {
         ZStack {
-            BareNeck(frets: frets)
+            BareNeck(frets: frets, strings: strings)
             GeometryReader { geometry in
                 let layout = NeckLayout(size: geometry.size, frets: frets)
                 ForEach(positions) { position in
@@ -975,6 +990,7 @@ private struct NeckLayout {
 /// stays the same while a song plays: only the notes are drawn again when they change.
 private struct BareNeck: View {
     let frets: ClosedRange<Int>
+    let strings: [String]
 
     private var markers: [Int] { NeckWindow.markers.filter(frets.contains) }
 
@@ -984,8 +1000,8 @@ private struct BareNeck: View {
             ZStack(alignment: .topLeading) {
                 Canvas { context, _ in draw(layout, in: &context) }
 
-                ForEach(0..<6, id: \.self) { index in
-                    Text(["e", "B", "G", "D", "A", "E"][index])
+                ForEach(strings.indices, id: \.self) { index in
+                    Text(strings[index])
                         .font(.system(size: 9, weight: .heavy, design: .rounded))
                         .foregroundStyle(Theme.secondaryText)
                         .position(x: 8, y: layout.y(row: index))
