@@ -15,7 +15,9 @@ on:
 
 jobs:
   build:
-    runs-on: macos-26
+    # An Intel Mac: GitHub is short of Apple-silicon ones (macos-26) and drops jobs that wait for
+    # one longer than 15 minutes. The iPhone app comes out the same.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
