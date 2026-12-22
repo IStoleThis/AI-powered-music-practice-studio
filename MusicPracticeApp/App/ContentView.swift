@@ -111,6 +111,7 @@ struct ContentView: View {
             if DemoContent.isActive, !DemoContent.marksReadyLater {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { DemoContent.markReady() }
             }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { DemoContent.turnSidewaysIfRequested() }
             if DemoContent.flag("screenshotSettings") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showingSettings = true }
             }

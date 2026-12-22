@@ -31,7 +31,14 @@ struct ScoreWebView: UIViewRepresentable {
     var rate: Float
     /// Step the cursor from note to note instead of gliding (Low Power Mode, or a hot phone).
     var isCalm = false
+    /// Draw the music larger while it plays.
+    var zoomsWhilePlaying = false
+    /// Bars to frame on the score, because they repeat (counted from 0).
+    var markedBars: ClosedRange<Int>?
+    /// A tap picks a bar instead of moving the song.
+    var isPickingBars = false
     var onSeek: (TimeInterval) -> Void
+    var onPickBar: (Int) -> Void = { _ in }
     var onRendered: () -> Void = {}
     var onError: (String) -> Void = { _ in }
 
@@ -78,6 +85,9 @@ struct ScoreWebView: UIViewRepresentable {
         private var shownLayout: ScoreLayout?
         private var shownZoom: Double?
         private var shownCalm = false
+        private var shownZooming = false
+        private var shownMarks: ClosedRange<Int>?
+        private var shownPicking = false
         private var lastReport: Report?
         private var clockWatch: AnyCancellable?
 
@@ -109,6 +119,8 @@ struct ScoreWebView: UIViewRepresentable {
                 parent?.onRendered()
             case "seek":
                 if let time = (message["time"] as? NSNumber)?.doubleValue { parent?.onSeek(time) }
+            case "bar":
+                if let bar = (message["index"] as? NSNumber)?.intValue { parent?.onPickBar(bar) }
             case "error":
                 parent?.onError(message["message"] as? String ?? "The score couldn't be drawn.")
             default:
@@ -122,6 +134,7 @@ struct ScoreWebView: UIViewRepresentable {
                 shownDocument = parent.document
                 shownLayout = parent.layout
                 shownZoom = parent.zoom
+                shownMarks = nil
                 lastReport = nil
                 webView.evaluateJavaScript(
                     "ScoreBridge.load(\(parent.document.json), {view: '\(parent.layout.rawValue)', zoom: \(parent.zoom)})",
@@ -139,6 +152,19 @@ struct ScoreWebView: UIViewRepresentable {
             if shownCalm != parent.isCalm {
                 shownCalm = parent.isCalm
                 evaluate("ScoreBridge.setCalm(\(parent.isCalm))")
+            }
+            if shownZooming != parent.zoomsWhilePlaying {
+                shownZooming = parent.zoomsWhilePlaying
+                evaluate("ScoreBridge.setCloseUp(\(parent.zoomsWhilePlaying))")
+            }
+            if shownPicking != parent.isPickingBars {
+                shownPicking = parent.isPickingBars
+                evaluate("ScoreBridge.setPicking(\(parent.isPickingBars))")
+            }
+            if shownMarks != parent.markedBars {
+                shownMarks = parent.markedBars
+                let marks = parent.markedBars.map { "{first: \($0.lowerBound), last: \($0.upperBound)}" }
+                evaluate("ScoreBridge.setRepeat(\(marks ?? "null"))")
             }
             sync()
         }

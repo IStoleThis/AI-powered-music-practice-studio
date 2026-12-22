@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import UIKit
 
 /// Sample library used only for the CI screenshot workflow (Debug builds started
 /// with `-screenshotDemo YES`). Release builds compile this to no-ops.
@@ -46,6 +47,16 @@ enum DemoContent {
         let marker = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("screenshot-ready")
         try? Data("ready".utf8).write(to: marker)
+        #endif
+    }
+
+    /// Turns the screen on its side, as if the phone had been rotated.
+    @MainActor static func turnSidewaysIfRequested() {
+        #if DEBUG
+        guard flag("screenshotLandscape") else { return }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+        }
         #endif
     }
 

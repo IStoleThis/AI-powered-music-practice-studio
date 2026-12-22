@@ -30,6 +30,8 @@ final class StemPlaybackEngine {
     /// Turns the engine off a moment after the tracks stop, so pausing and playing on is instant.
     private let restAlarm = Alarm()
     private static let restDelay: TimeInterval = 2
+    /// Playing starts this long after it is asked for, so that all tracks can start together.
+    static let startDelay: TimeInterval = 0.08
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
@@ -110,7 +112,7 @@ final class StemPlaybackEngine {
         }
         // Every track starts on the same host time, a moment from now. The clock is anchored to
         // that moment (not to now) so the reported position matches what is actually heard.
-        let startUptime = ProcessInfo.processInfo.systemUptime + 0.08
+        let startUptime = ProcessInfo.processInfo.systemUptime + Self.startDelay
         let startTime = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: startUptime))
         players.values.forEach { $0.play(at: startTime) }
         playbackAnchor = currentTime
