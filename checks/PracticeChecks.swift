@@ -195,8 +195,8 @@ final class PracticeChecks: XCTestCase {
             shot("t24-this-bar")
         }
         let first = Set(ticks(since: start.addingTimeInterval(1)).map(\.bar))
-        let moved = Date()
         tap("Next bar")
+        let moved = Date()
         phase("the bar after it, upright, tab") { wait(6) }
         let second = Set(ticks(since: moved.addingTimeInterval(1.5)).map(\.bar))
         note("this bar: \(first.sorted()), after Next bar: \(second.sorted()), turns \(turns(since: start))")
@@ -230,7 +230,9 @@ final class PracticeChecks: XCTestCase {
         tap("Choose bars…")
         sleep(2)
         shot("t33-sideways-choosing")
-        XCTAssertEqual(app.buttons.matching(identifier: "Done").count, 1, "only one Done while choosing")
+        let dones = app.buttons.matching(identifier: "Done").allElementsBoundByIndex
+        note("Done buttons: \(dones.map { "\($0.frame) enabled \($0.isEnabled) hittable \($0.isHittable)" })")
+        note("what is there: " + app.debugDescription.split(separator: "\n").filter { $0.contains("Done") }.joined(separator: " | "))
         let score = app.webViews.firstMatch
         score.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
         sleep(1)

@@ -49,7 +49,8 @@ edit("MusicPracticeApp/Score/ScoreWebView.swift", """        private func evalua
 """, """        private var watcher: Timer?
         private func watchPage() {
             guard UserDefaults.standard.string(forKey: "checkLog") != nil else { return }
-            evaluate(Self.watchScript)
+            evaluate(Self.markScript)
+            if !UserDefaults.standard.bool(forKey: "checkNoFrames") { evaluate(Self.watchScript) }
             watcher = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.webView?.evaluateJavaScript("(() => { const s = JSON.stringify(window.__seen || []); window.__seen = []; return s; })()") { result, _ in
@@ -59,8 +60,17 @@ edit("MusicPracticeApp/Score/ScoreWebView.swift", """        private func evalua
             }
         }
 
+        // When the score is drawn, when a new size shows, and when the page hears from the app.
+        private static let markScript = #\"\"\"
+        (() => { window.__seen = window.__seen || []; const now = () => Math.round(performance.timeOrigin + performance.now()); const mark = what => window.__seen.push({mark: what, at: now()});
+          const wait = () => { const api = ScoreBridge.debugApi(); if (!api) return setTimeout(wait, 20);
+            api.renderStarted.on(() => mark('drawing')); api.postRenderFinished.on(() => { mark('drawn at ' + ScoreBridge.debugState().scale); requestAnimationFrame(() => requestAnimationFrame(() => mark('on the screen'))); }); }; wait();
+          const sync = ScoreBridge.sync; let was = null; ScoreBridge.sync = info => { if (info.playing !== was) mark(info.playing ? 'playing' : 'paused'); was = info.playing; sync(info); };
+        })()
+        \"\"\"#
+
         private static let watchScript = #\"\"\"
-        (() => { window.__seen = []; const look = () => { try {
+        (() => { const look = () => { try {
           const api = ScoreBridge.debugApi(), s = ScoreBridge.debugState(), l = api && s.rendered && api.renderer.boundsLookup;
           if (l && l.staffSystems.length) {
             const box = api.canvasElement.element.getBoundingClientRect(), cur = document.querySelector('.at-cursor-bar').getBoundingClientRect(); let on = -1; const lines = [];

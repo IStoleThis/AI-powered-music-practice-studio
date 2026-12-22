@@ -5,7 +5,8 @@ for path in glob.glob("/tmp/checks/log-*.txt"):
     for line in open(path):
         m = re.match(r"[\d.]+ SEEN (.*)", line)
         if m: frames += json.loads(m[1])
-frames.sort(key=lambda f: f[1])
+marks = sorted((f for f in frames if isinstance(f, dict)), key=lambda f: f["at"])
+frames = sorted((f for f in frames if isinstance(f, list)), key=lambda f: f[1])
 phases, open_ = [], {}
 for line in open("robot.txt", errors="replace"):
     m = re.match(r"NOTE ([\d.]+) (BEGIN|END) (.*)", line)
@@ -36,3 +37,8 @@ for name, begin, end in phases:
     print(f"     new line readable this long before it starts (s): {changes}")
     print(f"     frames where the bar being played is out of sight: {len(hidden)} {hidden[:4]}; cursor on another bar: {len(stray)} {stray[:4]}")
     print(f"     places the page was scrolled to: {len({f[5] for f in part})}; slowest frame {max(gaps)} ms")
+    for a, b in zip(part, part[1:]):
+        if b[1] - a[1] > 250: print(f"     STALL of {b[1] - a[1]} ms from {a[1] / 1000:.3f}, song at {a[0]} -> {b[0]}")
+print("MARKS")
+for a, b in zip([None] + marks, marks):
+    print(f"  {b['at'] / 1000:.3f} {b['mark']}" + (f"  (+{b['at'] - a['at']} ms)" if a and b["at"] - a["at"] < 5000 else ""))

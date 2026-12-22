@@ -96,6 +96,22 @@ jobs:
           xcrun simctl openurl "$UDID" http://127.0.0.1:8099/
           for _ in $(seq 1 45); do [ -f /tmp/checks/scroll.json ] && break; sleep 1; done
           kill $SERVER || true
+          # The app by itself, playing after a moment, with only the recorder running.
+          film() {
+            xcrun simctl terminate "$UDID" com.istolethis.musicpractice || true
+            sleep 8
+            xcrun simctl io "$UDID" recordVideo --codec=h264 --force "/tmp/checks/film-$1.mov" > /tmp/checks/recording.txt 2>&1 &
+            RECORDER=$!
+            for _ in $(seq 1 100); do grep -q "Recording started" /tmp/checks/recording.txt && break; sleep 0.05; done
+            python3 -c "import time; print(time.time())" > "/tmp/checks/film-$1-start.txt"
+            shift 0
+            xcrun simctl launch "$UDID" com.istolethis.musicpractice -screenshotDemo YES -checkLog "/tmp/checks/film-$1.txt" -checkNoFrames YES \
+              -screenshotTab practice -screenshotSheet YES -screenshotSheetPlay YES -sheetMusicLayout "$1"
+            sleep 14
+            kill -INT $RECORDER; wait $RECORDER || true
+          }
+          film tab
+          film both
 
       - name: Show what it saw
         if: always()
@@ -106,6 +122,7 @@ jobs:
           echo "SCROLL"; cat /tmp/checks/scroll.json || true; echo
           python3 checks/reading.py || true
           python3 checks/frames.py || true
+          python3 checks/film.py || true
           for f in /tmp/checks/*.png; do
             jpg="${f%.png}.jpg"
             sips -Z 1400 -s format jpeg -s formatOptions 70 "$f" --out "$jpg" >/dev/null
