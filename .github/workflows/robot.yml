@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   robot:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +31,13 @@ jobs:
           test -n "$FRAMEWORK"
           cp -R "$FRAMEWORK" MusicPracticeApp/Python.xcframework
           pip3 install --break-system-packages --quiet opencv-python-headless || true
+
+      - name: Use Xcode 26
+        run: |
+          set -euo pipefail
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
+          echo "$XCODE"
 
       - name: Start booting an iPhone simulator
         run: |
