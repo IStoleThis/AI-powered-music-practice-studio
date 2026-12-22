@@ -4,6 +4,14 @@ name: UI screenshots
 # and captures every main screen, for reviewing design changes without a Mac.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Which Mac to use. The Intel ones are slower, but rarely have a queue.
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
   push:
     branches:
       - "ui/**"
@@ -13,8 +21,8 @@ permissions:
 
 jobs:
   screenshots:
-    runs-on: macos-26
-    timeout-minutes: 40
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -56,7 +64,7 @@ jobs:
           xcodebuild -project MusicPracticeApp/MusicPracticeApp.xcodeproj \
             -scheme MusicPracticeApp -sdk iphonesimulator -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
-            ARCHS=arm64 EXCLUDED_ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build \
+            ARCHS="$(uname -m)" EXCLUDED_ARCHS= CODE_SIGNING_ALLOWED=NO build \
             | grep -E "error:|warning: .*(App|Audio|Guitar|Spotify|Score|Transcription|Separation|Synth)/|BUILD (SUCCEEDED|FAILED)" || true
           test -d build/dd/Build/Products/Debug-iphonesimulator/MusicPracticeApp.app
 
