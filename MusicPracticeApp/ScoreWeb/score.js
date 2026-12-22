@@ -18,7 +18,9 @@
  *   ScoreBridge.setCalm(true)              cursor steps from note to note instead of gliding, so
  *                                          the screen is only redrawn when a note changes
  *   ScoreBridge.setCloseUp(true)           draw the music larger while it plays
- *   ScoreBridge.setRepeat({first, last})   mark the bars that repeat (counted from 0); null for none
+ *   ScoreBridge.setMarks({first, last})    frame these bars (counted from 0); null for none
+ *   ScoreBridge.setRepeat({from, to})      the app plays the song between these times (in seconds)
+ *                                          over and over; null when nothing repeats
  *   ScoreBridge.setPicking(true)           taps choose a bar instead of moving the song
  * Page -> app (window.webkit.messageHandlers.score):
  *   {type: 'ready'} {type: 'rendered'} {type: 'seek', time} {type: 'bar', index}
@@ -71,9 +73,11 @@
         barWidth: 0,       // how wide its busiest bar has to be at scale 1
         before: null,      // the bar being played as it was, while the score is drawn at another size
         lineTop: NaN,      // the line the page last scrolled to
+        scrollTimer: 0,
         handsOff: 0,       // the page doesn't scroll by itself before this moment (performance.now())
         picking: false,
-        repeat: null       // {first, last}
+        marks: null,       // {first, last}
+        repeat: null       // {from, to}
     };
 
     // alphaTab shows a new position two screen refreshes after hearing about it, so it hears about
@@ -89,6 +93,14 @@
 
     // How long the page waits before it scrolls again after the reader scrolled by hand (ms).
     var HANDS_ON = 3000;
+
+    // When the next line isn't in view, the page turns to it halfway through the last note of this
+    // one: so many seconds ahead at the least, and at the most.
+    var TURN_LATEST = 0.45, TURN_EARLIEST = 1;
+
+    // The app may take this long (in seconds) to go back at the end of what repeats. RepeatSpan has
+    // the same number.
+    var GRACE = 0.5;
 
     function post(message) {
         var handlers = window.webkit && window.webkit.messageHandlers;
@@ -183,7 +195,7 @@
             });
         });
         // Then the music stops, and so does the cursor.
-        list.push({ time: doc.bars[doc.bars.length - 1].end, tick: 0, bar: doc.bars.length - 1 });
+        list.push({ time: doc.bars[doc.bars.length - 1].end, tick: 0, bar: doc.bars.length - 1, end: true });
         return list;
     }
 
@@ -376,7 +388,8 @@
             var before = state.before;
             state.before = null;
             state.lineTop = NaN;
-            if (state.playing || before) showLine(barBounds(barNow()), 'auto');
+            if (state.playing) showLine(reading(currentTime()).line, 'auto');
+            else if (before) showLine(lineOf(barNow()), 'auto');
             zoomFrom(before);
             post({ type: 'rendered', bars: state.doc ? state.doc.bars.length : 0 });
             refresh();
@@ -417,11 +430,19 @@
         return lookup ? lookup.findMasterBarByIndex(index) : null;
     }
 
-    // The bar being played, or waiting to be.
-    function barNow() {
-        var moment = state.moments[Math.max(0, momentAt(currentTime()))];
+    // The line of the drawn score that holds a bar.
+    function lineOf(index) {
+        var bar = barBounds(index);
+        return bar && bar.staffSystemBounds;
+    }
+
+    // The bar being played at `time`, or waiting to be.
+    function barAtTime(time) {
+        var moment = state.moments[Math.max(0, momentAt(time))];
         return moment ? moment.bar : 0;
     }
+
+    function barNow() { return barAtTime(currentTime()); }
 
     // The bar at a place in the drawn score, or -1 between the lines.
     function barAt(x, y) {
@@ -439,43 +460,101 @@
 
     // MARK: - Scrolling
     //
-    // The line being played goes to the top, so what comes next is in view below it.
+    // The line being played goes to the top, so what comes next is in view below it. Where the next
+    // line doesn't fit (a phone on its side), the page turns just before the music gets there.
 
     var calmMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    function showLine(bar, behavior) {
-        if (!bar) return;
-        var line = bar.staffSystemBounds.visualBounds;
+    function scoreTop() { return document.getElementById('score').offsetTop; }
+
+    // Where the page has to be to show `line` at the top.
+    function topFor(line) {
+        var box = line.visualBounds;
         // A line that fills the screen sits in the middle of it.
-        var above = Math.max(0, Math.min(HEADROOM, (window.innerHeight - line.h) / 2));
-        var top = Math.max(0, document.getElementById('score').offsetTop + line.y - above);
+        var above = Math.max(0, Math.min(HEADROOM, (window.innerHeight - box.h) / 2));
+        var top = Math.max(0, scoreTop() + box.y - above);
+        return Math.round(Math.min(top, scroller().scrollHeight - window.innerHeight));
+    }
+
+    function showLine(line, behavior) {
+        if (!line) return;
+        var top = topFor(line);
         if (top === state.lineTop) return;
         state.lineTop = top;
-        scroller().scrollTo({ top: top, behavior: calmMotion ? 'auto' : behavior });
+        // Rolling past half the song is no help to anyone.
+        var far = Math.abs(top - scroller().scrollTop) > 3 * window.innerHeight;
+        scroller().scrollTo({ top: top, behavior: calmMotion || far ? 'auto' : behavior });
+        // A smooth scroll can get lost when another one is still under way: make sure it arrived.
+        window.clearTimeout(state.scrollTimer);
+        state.scrollTimer = window.setTimeout(function () {
+            var arrived = !(Math.abs(scroller().scrollTop - state.lineTop) > 2);
+            if (!arrived && performance.now() >= state.handsOff) scroller().scrollTo({ top: state.lineTop, behavior: 'auto' });
+        }, 600);
     }
 
-    // Brings a bar into view when it isn't.
-    function reveal(bar) {
-        if (!bar) return;
-        var line = bar.staffSystemBounds.visualBounds;
-        var middle = document.getElementById('score').offsetTop + line.y + line.h / 2 - scroller().scrollTop;
+    // Brings a line into view when it isn't.
+    function reveal(line) {
+        if (!line) return;
+        var box = line.visualBounds, middle = scoreTop() + box.y + box.h / 2 - scroller().scrollTop;
         if (middle > 0 && middle < window.innerHeight) return;
         state.lineTop = NaN;
-        showLine(bar, 'smooth');
+        showLine(line, 'smooth');
     }
 
-    // alphaTab calls this with every new beat while the song plays.
-    var scrollHandler = {
-        forceScrollTo: function (beat) { this.onBeatCursorUpdating(beat); },
-        onBeatCursorUpdating: function (beat) {
-            // Leave the page alone while the reader looks around, then catch up.
-            if (performance.now() < state.handsOff) {
-                state.lineTop = NaN;
-                return;
+    // Whether all of `other` can be seen while `line` is at the top.
+    function inViewWith(line, other) {
+        var top = topFor(line), y = scoreTop() + other.visualBounds.y;
+        return y >= top && y + other.visualBounds.h * 0.95 <= top + window.innerHeight;
+    }
+
+    // When the music leaves the line it is on, and for which bar: the first of the next line, or the
+    // one where it starts again. `length` is how long the last beat before that takes. Null when it
+    // ends here.
+    function wayOut(index) {
+        var line = lineOf(state.moments[index].bar), repeat = state.repeat;
+        for (var i = index; i < state.moments.length; i++) {
+            var time = state.moments[i].time, next = state.moments[i + 1];
+            if (repeat && time < repeat.to - 0.01 && !(next && next.time < repeat.to - 0.01)) {
+                return { time: repeat.to, length: repeat.to - time, bar: barAtTime(repeat.from + 0.01) };
             }
-            showLine(beat.barBounds.masterBarBounds, 'smooth');
+            if (next && !next.end && lineOf(next.bar) !== line) {
+                return { time: next.time, length: next.time - time, bar: next.bar };
+            }
         }
-    };
+        return null;
+    }
+
+    // The line that belongs at the top when the song is at `time`, and when that changes while the
+    // music is still on this one (Infinity: it doesn't).
+    function reading(time) {
+        var index = Math.max(0, momentAt(time + LEAD * state.rate)), bar = state.moments[index].bar;
+        var line = lineOf(bar), repeat = state.repeat, turn = Infinity;
+        if (repeat && line) {
+            // When all that repeats fits on the screen, the page can stay where it is.
+            var first = barAtTime(repeat.from + 0.01), last = barAtTime(repeat.to - 0.01);
+            if (bar >= first && bar <= last && inViewWith(lineOf(first), lineOf(last))) {
+                return { line: lineOf(first), turn: turn };
+            }
+        }
+        var out = line && wayOut(index), next = out && lineOf(out.bar);
+        if (next && next !== line && !inViewWith(line, next)) {
+            var ahead = Math.max(TURN_LATEST, Math.min(TURN_EARLIEST, out.length / state.rate / 2));
+            turn = out.time - ahead * state.rate;
+            if (time > turn - 0.005) return { line: next, turn: Infinity };
+        }
+        return { line: line, turn: turn };
+    }
+
+    // Keeps the right line at the top while the song plays. Returns when to look again.
+    function scrollAlong(time) {
+        var now = reading(time);
+        // Leave the page alone while the reader looks around, then catch up.
+        if (performance.now() < state.handsOff) state.lineTop = NaN; else showLine(now.line, 'smooth');
+        return now.turn;
+    }
+
+    // alphaTab would scroll by itself, but it doesn't look ahead.
+    var scrollHandler = { forceScrollTo: function () {}, onBeatCursorUpdating: function () {} };
     if (window.Symbol && Symbol.dispose) scrollHandler[Symbol.dispose] = function () {};
 
     // MARK: - Close-up
@@ -593,7 +672,7 @@
             element.insertBefore(holder, element.firstChild);
         }
         holder.textContent = '';
-        var lookup = bounds(), marked = state.repeat;
+        var lookup = bounds(), marked = state.marks;
         if (!lookup || !marked) return;
         lookup.staffSystems.forEach(function (line) {
             var bars = line.bars.filter(function (bar) { return bar.index >= marked.first && bar.index <= marked.last; });
@@ -655,18 +734,19 @@
         return low;
     }
 
-    // Brings alphaTab up to date, then sleeps until the next beat is due.
+    // Brings alphaTab and the page up to date, then sleeps until the next beat is due.
     function follow() {
         window.clearTimeout(state.timer);
         state.timer = 0;
         // While the score is being drawn there is nothing to follow; refresh() runs once it is done.
         if (!state.playing || !state.rendered || state.moments.length === 0) return;
-        var now = currentTime();
-        var ahead = now + LEAD * state.rate;
-        var index = momentAt(ahead);
+        var now = currentTime(), lead = LEAD * state.rate, repeat = state.repeat;
+        // At the end of what repeats the app goes back. Wait there, rather than start the next bar.
+        var waiting = !!repeat && now + lead >= repeat.to && now < repeat.to + GRACE;
+        var index = momentAt(waiting ? repeat.to - 0.01 : now + lead);
         var wait = 1000;
         if (index !== state.moment) {
-            if (pushMoment(index, now)) {
+            if (pushMoment(index, waiting ? 0 : now)) {
                 state.moment = index;
                 state.retries = 0;
             } else {
@@ -675,12 +755,9 @@
             }
         }
         var next = state.moments[index + 1];
-        if (next) {
-            wait = Math.min(wait, (next.time - ahead) / state.rate * 1000);
-        } else if (index === state.moment) {
-            return;   // the score is over, though the song may play on
-        }
-        state.timer = window.setTimeout(follow, Math.max(wait, 1));
+        var due = waiting ? repeat.to + GRACE : Math.min(next ? next.time - lead : Infinity, scrollAlong(now));
+        if (due === Infinity && index === state.moment) return;   // the score is over, though the song may play on
+        state.timer = window.setTimeout(follow, Math.max(1, Math.min(wait, (due - now) / state.rate * 1000)));
     }
 
     // Moves alphaTab onto a beat; false if it didn't get there and needs another nudge.
@@ -702,7 +779,7 @@
             window.clearTimeout(state.timer);
             state.timer = 0;
             pushPosition(state.anchorTime);
-            reveal(barBounds(barNow()));
+            reveal(lineOf(barNow()));
         }
     }
 
@@ -755,6 +832,7 @@
             state.endMs = doc.bars[doc.bars.length - 1].end * 1000;
             state.moments = [];
             state.moment = NaN;
+            state.marks = null;
             state.repeat = null;
             // Another score: draw it at its normal size first to see how large it can get.
             state.closeUp = false;
@@ -828,9 +906,14 @@
             updateCloseUp();
         },
 
-        setRepeat: function (bars) {
-            state.repeat = bars && bars.last >= bars.first ? bars : null;
+        setMarks: function (bars) {
+            state.marks = bars && bars.last >= bars.first ? bars : null;
             drawMarks();
+        },
+
+        setRepeat: function (span) {
+            state.repeat = span && span.to > span.from ? span : null;
+            follow();
         },
 
         setPicking: function (on) {
@@ -853,6 +936,8 @@
                 scale: api ? api.settings.display.scale : 0,
                 closeUp: state.closeUp,
                 bar: barNow(),
+                scrollTop: scroller().scrollTop,
+                lineTop: state.lineTop,
                 lineHeight: state.lineHeight,
                 barWidth: state.barWidth,
                 highlighted: document.querySelectorAll('.at-highlight').length

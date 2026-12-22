@@ -49,7 +49,7 @@ struct RepeatSpan: Equatable, Sendable {
     var end: Double
 
     /// How far past the end still counts as playing through it. Anywhere later, the player has gone
-    /// to another part of the song and the song plays on from there.
+    /// to another part of the song and the song plays on from there. score.js has the same number.
     static let grace = 0.5
 
     init(start: Double, end: Double) {

@@ -68,6 +68,8 @@ struct PracticeTransport: View {
         .overlay(Capsule().strokeBorder(Theme.cardStroke, lineWidth: 1))
         .padding(.horizontal, 14)
         .padding(.vertical, 3)
+        // One row of text has only so much room to grow.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 
     // MARK: - Buttons
@@ -248,11 +250,11 @@ private struct BarChooser: View {
 
     var body: some View {
         if isCompact {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 cancelButton
                 hint
                 Spacer(minLength: 0)
-                ends.frame(maxWidth: 300)
+                ends.fixedSize()
                 doneButton
             }
         } else {
@@ -302,7 +304,7 @@ private struct BarChooser: View {
     }
 
     private var ends: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: isCompact ? 8 : 10) {
             end("From", accessibilityLabel: "First bar", bar: picker.bars.lowerBound) { bar in
                 var changed = picker
                 changed.setFirst(bar)
@@ -322,6 +324,7 @@ private struct BarChooser: View {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
             Spacer(minLength: 2)
             moveButton("minus", isEnabled: bar > 0) { onMove(bar - 1) }
             Text("\(bar + 1)")
@@ -330,7 +333,7 @@ private struct BarChooser: View {
                 .frame(minWidth: 28)
             moveButton("plus", isEnabled: bar < picker.count - 1) { onMove(bar + 1) }
         }
-        .padding(.leading, 14)
+        .padding(.leading, isCompact ? 12 : 14)
         .padding(.trailing, 2)
         .background(Color.white.opacity(0.07), in: Capsule())
         .accessibilityElement(children: .ignore)
@@ -349,7 +352,7 @@ private struct BarChooser: View {
             Image(systemName: systemImage)
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(isEnabled ? Color.white : Theme.tertiaryText)
-                .frame(width: 36, height: 34)
+                .frame(width: isCompact ? 32 : 36, height: 34)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
