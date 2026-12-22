@@ -309,8 +309,8 @@ struct LessonCompletionSheet: View {
     /// recorded, since that can open the next lesson. Nil when there's nothing next.
     let nextTitle: () -> String?
     let onNext: () -> Void
-    /// Back to the lesson from the start; true plays it straight away.
-    let onAgain: (_ play: Bool) -> Void
+    /// Back to the lesson, playing it over and over without asking again.
+    let onKeepPracticing: () -> Void
     let onClose: () -> Void
 
     @State private var reward: LessonReward?
@@ -370,8 +370,21 @@ struct LessonCompletionSheet: View {
                 Label("Yes, I played it", systemImage: "checkmark")
             }
             .buttonStyle(GradientButtonStyle())
-            Button("Not yet, keep practising") { onAgain(false) }
-                .buttonStyle(GlassButtonStyle())
+            keepPracticing(GlassButtonStyle())
+        }
+    }
+
+    private func keepPracticing<Style: ButtonStyle>(_ style: Style) -> some View {
+        VStack(spacing: 8) {
+            Button(action: onKeepPracticing) {
+                Label("Keep practicing", systemImage: "repeat")
+            }
+            .buttonStyle(style)
+            Text("Repeats the \(noun.lowercased()) without asking again. Tap Done at the top when you've got it.")
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -411,8 +424,7 @@ struct LessonCompletionSheet: View {
                 }
                 .buttonStyle(GradientButtonStyle())
             }
-            Button("Play it again") { onAgain(true) }
-                .buttonStyle(next == nil ? AnyButtonStyle(GradientButtonStyle()) : AnyButtonStyle(GlassButtonStyle()))
+            keepPracticing(next == nil ? AnyButtonStyle(GradientButtonStyle()) : AnyButtonStyle(GlassButtonStyle()))
             Button("Back to lessons", action: onClose)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.secondaryText)

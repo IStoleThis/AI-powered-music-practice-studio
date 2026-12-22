@@ -75,6 +75,19 @@ struct NoteTimeline: Equatable, Sendable {
         return index < notes.count ? notes[index] : nil
     }
 
+    /// The next note to get ready for at `time` and the seconds until it starts. While part of the
+    /// song repeats, the first note of that part comes after its last.
+    func upcoming(at time: Double, repeating span: RepeatSpan? = nil) -> (note: Note, wait: Double)? {
+        let next = self.next(after: time)
+        if let span, span.turnsBack(from: time), next.map({ $0.start >= span.end }) ?? true {
+            // A note right on the first beat counts as well.
+            let first = firstIndex(startingAfter: span.start - 0.001)
+            guard first < notes.count, notes[first].start < span.end else { return nil }
+            return (notes[first], max(0, span.end - time) + max(0, notes[first].start - span.start))
+        }
+        return next.map { ($0, $0.start - time) }
+    }
+
     /// The next moment a note starts or stops after `time`, or nil when nothing more happens.
     func nextChange(after time: Double) -> Double? {
         let start = next(after: time)?.start

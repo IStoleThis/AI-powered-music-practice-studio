@@ -62,7 +62,7 @@ AltStore signs the app with your Apple ID when it installs it. With a free Apple
 - Slow down to 0.5× or speed up to 1.5×, and the pitch stays the same
 - Scrub on the song's real waveform and skip back or forward 5 seconds
 
-**Read the guitar part.** One tap isolates the guitar and writes out what it plays as sheet music, tab, or both, with the song's key and tempo. When the song has several guitars, choose which one the tab follows. Press play and the score follows along, lighting up the notes as they're played, while a fretboard shows where to put your fingers. Tap any note to jump there, step through the song bar by bar, or loop a bar until you have it. For the guitar you can hear the original recording, the notes from the tab played with a realistic plucked-guitar sound, or nothing at all so you can play the part yourself. If the detector gets the time signature, bar lines, tempo or key wrong, you can fix them on the score.
+**Read the guitar part.** One tap isolates the guitar and writes out what it plays as sheet music, tab, or both, with the song's key and tempo. When the song has several guitars, choose which one the tab follows. Press play and the score zooms in on the music and follows along, lighting up the notes as they're played, while a fretboard shows where to put your fingers. Tap any note to jump there, step through the song bar by bar, and repeat one bar, a few bars you tap on the score, or the whole song. Turn the phone on its side and the controls shrink to one slim row to make room for the music. For the guitar you can hear the original recording, the notes from the tab played with a realistic plucked-guitar sound, or nothing at all so you can play the part yourself. If the detector gets the time signature, bar lines, tempo or key wrong, you can fix them on the score.
 
 **Learn the fretboard.** Tap any string and fret to see the note, which finger to use, and hear it. Switch to *Chords* to build a chord shape, see its name and strum it. Turn on *All notes* to see the whole neck.
 
@@ -71,7 +71,6 @@ AltStore signs the app with your Apple ID when it installs it. With a free Apple
 ## Coming next
 
 - Sheet music for the other instruments
-- Looping a longer section, with a restart point you choose (single bars loop already)
 - Listening through the microphone to check your timing and notes
 - Lyrics that scroll with the vocals
 

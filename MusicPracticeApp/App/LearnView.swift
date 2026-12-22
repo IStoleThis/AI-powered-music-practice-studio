@@ -261,7 +261,7 @@ struct LearnView: View {
     private var riffCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             CardHeader(title: "Riff generator", systemImage: "wand.and.stars", tint: Theme.violet)
-            Text("New riffs to practise, using only what you've learned up to the level you choose.")
+            Text("New riffs to practice, using only what you've learned up to the level you choose.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -287,7 +287,7 @@ struct LearnView: View {
                         Haptics.tap()
                         practicing = store.session(for: riff)
                     } label: {
-                        Label("Practise it", systemImage: "play.fill")
+                        Label("Practice it", systemImage: "play.fill")
                     }
                     .buttonStyle(GradientButtonStyle(compact: true))
                     Button {
@@ -548,7 +548,7 @@ struct LessonDetailSheet: View {
         VStack(spacing: 8) {
             if store.isUnlocked(lesson) {
                 Button(action: onStart) {
-                    Label(store.stars(lesson) > 0 ? "Practise again" : "Start lesson", systemImage: "play.fill")
+                    Label(store.stars(lesson) > 0 ? "Practice again" : "Start lesson", systemImage: "play.fill")
                 }
                 .buttonStyle(GradientButtonStyle())
             } else {
@@ -588,6 +588,7 @@ struct LessonPracticeView: View {
     @State private var failure: String?
     @State private var finished: FinishedRun?
     @State private var closeAfterSheet = false
+    @State private var repeats = RepeatMode.off
     @State private var saved: SavedPlayback?
     @State private var loadTask: Task<Void, Never>?
 
@@ -610,7 +611,7 @@ struct LessonPracticeView: View {
     var body: some View {
         ZStack {
             if let session {
-                SheetMusicView(library: library, lesson: session) { speed in
+                SheetMusicView(library: library, repeats: $repeats, lesson: session) { speed in
                     library.pause()
                     finished = FinishedRun(speed: speed)
                 }
@@ -633,7 +634,7 @@ struct LessonPracticeView: View {
                     record: { store.recordPlay(session, speed: $0) },
                     nextTitle: { nextTitle(after: session) },
                     onNext: { goNext(after: session) },
-                    onAgain: { play in again(play: play) },
+                    onKeepPracticing: keepPracticing,
                     onClose: {
                         closeAfterSheet = true
                         finished = nil
@@ -690,6 +691,7 @@ struct LessonPracticeView: View {
     private func open(_ next: LessonSession) {
         session = nil
         failure = nil
+        repeats = .off
         loading = next
         loadTask?.cancel()
         loadTask = Task {
@@ -761,12 +763,13 @@ struct LessonPracticeView: View {
         open(next)
     }
 
-    private func again(play: Bool) {
+    /// Plays the lesson over and over from the top. While it repeats it never ends, so it doesn't
+    /// ask how it went each time; the Done button does.
+    private func keepPracticing() {
+        repeats = .song
         finished = nil
         library.seek(to: 0)
-        if play {
-            // After the sheet has gone; the count-in gives time to get ready.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { library.play() }
-        }
+        // After the sheet has gone; the count-in gives time to get ready.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { library.play() }
     }
 }
