@@ -57,6 +57,8 @@ struct LessonDiagrams: View {
 struct ChordDiagram: View {
     let chord: GuitarChord
     var isSelected = false
+    /// As wide as its column in a grid.
+    var fillsWidth = false
 
     private static let rows = 4
 
@@ -69,6 +71,7 @@ struct ChordDiagram: View {
             Canvas { context, size in draw(in: &context, size: size) }
                 .frame(width: 92, height: 98)
         }
+        .frame(maxWidth: fillsWidth ? .infinity : nil)
         .padding(.vertical, 10)
         .padding(.horizontal, 6)
         .background(isSelected ? Theme.accent.opacity(0.22) : Color.white.opacity(0.05),
@@ -456,10 +459,13 @@ struct TuningCard: View {
         }
     }
 
+    /// "String 6 up from E to F, string 4 down from D to C".
     private var summary: String {
-        changes.map { change in
-            "String \(change.string) \(change.halfSteps > 0 ? "up" : "down") from \(Tuning.noteName(from.open(change.string))) to \(Tuning.noteName(tuning.open(change.string)))"
-        }.joined(separator: ", ")
+        let parts = changes.map { change in
+            "string \(change.string) \(change.halfSteps > 0 ? "up" : "down") from \(Tuning.noteName(from.open(change.string))) to \(Tuning.noteName(tuning.open(change.string)))"
+        }
+        let text = parts.joined(separator: ", ")
+        return text.prefix(1).uppercased() + text.dropFirst()
     }
 
     var body: some View {

@@ -143,6 +143,9 @@ jobs:
           shoot 41-boss-beaten -screenshotTab learn -screenshotLessonID 15-5 -screenshotLessonDone YES -sheetMusicLayout tab
           ls -la "$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)/Documents/Songs/Lessons" || echo "warning: no lesson audio was written"
           shoot 42-chord-library -screenshotTab guitar -screenshotChord YES -screenshotChordLibrary YES
+          shoot 43-learn-locked-tier -screenshotTab learn -screenshotScroll god
+          shoot 44-lesson-odd-tuning -screenshotTab learn -screenshotLessonID 17-2 -screenshotLessonFingers YES
+          shoot 45-lesson-signs -screenshotTab learn -screenshotLessonID 24-3 -screenshotLesson YES
           # Runs the real note detection (Basic Pitch through ONNX Runtime) on the demo guitar track.
           WAIT=360 shoot 17-sheet-music-detected -screenshotTab practice -screenshotScroll sheetmusic -screenshotDetect YES
           DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)

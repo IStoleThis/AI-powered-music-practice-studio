@@ -33,10 +33,6 @@ struct ChordLibraryCard: View {
             }
             // Another group starts at its first chord, not where the last one was scrolled to.
             .id(groupID)
-            Text(group.summary)
-                .font(.caption)
-                .foregroundStyle(Theme.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .card()
     }
@@ -63,10 +59,11 @@ struct ChordLibraryCard: View {
 struct ChordButton: View {
     let chord: GuitarChord
     let isSelected: Bool
+    var fillsWidth = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { ChordDiagram(chord: chord, isSelected: isSelected) }
+        Button(action: action) { ChordDiagram(chord: chord, isSelected: isSelected, fillsWidth: fillsWidth) }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityHint("Plays it and shows it on the neck")
@@ -110,7 +107,7 @@ struct ChordLibrarySheet: View {
                             }
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], alignment: .leading, spacing: 10) {
                                 ForEach(entry.chords) { chord in
-                                    ChordButton(chord: chord, isSelected: chord == selected) { onSelect(chord) }
+                                    ChordButton(chord: chord, isSelected: chord == selected, fillsWidth: true) { onSelect(chord) }
                                 }
                             }
                         }

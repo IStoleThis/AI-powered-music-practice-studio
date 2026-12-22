@@ -71,7 +71,7 @@ enum DemoContent {
     }
 
     /// Section to scroll to: "sheetmusic" or "instruments" on the practice screen, "challenge",
-    /// "riffs", "course" or a tier ("god") in the Learn tab.
+    /// "riffs", "course", "tiers" (all of them folded) or one tier ("god") in the Learn tab.
     static var scrollTarget: String? {
         isActive ? UserDefaults.standard.string(forKey: "screenshotScroll") : nil
     }

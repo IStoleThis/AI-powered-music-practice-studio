@@ -50,8 +50,9 @@ struct GuitarFretboardView: View {
                     if mode == .notes {
                         noteCard
                     } else {
-                        chordCard
+                        // The chord's name stays next to the neck, where a shape is built.
                         ChordLibraryCard(selected: knownChord, onSelect: show, onSeeAll: { showsLibrary = true })
+                        chordCard
                     }
                     neck
                         .card(padding: 14)
@@ -177,7 +178,7 @@ struct GuitarFretboardView: View {
                     Text(known?.fullName ?? name.map { "\($0) chord" } ?? (notes.isEmpty ? "Build a chord" : "Your chord"))
                         .font(.rounded(.headline, weight: .bold))
                     Text(notes.isEmpty
-                         ? "Tap a fret on each string you want to play, or the row above the nut for an open string. Or pick one below."
+                         ? "Tap a fret on each string you want to play, or the row above the nut for an open string. Or pick one above."
                          : chordNotes(notes, in: name).joined(separator: " · "))
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondaryText)
