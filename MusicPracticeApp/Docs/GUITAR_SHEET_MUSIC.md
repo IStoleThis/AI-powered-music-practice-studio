@@ -60,7 +60,9 @@ normal size shortly after it pauses. Lines then hold fewer bars, usually one on 
 so the bar being played fills the width with the next one below it. How large depends on the music
 and the screen: `score.js` estimates the width the busiest bar needs for its fret numbers not to
 touch, and keeps at least half of the next line in view (or, on a phone on its side, the whole line
-being played). While you scroll by hand the page doesn't pull you back for three seconds.
+being played). When the next line can't be seen in full, the page turns to it halfway through the
+last note of this one, 0.45 to 1 second ahead. While you scroll by hand the page doesn't pull you
+back for three seconds.
 
 ## Repeating
 
@@ -68,7 +70,9 @@ The repeat button offers the bar you're in, bars you choose, or the whole song. 
 the first and the last on the score, or set them with the buttons. They stay framed on the score.
 The rules are in `Transcription/PracticeRepeat.swift` and the controls in
 `Score/PracticeTransport.swift`. The separated tracks need 0.08 seconds to start together after a
-jump, so the app jumps back that much before the end, and the first beat arrives on time.
+jump, so the app jumps back that much before the end, and the first beat arrives on time. The page
+knows what repeats as well: it holds still when all of it fits on the screen, and otherwise shows
+the first bar again just before the music gets there.
 
 ## Limits
 

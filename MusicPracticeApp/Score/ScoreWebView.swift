@@ -35,6 +35,8 @@ struct ScoreWebView: UIViewRepresentable {
     var zoomsWhilePlaying = false
     /// Bars to frame on the score, because they repeat (counted from 0).
     var markedBars: ClosedRange<Int>?
+    /// The part of the song that plays over and over, so the page knows where the music goes next.
+    var repeating: RepeatSpan?
     /// A tap picks a bar instead of moving the song.
     var isPickingBars = false
     var onSeek: (TimeInterval) -> Void
@@ -87,6 +89,7 @@ struct ScoreWebView: UIViewRepresentable {
         private var shownCalm = false
         private var shownZooming = false
         private var shownMarks: ClosedRange<Int>?
+        private var shownRepeat: RepeatSpan?
         private var shownPicking = false
         private var lastReport: Report?
         private var clockWatch: AnyCancellable?
@@ -135,6 +138,7 @@ struct ScoreWebView: UIViewRepresentable {
                 shownLayout = parent.layout
                 shownZoom = parent.zoom
                 shownMarks = nil
+                shownRepeat = nil
                 lastReport = nil
                 webView.evaluateJavaScript(
                     "ScoreBridge.load(\(parent.document.json), {view: '\(parent.layout.rawValue)', zoom: \(parent.zoom)})",
@@ -164,7 +168,12 @@ struct ScoreWebView: UIViewRepresentable {
             if shownMarks != parent.markedBars {
                 shownMarks = parent.markedBars
                 let marks = parent.markedBars.map { "{first: \($0.lowerBound), last: \($0.upperBound)}" }
-                evaluate("ScoreBridge.setRepeat(\(marks ?? "null"))")
+                evaluate("ScoreBridge.setMarks(\(marks ?? "null"))")
+            }
+            if shownRepeat != parent.repeating {
+                shownRepeat = parent.repeating
+                let span = parent.repeating.map { "{from: \($0.start), to: \($0.end)}" }
+                evaluate("ScoreBridge.setRepeat(\(span ?? "null"))")
             }
             sync()
         }

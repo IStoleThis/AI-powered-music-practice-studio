@@ -203,6 +203,7 @@ struct SheetMusicView: View {
                         isCalm: power.shouldSaveEnergy,
                         zoomsWhilePlaying: zoomsWhilePlaying,
                         markedBars: picker?.bars ?? repeats.barRange,
+                        repeating: repeatSpan,
                         isPickingBars: picker != nil,
                         onSeek: { library.seek(to: $0) },
                         onPickBar: { bar in
@@ -536,6 +537,10 @@ struct SheetMusicView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Finish the lesson and collect your stars")
+                // While choosing bars, "Done" is down there.
+                .opacity(picker == nil ? 1 : 0)
+                .disabled(picker != nil)
+                .accessibilityHidden(picker != nil)
             }
             settingsMenu
         }
