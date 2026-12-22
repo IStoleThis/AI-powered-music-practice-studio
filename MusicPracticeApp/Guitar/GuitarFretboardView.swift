@@ -135,6 +135,12 @@ struct GuitarFretboardView: View {
 
     /// The shape on the neck, when it is one from the library.
     private var knownChord: GuitarChord? { ChordLibrary.chord(withFrets: chord) }
+    private var chordName: String? { knownChord?.name ?? Self.chordName(chordMIDI) }
+
+    /// The chord's notes, spelled the way the chord is: E♭ in Cm, D♯ in B.
+    private func chordNotes(_ midis: [Int], in name: String?) -> [String] {
+        name.map { GuitarChord.noteNames(midis, in: $0) } ?? midis.map(Self.noteLetter)
+    }
 
     /// Puts a chord from the library on the neck and plays it.
     private func show(_ known: GuitarChord) {
@@ -147,7 +153,7 @@ struct GuitarFretboardView: View {
     private var chordCard: some View {
         let notes = chordMIDI
         let known = knownChord
-        let name = known?.name ?? Self.chordName(notes)
+        let name = chordName
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 16) {
                 Group {
@@ -172,7 +178,7 @@ struct GuitarFretboardView: View {
                         .font(.rounded(.headline, weight: .bold))
                     Text(notes.isEmpty
                          ? "Tap a fret on each string you want to play, or the row above the nut for an open string. Or pick one below."
-                         : notes.map { Self.noteLetter($0) }.joined(separator: " · "))
+                         : chordNotes(notes, in: name).joined(separator: " · "))
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -247,7 +253,8 @@ struct GuitarFretboardView: View {
     }
 
     private var neck: some View {
-        GeometryReader { geometry in
+        let chordName = mode == .chords ? chordName : nil
+        return GeometryReader { geometry in
             let labelWidth: CGFloat = 26
             let width = geometry.size.width - labelWidth
             let stringSpacing = width / 6
@@ -290,7 +297,7 @@ struct GuitarFretboardView: View {
                                     .fill(Theme.accentGradient)
                                     .frame(width: 32, height: 32)
                                     .shadow(color: Theme.accent.opacity(0.9), radius: 10)
-                                Text(Self.noteLetter(midi))
+                                Text(chordNotes([midi], in: chordName)[0])
                                     .font(.system(size: 12, weight: .heavy, design: .rounded))
                                     .foregroundStyle(.white)
                             } else if showAllNotes {

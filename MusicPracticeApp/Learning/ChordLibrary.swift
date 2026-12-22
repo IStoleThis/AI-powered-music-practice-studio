@@ -46,6 +46,30 @@ struct GuitarChord: Identifiable, Equatable, Hashable, Sendable {
         return halves.count > 1 ? "\(root) \(quality) with \(halves[1]) in the bass" : "\(root) \(quality)"
     }
 
+    /// The names notes have in the chord called `name`: the third of Cm is E♭, although the same fret
+    /// is D♯ in B.
+    static func noteNames(_ midis: [Int], in name: String) -> [String] {
+        let letters = Array("CDEFGAB"), naturals = [0, 2, 4, 5, 7, 9, 11]
+        guard let letter = name.first.flatMap(letters.firstIndex(of:)) else { return midis.map(Tuning.noteName) }
+        let sign = name.dropFirst().first
+        let root = naturals[letter] + (sign == "♯" ? 1 : sign == "♭" ? -1 : 0)
+        let chord = name.prefix { $0 != "/" }
+        return midis.map { midi in
+            let interval = ((midi - root) % 12 + 12) % 12
+            // Letters up from the root: two for a third, four for a fifth, six for a seventh.
+            var steps = [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6][interval]
+            if interval == 8, chord.hasSuffix("aug") { steps = 4 }    // its fifth is raised
+            if interval == 9, chord.hasSuffix("dim7") { steps = 6 }   // its seventh is lowered twice
+            let place = (letter + steps) % 7
+            switch ((midi - naturals[place]) % 12 + 18) % 12 - 6 {
+            case -1: return "\(letters[place])♭"
+            case 0: return "\(letters[place])"
+            case 1: return "\(letters[place])♯"
+            default: return Tuning.noteName(midi)
+            }
+        }
+    }
+
     private static let qualities = [
         "": "major", "m": "minor", "5": "power chord", "7": "seventh", "maj7": "major seventh", "m7": "minor seventh",
         "sus2": "suspended second", "sus4": "suspended fourth", "7sus4": "seventh, suspended fourth",
