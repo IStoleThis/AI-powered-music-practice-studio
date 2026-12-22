@@ -30,6 +30,29 @@ final class NoteTimelineTests: XCTestCase {
         XCTAssertEqual(changes, [1, 1.4, 2, 3, 4])
     }
 
+    func testGetsReadyForTheStartOfWhatRepeats() throws {
+        let timeline = NoteTimeline(notes: [note(40, 1, 1.5), note(41, 3, 3.5), note(42, 5, 5.5), note(43, 7, 7.5)])
+        let plain = try XCTUnwrap(timeline.upcoming(at: 3.5))
+        XCTAssertEqual(plain.note.midi, 42)
+        XCTAssertEqual(plain.wait, 1.5, accuracy: 1e-9)
+
+        let span = RepeatSpan(start: 3, end: 4.5)
+        let inside = try XCTUnwrap(timeline.upcoming(at: 2, repeating: span))
+        XCTAssertEqual(inside.note.midi, 41)
+        XCTAssertEqual(inside.wait, 1, accuracy: 1e-9)
+        let turning = try XCTUnwrap(timeline.upcoming(at: 3.5, repeating: span))
+        XCTAssertEqual(turning.note.midi, 41, "back to the first note, not on to the next bar")
+        XCTAssertEqual(turning.wait, 1, accuracy: 1e-9)
+
+        let late = try XCTUnwrap(timeline.upcoming(at: 7.6, repeating: RepeatSpan(start: 0, end: 9)))
+        XCTAssertEqual(late.note.midi, 40, "the whole song: after the last note comes the first")
+        XCTAssertEqual(late.wait, 1.4 + 1, accuracy: 1e-9)
+
+        let elsewhere = try XCTUnwrap(timeline.upcoming(at: 5.6, repeating: span))
+        XCTAssertEqual(elsewhere.note.midi, 43, "the player went to a later part of the song")
+        XCTAssertNil(timeline.upcoming(at: 3.6, repeating: RepeatSpan(start: 3.6, end: 4.5)), "only rests repeat")
+    }
+
     func testNothingToPlay() {
         let empty = NoteTimeline(nil)
         XCTAssertTrue(empty.notes.isEmpty)

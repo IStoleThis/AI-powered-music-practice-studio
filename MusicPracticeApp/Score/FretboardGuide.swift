@@ -24,6 +24,9 @@ final class FretboardGuide: ObservableObject {
     /// as it sounds.
     private static let lead = 0.015
 
+    /// The part of the song that repeats, if any: after its last note comes its first.
+    var repeating: RepeatSpan?
+
     func load(_ document: ScoreDocument?) {
         timeline = NoteTimeline(document)
         highestFret = timeline.notes.map(\.fret).max() ?? 0
@@ -54,9 +57,9 @@ final class FretboardGuide: ObservableObject {
         if !sounding.isEmpty {
             now.notes = sounding
             now.isUpcoming = false
-        } else if let next = timeline.next(after: time) {
-            now.notes = [next]
-            now.countdown = Int(((next.start - time) * 10).rounded())
+        } else if let next = timeline.upcoming(at: time, repeating: repeating) {
+            now.notes = [next.note]
+            now.countdown = Int((next.wait * 10).rounded())
         } else if let last = timeline.notes.last {
             // After the last note, keep showing it rather than an empty neck.
             now.notes = [last]

@@ -29,11 +29,13 @@ enum GuitarSound: String, CaseIterable, Identifiable {
     }
 }
 
-/// Full-screen practice workspace for the current song's guitar part: the score (lighting up as
-/// the song plays, tap a note to jump there), where to put your fingers, what you hear, and a
-/// transport that moves bar by bar and can loop a bar.
+/// Full-screen practice workspace for the current song's guitar part: the score (lighting up and
+/// zooming in as the song plays, tap a note to jump there), where to put your fingers, what you
+/// hear, and a transport that moves bar by bar and can repeat a bar, some bars or everything.
 struct SheetMusicView: View {
     @ObservedObject var library: AudioLibrary
+    /// What plays over and over. Kept outside this screen, so it is still set when it opens again.
+    @Binding var repeats: RepeatMode
     /// Set when practising a lesson from the Learn tab: adds the lesson's guide, keeps the click
     /// on, and offers to finish the lesson.
     var lesson: LessonSession? = nil
@@ -42,8 +44,11 @@ struct SheetMusicView: View {
     var onLessonFinished: ((Double) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage("sheetMusicLayout") private var layout: ScoreLayout = .both
     @AppStorage("sheetMusicZoom") private var zoom = 1.0
+    @AppStorage("zoomWhilePlaying") private var zoomsWhilePlaying = true
+    @AppStorage("askAfterLesson") private var asksAfterLesson = true
     @AppStorage("practiceGuitarSound") private var guitarSound: GuitarSound = .tab
     @StateObject private var guitarPart = GuitarPartPlayer()
     @StateObject private var loopAlarm = Alarm()
@@ -54,66 +59,48 @@ struct SheetMusicView: View {
     @State private var isRendered = false
     @State private var renderError: String?
     @State private var barIndex = 0
-    /// The bar being looped, if any.
-    @State private var loopBar: Int?
+    /// Set while the player chooses which bars repeat.
+    @State private var picker: BarPicker?
+    /// The song was playing when choosing started.
+    @State private var playsAfterChoosing = false
     /// The mix as it was before this screen opened, restored when it closes.
     @State private var savedMutes: Set<InstrumentStem>?
     @State private var savedSource: PlaybackSource?
     /// In a lesson: play along with the lesson's guitar, or just the click.
     @State private var lessonGuitarOn = true
-    @State private var guideExpanded = true
+    @State private var guideExpanded = false
 
     private let zoomSteps = [0.8, 0.9, 1.0, 1.15, 1.3, 1.5]
     private var bars: [ScoreDocument.Bar] { document?.bars ?? [] }
+    /// A phone on its side: little height, so the music gets what there is.
+    private var isCompact: Bool { verticalSizeClass == .compact }
+    private var repeatSpan: RepeatSpan? { RepeatSpan(repeats, bars: bars, songEnd: library.playbackEnd) }
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if let lesson {
-                            LessonGuideCard(lesson: lesson.lesson, isExpanded: $guideExpanded)
-                        }
-                        scorePanel
-                        VStack(spacing: 0) {
-                            LiveGuitarFretboardCard(library: library, isPlaying: library.isAnythingPlaying,
-                                                    document: document, isLesson: lesson != nil)
-                                .id(documentVersion)
-                        }
-                        .id("fretboard")
-                        soundCard.id("sound")
+            GeometryReader { area in
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        content(scoreHeight: scoreHeight(in: area.size.height))
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: 760)
-                    .frame(maxWidth: .infinity)
-                }
-                .onAppear {
-                    if DemoContent.flag("screenshotSound") {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                            proxy.scrollTo("sound", anchor: .bottom)
-                        }
+                    .onAppear { showDemo(proxy) }
+                    .onChange(of: isRendered) { rendered in
+                        if rendered { showLessonDemo(proxy) }
                     }
-                }
-                .onChange(of: isRendered) { rendered in
-                    guard rendered, lesson != nil else { return }
-                    if DemoContent.flag("screenshotLessonFingers") {
-                        // Paused on a fretted note, scrolled to where the fingers go.
-                        guideExpanded = false
-                        if let note = library.guitarTranscription?.notes.first(where: { ($0.fret ?? 0) > 0 }) {
-                            library.seek(to: note.start + 0.05)
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                            proxy.scrollTo("fretboard", anchor: .bottom)
-                        }
+                    // The score is what matters after turning the phone, and for tapping bars.
+                    .onChange(of: isCompact) { _ in
+                        DispatchQueue.main.async { proxy.scrollTo("score", anchor: .top) }
                     }
-                    if DemoContent.flag("screenshotLessonDone") {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { onLessonFinished?(1) }
+                    .onChange(of: picker == nil) { closed in
+                        if !closed { withAnimation { proxy.scrollTo("score", anchor: .top) } }
                     }
                 }
             }
-            transport
+            PracticeTransport(library: library, barIndex: barIndex, barCount: bars.count, wholeName: wholeName,
+                              isCompact: isCompact, repeats: $repeats, picker: $picker,
+                              onChooseBars: chooseBars, onFinishChoosing: finishChoosing,
+                              onStep: { goToBar(previous: $0) })
         }
         .background(AppBackground())
         .preferredColorScheme(.dark)
@@ -121,13 +108,9 @@ struct SheetMusicView: View {
         // A lesson's screen changes lessons itself; a song's closes when another song opens.
         .onChange(of: library.currentSong?.id) { _ in if lesson == nil { dismiss() } }
         .onReceive(library.clock.changes) { _ in tick() }
-        .onChange(of: library.isAnythingPlaying) { playing in
-            tick()
-            // A lesson played to the end: ask how it went.
-            if lesson != nil, !playing, library.duration > 0, library.currentTime >= library.duration - 0.25 {
-                onLessonFinished?(Double(library.playbackRate))
-            }
-        }
+        .onReceive(library.ended) { playedToTheEnd() }
+        .onChange(of: library.isAnythingPlaying) { _ in tick() }
+        .onChange(of: repeats) { _ in tick() }
         .onChange(of: guitarSound) { _ in
             applyGuitarSound()
             tick()
@@ -137,14 +120,77 @@ struct SheetMusicView: View {
         .onDisappear(perform: tearDown)
     }
 
+    private func content(scoreHeight: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: isCompact ? 10 : 14) {
+            if !isCompact { guide }
+            scorePanel(height: scoreHeight).id("score")
+            VStack(spacing: 0) {
+                LiveGuitarFretboardCard(library: library, isPlaying: library.isAnythingPlaying,
+                                        document: document, repeating: repeatSpan, isLesson: lesson != nil)
+                    .id(documentVersion)
+            }
+            .id("fretboard")
+            // On its side the phone has no room to spare above the music.
+            if isCompact { guide }
+            soundCard.id("sound")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, isCompact ? 6 : 12)
+        .frame(maxWidth: isCompact ? .infinity : 760)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var guide: some View {
+        if let lesson { LessonGuideCard(lesson: lesson.lesson, isExpanded: $guideExpanded) }
+    }
+
+    /// On its side the score fills the screen, except for the top of the next card: that shows
+    /// there is more, and gives the finger something to scroll by.
+    private func scoreHeight(in available: CGFloat) -> CGFloat {
+        isCompact ? max(150, available - 6 - 2 * 8 - 10 - 22) : 410
+    }
+
+    private func showDemo(_ proxy: ScrollViewProxy) {
+        if DemoContent.flag("screenshotSound") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                proxy.scrollTo("sound", anchor: .bottom)
+            }
+        }
+    }
+
+    private func showLessonDemo(_ proxy: ScrollViewProxy) {
+        if DemoContent.flag("screenshotChooseBars"), !bars.isEmpty {
+            chooseBars()
+            picker?.tap(min(1, bars.count - 1))
+            picker?.tap(min(2, bars.count - 1))
+        }
+        guard lesson != nil else { return }
+        if DemoContent.flag("screenshotLessonFingers") {
+            // Paused on a fretted note, scrolled to where the fingers go.
+            if let note = library.guitarTranscription?.notes.first(where: { ($0.fret ?? 0) > 0 }) {
+                library.seek(to: note.start + 0.05)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                proxy.scrollTo("fretboard", anchor: .bottom)
+            }
+        }
+        if DemoContent.flag("screenshotLessonDone") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { onLessonFinished?(1) }
+        }
+    }
+
     // MARK: - Score
 
-    private var scorePanel: some View {
+    private var layoutPicker: some View {
+        Picker("Show", selection: $layout) {
+            ForEach(ScoreLayout.allCases) { option in Text(option.title).tag(option) }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    private func scorePanel(height: CGFloat) -> some View {
         VStack(spacing: 10) {
-            Picker("Show", selection: $layout) {
-                ForEach(ScoreLayout.allCases) { option in Text(option.title).tag(option) }
-            }
-            .pickerStyle(.segmented)
+            if !isCompact { layoutPicker }
             ZStack {
                 if let document {
                     ScoreWebView(
@@ -155,7 +201,14 @@ struct SheetMusicView: View {
                         isPlaying: library.isAnythingPlaying,
                         rate: library.playbackRate,
                         isCalm: power.shouldSaveEnergy,
+                        zoomsWhilePlaying: zoomsWhilePlaying,
+                        markedBars: picker?.bars ?? repeats.barRange,
+                        isPickingBars: picker != nil,
                         onSeek: { library.seek(to: $0) },
+                        onPickBar: { bar in
+                            Haptics.selection()
+                            picker?.tap(bar)
+                        },
                         onRendered: {
                             withAnimation(.easeOut(duration: 0.2)) { isRendered = true }
                             if DemoContent.isActive {
@@ -174,9 +227,9 @@ struct SheetMusicView: View {
                     ProgressView("Writing out the score…").tint(Theme.accent).foregroundStyle(Theme.secondaryText)
                 }
             }
-            .frame(height: 410)
+            .frame(height: height)
         }
-        .card(padding: 12)
+        .card(padding: isCompact ? 8 : 12)
     }
 
     private func rebuild() {
@@ -191,7 +244,9 @@ struct SheetMusicView: View {
         document = built
         guitarPart.load(built)
         documentVersion += 1
-        loopBar = nil
+        let kept = repeats.limited(toBars: built.bars.count)
+        if kept != repeats { repeats = kept }
+        picker = nil
         updateBar(for: library.currentTime)
     }
 
@@ -346,37 +401,76 @@ struct SheetMusicView: View {
 
     // MARK: - Playback
 
-    /// Runs on every playback tick: follows the bar, loops it when asked, and keeps the
-    /// generated guitar part playing in time.
+    /// Runs on every playback tick: follows the bar, goes back to the start of what repeats, and
+    /// keeps the generated guitar part playing in time.
     private func tick() {
         let time = library.livePlaybackTime
         updateBar(for: time)
         loopAlarm.cancel()
+        if case let .bar(bar) = repeats, bars.indices.contains(bar), barIndex != bar,
+           time < bars[bar].start - 0.3 || time >= bars[bar].end + RepeatSpan.grace {
+            repeats = .bar(barIndex)   // moved somewhere else: repeat the bar there instead
+        }
         var limit: Double?
-        if let loop = loopBar, bars.indices.contains(loop) {
-            let bar = bars[loop]
-            if library.isAnythingPlaying, time >= bar.end - 0.03, time < bar.end + 0.5 {
+        if library.isAnythingPlaying, let span = repeatSpan, span.turnsBack(from: time) {
+            // Playing starts a moment after a jump, so jump that much early: the first beat comes
+            // right after the last, in time.
+            let wait = (span.end - time) / Double(max(library.playbackRate, 0.01)) - library.jumpDelay
+            if wait <= 0 {
                 guitarPart.stop()
-                library.seek(to: bar.start)
+                library.seek(to: span.start)
                 return
             }
-            if time < bar.start - 0.3 || time >= bar.end + 0.5 {
-                loopBar = barIndex   // moved somewhere else: loop the bar there instead
-            }
-            if let current = loopBar, bars.indices.contains(current) {
-                let end = bars[current].end
-                limit = end
-                // The clock ticks too coarsely to turn around in time: come back right on the bar line.
-                let wait = (end - 0.028 - time) / Double(max(library.playbackRate, 0.01))
-                if library.isAnythingPlaying, wait > 0, wait < PlaybackClock.interval * 1.5 {
-                    loopAlarm.set(in: wait) { tick() }
-                }
+            limit = span.end
+            // The clock ticks too coarsely to turn around in time: come back at the right moment.
+            if wait < PlaybackClock.interval * 1.5 {
+                loopAlarm.set(in: wait) { tick() }
             }
         }
         let playsTab = effectiveSound == .tab && library.isAnythingPlaying
         guitarPart.update(time: time, rate: Double(library.playbackRate),
                           heardAt: playsTab ? library.hostTime(atSongTime: time) : nil,
                           limit: limit)
+    }
+
+    /// The song has ended by itself. It starts over when something repeats; otherwise a lesson asks
+    /// how it went, unless the player turned that off.
+    private func playedToTheEnd() {
+        if let span = repeatSpan {
+            library.seek(to: span.start)
+            library.play()
+        } else if lesson != nil, asksAfterLesson {
+            onLessonFinished?(Double(library.playbackRate))
+        }
+    }
+
+    /// What the music on this screen is called.
+    private var wholeName: String {
+        switch lesson?.lesson.kind {
+        case nil, .song?: return "song"
+        case .riff?: return "riff"
+        case .technique?, .chords?: return "lesson"
+        }
+    }
+
+    // MARK: - Choosing bars
+
+    private func chooseBars() {
+        guard !bars.isEmpty else { return }
+        playsAfterChoosing = library.isAnythingPlaying
+        // The score has to hold still to be tapped.
+        library.pause()
+        picker = BarPicker(bars: repeats.barRange ?? barIndex...barIndex, count: bars.count)
+    }
+
+    private func finishChoosing(_ end: PracticeTransport.ChoosingEnd) {
+        guard let chosen = picker?.bars else { return }
+        picker = nil
+        if end != .cancel, bars.indices.contains(chosen.upperBound) {
+            repeats = .bars(chosen)
+            library.seek(to: bars[chosen.lowerBound].start)
+        }
+        if end == .play || playsAfterChoosing { library.play() }
     }
 
     private func updateBar(for time: Double) {
@@ -398,18 +492,13 @@ struct SheetMusicView: View {
             library.seek(to: library.currentTime + (previous ? -5 : 5))
             return
         }
-        let time = library.livePlaybackTime
-        var target = min(barIndex, bars.count - 1)
-        if previous {
-            // Like a music player: back to the start of this bar, or to the bar before when
-            // already at its start.
-            if time - bars[target].start < 0.75 { target = max(0, target - 1) }
-        } else {
-            target = min(bars.count - 1, target + 1)
-        }
+        let bar = min(barIndex, bars.count - 1)
+        let target = previous
+            ? repeats.previousBar(from: bar, secondsIn: library.livePlaybackTime - bars[bar].start)
+            : repeats.nextBar(from: bar, count: bars.count)
         guitarPart.stop()
         barIndex = target
-        if loopBar != nil { loopBar = target }
+        if case .bar = repeats { repeats = .bar(target) }
         library.seek(to: bars[target].start)
     }
 
@@ -417,7 +506,7 @@ struct SheetMusicView: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            CircleIconButton(systemImage: "xmark", size: 36,
+            CircleIconButton(systemImage: "xmark", size: isCompact ? 32 : 36,
                              accessibilityLabel: lesson == nil ? "Close sheet music" : "Close lesson") { dismiss() }
             VStack(alignment: .leading, spacing: 2) {
                 Text(lesson?.lesson.title ?? library.currentSong?.title ?? "Guitar practice")
@@ -431,6 +520,7 @@ struct SheetMusicView: View {
                 }
             }
             Spacer(minLength: 4)
+            if isCompact { layoutPicker.frame(width: 230) }
             if lesson != nil {
                 Button {
                     Haptics.tap()
@@ -441,7 +531,7 @@ struct SheetMusicView: View {
                         .font(.rounded(.subheadline, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
-                        .frame(height: 36)
+                        .frame(height: isCompact ? 32 : 36)
                         .background(Theme.accentGradient, in: Capsule())
                 }
                 .buttonStyle(.plain)
@@ -450,8 +540,8 @@ struct SheetMusicView: View {
             settingsMenu
         }
         .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
+        .padding(.top, isCompact ? 6 : 10)
+        .padding(.bottom, isCompact ? 0 : 6)
     }
 
     private var summary: String? {
@@ -539,110 +629,25 @@ struct SheetMusicView: View {
                     Label("Larger", systemImage: "textformat.size.larger")
                 }
                 .disabled(zoom >= zoomSteps.last! - 0.001)
+                Toggle(isOn: $zoomsWhilePlaying) {
+                    Label("Zoom in while playing", systemImage: "plus.magnifyingglass")
+                }
+            }
+            if lesson != nil {
+                Section("At the end") {
+                    Toggle(isOn: $asksAfterLesson) {
+                        Label("Ask how it went", systemImage: "star")
+                    }
+                }
             }
         } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 36, height: 36)
+                .frame(width: isCompact ? 32 : 36, height: isCompact ? 32 : 36)
                 .background(Color.white.opacity(0.09), in: Circle())
         }
         .accessibilityLabel("Score settings")
-    }
-
-    // MARK: - Transport
-
-    private var transport: some View {
-        VStack(spacing: 8) {
-            TransportPosition(clock: library.clock, duration: library.duration,
-                              bar: bars.isEmpty ? nil : barIndex + 1, barCount: bars.count, isLooping: loopBar != nil,
-                              onSeek: { library.seek(to: $0) })
-
-            HStack(spacing: 0) {
-                loopButton
-                Spacer()
-                CircleIconButton(systemImage: "backward.end.fill", size: 46, accessibilityLabel: "Previous bar") {
-                    goToBar(previous: true)
-                }
-                Spacer()
-                Button {
-                    Haptics.tap()
-                    library.togglePlayback()
-                } label: {
-                    Image(systemName: library.isAnythingPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(.white)
-                        .offset(x: library.isAnythingPlaying ? 0 : 2)
-                        .frame(width: 62, height: 62)
-                        .background(Theme.accentGradient, in: Circle())
-                        .shadow(color: Theme.accent.opacity(0.45), radius: 12, y: 5)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(library.isAnythingPlaying ? "Pause" : "Play")
-                Spacer()
-                CircleIconButton(systemImage: "forward.end.fill", size: 46, accessibilityLabel: "Next bar") {
-                    goToBar(previous: false)
-                }
-                Spacer()
-                PlaybackSpeedButton(rate: $library.playbackRate, size: 44)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
-        .background(Theme.backgroundBottom.opacity(0.85).ignoresSafeArea(edges: .bottom))
-    }
-
-    private var loopButton: some View {
-        let isOn = loopBar != nil
-        return Button {
-            Haptics.selection()
-            loopBar = isOn ? nil : min(barIndex, max(bars.count - 1, 0))
-        } label: {
-            Image(systemName: "repeat")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(isOn ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Color.white.opacity(0.09)),
-                            in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .disabled(bars.isEmpty)
-        .opacity(bars.isEmpty ? 0.4 : 1)
-        .accessibilityLabel("Loop this bar")
-        .accessibilityValue(isOn ? "On" : "Off")
-    }
-}
-
-/// The song position above the transport buttons: a slider, the time played and left, and the bar.
-/// A view of its own, so only this small part is redrawn as the song moves on.
-private struct TransportPosition: View {
-    @ObservedObject var clock: PlaybackClock
-    let duration: TimeInterval
-    let bar: Int?
-    let barCount: Int
-    let isLooping: Bool
-    let onSeek: (TimeInterval) -> Void
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Slider(value: Binding(get: { clock.time }, set: { onSeek($0) }), in: 0...max(duration, 1))
-                .tint(Theme.accent)
-                .accessibilityLabel("Song position")
-            HStack {
-                Text(TimeFormat.clock(clock.time))
-                Spacer()
-                if let bar {
-                    Text(isLooping ? "Looping bar \(bar) of \(barCount)" : "Bar \(bar) of \(barCount)")
-                        .foregroundStyle(isLooping ? Theme.accent : Theme.secondaryText)
-                }
-                Spacer()
-                Text("-" + TimeFormat.clock(max(0, duration - clock.time)))
-            }
-            .font(.caption.weight(.semibold).monospacedDigit())
-            .foregroundStyle(Theme.secondaryText)
-        }
     }
 }
 
@@ -654,6 +659,7 @@ private struct LiveGuitarFretboardCard: View {
     let library: AudioLibrary
     let isPlaying: Bool
     let document: ScoreDocument?
+    let repeating: RepeatSpan?
     /// Lessons show a short neck around the frets they use.
     var isLesson = false
 
@@ -719,6 +725,11 @@ private struct LiveGuitarFretboardCard: View {
         .card()
         .onAppear {
             guide.load(document)
+            guide.repeating = repeating
+            guide.follow(library)
+        }
+        .onChange(of: repeating) { span in
+            guide.repeating = span
             guide.follow(library)
         }
         .onReceive(library.clock.changes) { _ in guide.follow(library) }

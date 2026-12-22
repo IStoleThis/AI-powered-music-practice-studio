@@ -15,6 +15,8 @@ struct PracticeView: View {
     @State private var waveform: [Float] = []
     @State private var soloStem: InstrumentStem?
     @State private var showingSheetMusic = false
+    /// What repeats on the sheet music screen; kept while this song is open.
+    @State private var repeats = RepeatMode.off
 
     var body: some View {
         NavigationStack {
@@ -65,9 +67,10 @@ struct PracticeView: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .fullScreenCover(isPresented: $showingSheetMusic) {
-            SheetMusicView(library: library)
+            SheetMusicView(library: library, repeats: $repeats)
         }
         .task(id: library.currentSong?.id) { await refreshForCurrentSong() }
+        .onChange(of: library.currentSong?.id) { _ in repeats = .off }
         .onChange(of: library.availableStems) { _ in soloStem = nil }
     }
 

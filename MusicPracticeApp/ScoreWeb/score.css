@@ -38,6 +38,43 @@ body.standalone {
     color: var(--muted);
 }
 
+/* The score as it was, fading away while it zooms. */
+.picture {
+    position: fixed;
+    pointer-events: none;
+}
+
+/* Bars that repeat: a frame around them, behind the notes. */
+.repeat-marks {
+    position: absolute;
+    z-index: 0;
+    pointer-events: none;
+}
+
+.repeat-mark {
+    position: absolute;
+    box-sizing: border-box;
+    background: rgba(255, 190, 92, 0.10);
+    border: solid rgba(255, 190, 92, 0.75);
+    border-width: 1.5px 0;
+}
+
+.repeat-mark.starts {
+    border-left-width: 3px;
+    border-top-left-radius: 8px;
+    border-bottom-left-radius: 8px;
+}
+
+.repeat-mark.ends {
+    border-right-width: 3px;
+    border-top-right-radius: 8px;
+    border-bottom-right-radius: 8px;
+}
+
+.picking .repeat-mark {
+    background: rgba(255, 190, 92, 0.20);
+}
+
 /* Bar that is playing. */
 .at-cursor-bar {
     background: var(--accent-soft);

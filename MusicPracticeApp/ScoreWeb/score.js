@@ -17,8 +17,12 @@
  *                                          seconds; `at` (ms since 1970) is when `time` is heard
  *   ScoreBridge.setCalm(true)              cursor steps from note to note instead of gliding, so
  *                                          the screen is only redrawn when a note changes
+ *   ScoreBridge.setCloseUp(true)           draw the music larger while it plays
+ *   ScoreBridge.setRepeat({first, last})   mark the bars that repeat (counted from 0); null for none
+ *   ScoreBridge.setPicking(true)           taps choose a bar instead of moving the song
  * Page -> app (window.webkit.messageHandlers.score):
- *   {type: 'ready'} {type: 'rendered'} {type: 'seek', time} {type: 'error', message}
+ *   {type: 'ready'} {type: 'rendered'} {type: 'seek', time} {type: 'bar', index}
+ *   {type: 'error', message}
  */
 (function () {
     'use strict';
@@ -59,12 +63,32 @@
         moment: NaN,       // index of the one alphaTab was last told about
         retries: 0,
         timer: 0,
-        calm: false
+        calm: false,
+        closeUpOn: false,  // the app wants the music large while it plays
+        closeUp: false,    // it is drawn large right now
+        sizeTimer: 0,
+        lineHeight: 0,     // how tall a line of this score is at scale 1; 0 until it has been drawn
+        barWidth: 0,       // how wide its busiest bar has to be at scale 1
+        before: null,      // the bar being played as it was, while the score is drawn at another size
+        lineTop: NaN,      // the line the page last scrolled to
+        handsOff: 0,       // the page doesn't scroll by itself before this moment (performance.now())
+        picking: false,
+        repeat: null       // {first, last}
     };
 
     // alphaTab shows a new position two screen refreshes after hearing about it, so it hears about
     // each beat this much early (in seconds) and the note lights up as it sounds.
     var LEAD = 0.03;
+
+    // How much larger the music is drawn while it plays, when there is room.
+    var CLOSE_UP = 1.7;
+
+    // Space left and right of the music, and what stays free above the line being played.
+    var PADDING = 10;
+    var HEADROOM = 24;
+
+    // How long the page waits before it scrolls again after the reader scrolled by hand (ms).
+    var HANDS_ON = 3000;
 
     function post(message) {
         var handlers = window.webkit && window.webkit.messageHandlers;
@@ -155,12 +179,38 @@
         doc.bars.forEach(function (barDoc, barIndex) {
             var beats = staff.bars[barIndex].voices[0].beats;
             barDoc.beats.forEach(function (beatDoc, beatIndex) {
-                list.push({ time: beatDoc.time, tick: beats[beatIndex].absolutePlaybackStart });
+                list.push({ time: beatDoc.time, tick: beats[beatIndex].absolutePlaybackStart, bar: barIndex });
             });
         });
         // Then the music stops, and so does the cursor.
-        list.push({ time: doc.bars[doc.bars.length - 1].end, tick: 0 });
+        list.push({ time: doc.bars[doc.bars.length - 1].end, tick: 0, bar: doc.bars.length - 1 });
         return list;
+    }
+
+    // Roughly how wide a bar has to be at scale 1 for its notes and fret numbers not to touch.
+    // alphaTab gives a beat room by the square root of its length, and squeezes a bar that doesn't
+    // fit the line. Accidentals take extra room on the staff, though not in the tab.
+    function widthNeeded(barDoc, inKey, tabOnly) {
+        var room = 0, extra = 12, tightest = 0.6, seen = {};
+        barDoc.beats.forEach(function (beat) {
+            var sixteenths = 16 / beat.duration * (2 - Math.pow(0.5, beat.dots || 0));
+            var own = 18.75 * Math.sqrt(sixteenths), digits = 1, sign = false;
+            (beat.notes || []).forEach(function (note) {
+                digits = Math.max(digits, String(note.fret).length);
+                if (!tabOnly && !note.tied && !inKey[note.midi % 12] && !seen[note.midi]) sign = seen[note.midi] = true;
+            });
+            room += own;
+            if (sign) extra += 6;
+            tightest = Math.max(tightest, (digits * 7.3 + (tabOnly ? 1.5 : 3)) / own);
+        });
+        return room * tightest + extra;
+    }
+
+    // The seven notes of the key, as a lookup by pitch class. Any other note gets an accidental.
+    function notesInKey(fifths) {
+        var inKey = {};
+        for (var step = -1; step <= 5; step++) inKey[(((fifths + step) * 7) % 12 + 12) % 12] = true;
+        return inKey;
     }
 
     function syncPoints(doc) {
@@ -230,7 +280,44 @@
     function drawScale() {
         var width = document.documentElement.clientWidth || window.innerWidth || 390;
         var base = Math.max(0.72, Math.min(1, width / 480));
-        return Math.round(base * state.zoom * 100) / 100;
+        var scale = base * state.zoom;
+        if (state.closeUp) scale = closeUpScale(scale, width);
+        return Math.round(scale * 100) / 100;
+    }
+
+    // As large as CLOSE_UP allows while the busiest bar still fits the width, and what comes next
+    // stays in view: half of the next line, or on a low screen (a phone on its side) at least the
+    // whole line being played.
+    function closeUpScale(normal, width) {
+        var scale = normal * CLOSE_UP;
+        if (state.barWidth) scale = Math.min(scale, (width - 2 * PADDING) / state.barWidth);
+        if (state.lineHeight) {
+            var height = window.innerHeight;
+            var withNext = (height - HEADROOM) / (state.lineHeight * 1.5 + 18);
+            scale = Math.min(scale, withNext > normal * 1.2 ? withNext : (height - 12) / state.lineHeight);
+        }
+        // A hair larger isn't worth drawing everything again.
+        return scale > normal * 1.08 ? scale : normal;
+    }
+
+    // Learns from the score as drawn at its normal size how large it can get.
+    function measure() {
+        var lookup = bounds();
+        if (!lookup || lookup.staffSystems.length === 0) return;
+        var scale = state.api.settings.display.scale;
+        var heights = lookup.staffSystems.map(function (line) { return line.visualBounds.h / scale; });
+        heights.sort(function (a, b) { return a - b; });
+        // Most lines have to fit, not the odd one with very high or low notes.
+        state.lineHeight = heights[Math.floor((heights.length - 1) * 0.8)];
+        // Clef and key signature come on top of what the notes need. The first line has the time
+        // signature as well, so the second is more typical.
+        var line = lookup.staffSystems[Math.min(1, lookup.staffSystems.length - 1)];
+        var beat = line.bars[0].bars[0].beats[0];
+        var clef = beat ? (beat.onNotesX - line.bars[0].visualBounds.x) / scale : 0;
+        var inKey = notesInKey(state.doc.keyFifths | 0);
+        state.barWidth = clef + state.doc.bars.reduce(function (widest, bar) {
+            return Math.max(widest, widthNeeded(bar, inKey, state.view === 'tab'));
+        }, 0);
     }
 
     function makeSettings() {
@@ -242,7 +329,7 @@
 
         settings.display.layoutMode = at.LayoutMode.Page;
         settings.display.scale = drawScale();
-        settings.display.padding = [10, 16];
+        settings.display.padding = [PADDING, 16];
         settings.display.justifyLastSystem = false;
         var resources = settings.display.resources;
         Object.keys(COLORS).forEach(function (name) {
@@ -266,9 +353,7 @@
         settings.player.enableSeekToClick = false;
         settings.player.enablePlaybackRangeSelection = false;
         settings.player.scrollMode = at.ScrollMode.Continuous;
-        settings.player.scrollElement = document.scrollingElement || document.documentElement;
-        settings.player.scrollOffsetY = -24;
-        settings.player.nativeBrowserSmoothScroll = true;
+        settings.player.scrollElement = scroller();
         return settings;
     }
 
@@ -285,15 +370,28 @@
         api.postRenderFinished.on(function () {
             state.rendered = true;
             showMessage('');
+            if (!state.closeUp) measure();
+            drawMarks();
+            // The lines have moved: go straight to the right one, without the page rolling there.
+            var before = state.before;
+            state.before = null;
+            state.lineTop = NaN;
+            if (state.playing || before) showLine(barBounds(barNow()), 'auto');
+            zoomFrom(before);
             post({ type: 'rendered', bars: state.doc ? state.doc.bars.length : 0 });
             refresh();
+            updateCloseUp();
         });
         api.playerReady.on(function () {
             attachMedia();
             refresh();
         });
         element.addEventListener('click', onTap);
+        ['touchstart', 'touchmove', 'wheel'].forEach(function (name) {
+            window.addEventListener(name, function () { state.handsOff = performance.now() + HANDS_ON; }, { passive: true });
+        });
         api.customCursorHandler = cursorHandler;
+        api.customScrollHandler = scrollHandler;
         state.api = api;
         attachMedia();
         return api;
@@ -304,6 +402,214 @@
         var output = player && player.output;
         if (output && output.handler !== mediaHandler) output.handler = mediaHandler;
         return output;
+    }
+
+    // MARK: - Where things are
+
+    function scroller() { return document.scrollingElement || document.documentElement; }
+
+    function bounds() {
+        return state.api && state.rendered && state.api.renderer ? state.api.renderer.boundsLookup : null;
+    }
+
+    function barBounds(index) {
+        var lookup = bounds();
+        return lookup ? lookup.findMasterBarByIndex(index) : null;
+    }
+
+    // The bar being played, or waiting to be.
+    function barNow() {
+        var moment = state.moments[Math.max(0, momentAt(currentTime()))];
+        return moment ? moment.bar : 0;
+    }
+
+    // The bar at a place in the drawn score, or -1 between the lines.
+    function barAt(x, y) {
+        var lookup = bounds(), found = -1;
+        (lookup ? lookup.staffSystems : []).forEach(function (line) {
+            var box = line.visualBounds;
+            if (y < box.y - 8 || y > box.y + box.h + 8) return;
+            line.bars.forEach(function (bar) {
+                // Left of the first bar still counts as the first bar, and so on.
+                if (found < 0 || bar.visualBounds.x <= x) found = bar.index;
+            });
+        });
+        return found;
+    }
+
+    // MARK: - Scrolling
+    //
+    // The line being played goes to the top, so what comes next is in view below it.
+
+    var calmMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function showLine(bar, behavior) {
+        if (!bar) return;
+        var line = bar.staffSystemBounds.visualBounds;
+        // A line that fills the screen sits in the middle of it.
+        var above = Math.max(0, Math.min(HEADROOM, (window.innerHeight - line.h) / 2));
+        var top = Math.max(0, document.getElementById('score').offsetTop + line.y - above);
+        if (top === state.lineTop) return;
+        state.lineTop = top;
+        scroller().scrollTo({ top: top, behavior: calmMotion ? 'auto' : behavior });
+    }
+
+    // Brings a bar into view when it isn't.
+    function reveal(bar) {
+        if (!bar) return;
+        var line = bar.staffSystemBounds.visualBounds;
+        var middle = document.getElementById('score').offsetTop + line.y + line.h / 2 - scroller().scrollTop;
+        if (middle > 0 && middle < window.innerHeight) return;
+        state.lineTop = NaN;
+        showLine(bar, 'smooth');
+    }
+
+    // alphaTab calls this with every new beat while the song plays.
+    var scrollHandler = {
+        forceScrollTo: function (beat) { this.onBeatCursorUpdating(beat); },
+        onBeatCursorUpdating: function (beat) {
+            // Leave the page alone while the reader looks around, then catch up.
+            if (performance.now() < state.handsOff) {
+                state.lineTop = NaN;
+                return;
+            }
+            showLine(beat.barBounds.masterBarBounds, 'smooth');
+        }
+    };
+    if (window.Symbol && Symbol.dispose) scrollHandler[Symbol.dispose] = function () {};
+
+    // MARK: - Close-up
+    //
+    // While the song plays the music is drawn larger, so the bar being played can be read from a
+    // music stand. It is laid out again at the larger size instead of being magnified: each line
+    // holds fewer bars, nothing is cut off at the sides, and the next line is still in view.
+
+    function updateCloseUp() {
+        window.clearTimeout(state.sizeTimer);
+        var wanted = state.closeUpOn && state.playing && !state.picking;
+        if (wanted === state.closeUp) return;
+        if (wanted || state.picking || !state.closeUpOn) {
+            setCloseUp(wanted);
+        } else {
+            // A short pause, or a jump, shouldn't make the page bounce.
+            state.sizeTimer = window.setTimeout(function () { setCloseUp(false); }, 700);
+        }
+    }
+
+    function setCloseUp(closeUp) {
+        // While the score is being drawn, wait: it calls updateCloseUp when it is done.
+        if (!state.rendered) return;
+        state.closeUp = closeUp;
+        redraw(true);
+    }
+
+    // Draws the score again if it should have another size now. `zooming`: show the change as one
+    // smooth motion.
+    function redraw(zooming) {
+        var api = state.api;
+        if (!api || !state.doc) return;
+        var scale = drawScale();
+        if (scale === api.settings.display.scale) return;
+        state.before = zooming && !calmMotion ? spot() : null;
+        if (state.before) state.before.picture = picture();
+        api.settings.display.scale = scale;
+        api.updateSettings();
+        api.render();
+    }
+
+    // Where the bar being played is on the screen.
+    function spot() {
+        var bar = barBounds(barNow());
+        if (!bar) return null;
+        var box = state.api.canvasElement.element.getBoundingClientRect();
+        return { x: box.left + bar.visualBounds.x, y: box.top + bar.visualBounds.y, scale: state.api.settings.display.scale };
+    }
+
+    // A copy of the score as it looks now, lying exactly over it: only the lines on the screen,
+    // with the cursor where it is.
+    function picture() {
+        var score = document.getElementById('score'), box = score.getBoundingClientRect();
+        var surface = state.api.canvasElement.element;
+        var copy = document.createElement('div');
+        copy.className = 'picture';
+        copy.style.left = box.left + 'px';
+        copy.style.top = box.top + 'px';
+        copy.style.width = box.width + 'px';
+        Array.prototype.forEach.call(score.children, function (layer) {
+            var twin = layer.cloneNode(layer !== surface);
+            Array.prototype.forEach.call(layer.children, function (part, index) {
+                if (layer === surface) {
+                    var place = part.getBoundingClientRect();
+                    if (place.bottom > 0 && place.top < window.innerHeight) twin.appendChild(part.cloneNode(true));
+                } else {
+                    // The cursor may be halfway to the next note.
+                    twin.children[index].style.transition = 'none';
+                    twin.children[index].style.transform = window.getComputedStyle(part).transform;
+                }
+            });
+            copy.appendChild(twin);
+        });
+        return copy;
+    }
+
+    // Lets the new drawing grow (or shrink) out of the old one, with the bar being played as the
+    // fixed point, while the old one fades away over it.
+    function zoomFrom(before) {
+        var after = before && spot(), element = document.getElementById('score');
+        if (!after || !element.animate) return;
+        var ratio = before.scale / after.scale;
+        var timing = { duration: 380, easing: 'cubic-bezier(0.3, 0.1, 0.2, 1)' };
+        // The transform that puts the point `from` of `node` at `to`, at `scale` times its size.
+        function moved(node, from, to, scale) {
+            var box = node.getBoundingClientRect();
+            node.style.transformOrigin = '0 0';
+            return 'translate(' + (to.x - box.left - scale * (from.x - box.left)) + 'px, '
+                + (to.y - box.top - scale * (from.y - box.top)) + 'px) scale(' + scale + ')';
+        }
+        element.animate([
+            { transform: moved(element, after, before, ratio), opacity: 0 },
+            { opacity: 1, offset: 0.7 },
+            { transform: 'none', opacity: 1 }
+        ], timing);
+        var old = before.picture;
+        document.body.appendChild(old);
+        old.animate([
+            { transform: 'none', opacity: 1 },
+            { opacity: 0, offset: 0.7 },
+            { transform: moved(old, before, after, 1 / ratio), opacity: 0 }
+        ], timing);
+        window.setTimeout(function () { old.remove(); }, timing.duration);
+    }
+
+    // MARK: - Repeating bars
+
+    // Frames the bars that repeat, line by line. The frame lies behind the notes.
+    function drawMarks() {
+        var element = document.getElementById('score');
+        var holder = element.querySelector('.repeat-marks');
+        if (!holder) {
+            holder = document.createElement('div');
+            holder.className = 'repeat-marks';
+            element.insertBefore(holder, element.firstChild);
+        }
+        holder.textContent = '';
+        var lookup = bounds(), marked = state.repeat;
+        if (!lookup || !marked) return;
+        lookup.staffSystems.forEach(function (line) {
+            var bars = line.bars.filter(function (bar) { return bar.index >= marked.first && bar.index <= marked.last; });
+            if (bars.length === 0) return;
+            var left = bars[0].visualBounds, right = bars[bars.length - 1].visualBounds;
+            var mark = document.createElement('div');
+            // Open at the side where the marked bars go on in another line.
+            mark.className = 'repeat-mark'
+                + (bars[0].index === marked.first ? ' starts' : '')
+                + (bars[bars.length - 1].index === marked.last ? ' ends' : '');
+            mark.style.left = left.x + 'px';
+            mark.style.top = (left.y - 4) + 'px';
+            mark.style.width = (right.x + right.w - left.x) + 'px';
+            mark.style.height = (left.h + 8) + 'px';
+            holder.appendChild(mark);
+        });
     }
 
     // MARK: - Following playback
@@ -396,6 +702,7 @@
             window.clearTimeout(state.timer);
             state.timer = 0;
             pushPosition(state.anchorTime);
+            reveal(barBounds(barNow()));
         }
     }
 
@@ -413,7 +720,13 @@
         var surface = api.canvasElement && api.canvasElement.element;
         if (!lookup || !surface) return;
         var rect = surface.getBoundingClientRect();
-        var beat = lookup.getBeatAtPos(event.clientX - rect.left, event.clientY - rect.top);
+        var x = event.clientX - rect.left, y = event.clientY - rect.top;
+        if (state.picking) {
+            var index = barAt(x, y);
+            if (index >= 0) post({ type: 'bar', index: index });
+            return;
+        }
+        var beat = lookup.getBeatAtPos(x, y);
         if (!beat) return;
         var barDoc = state.doc.bars[beat.voice.bar.index];
         var beatDoc = barDoc && barDoc.beats[beat.index];
@@ -442,6 +755,11 @@
             state.endMs = doc.bars[doc.bars.length - 1].end * 1000;
             state.moments = [];
             state.moment = NaN;
+            state.repeat = null;
+            // Another score: draw it at its normal size first to see how large it can get.
+            state.closeUp = false;
+            state.lineHeight = 0;
+            state.barWidth = 0;
             var api = ensureApi();
             applyView(api.settings);
             api.settings.display.scale = drawScale();
@@ -456,6 +774,9 @@
             var api = state.api;
             if (!api || !state.doc) return;
             applyView(api.settings);
+            // Lines have another height now: back to the normal size to measure them.
+            state.closeUp = false;
+            api.settings.display.scale = drawScale();
             api.updateSettings();
             api.render();
         },
@@ -463,11 +784,7 @@
         setZoom: function (zoom) {
             if (!(zoom > 0) || zoom === state.zoom) return;
             state.zoom = zoom;
-            var api = state.api;
-            if (!api || !state.doc) return;
-            api.settings.display.scale = drawScale();
-            api.updateSettings();
-            api.render();
+            redraw(true);
         },
 
         sync: function (info) {
@@ -494,6 +811,9 @@
             state.anchorStamp = now - age;
             state.playing = playing;
             setRate(rate);
+            // Something new to look at: show it even if the reader just scrolled.
+            state.handsOff = 0;
+            updateCloseUp();
             refresh();
         },
 
@@ -501,6 +821,22 @@
             if (!!calm === state.calm) return;
             state.calm = !!calm;
             refresh();
+        },
+
+        setCloseUp: function (on) {
+            state.closeUpOn = !!on;
+            updateCloseUp();
+        },
+
+        setRepeat: function (bars) {
+            state.repeat = bars && bars.last >= bars.first ? bars : null;
+            drawMarks();
+        },
+
+        setPicking: function (on) {
+            state.picking = !!on;
+            document.body.classList.toggle('picking', state.picking);
+            updateCloseUp();
         },
 
         // For debugging from Web Inspector and for tests.
@@ -514,6 +850,11 @@
                 time: currentTime(),
                 alphaTabPlaying: !!api && api.playerState === 1,
                 tick: api ? api.tickPosition : 0,
+                scale: api ? api.settings.display.scale : 0,
+                closeUp: state.closeUp,
+                bar: barNow(),
+                lineHeight: state.lineHeight,
+                barWidth: state.barWidth,
                 highlighted: document.querySelectorAll('.at-highlight').length
             };
         }
@@ -524,13 +865,8 @@
     window.addEventListener('resize', function () {
         window.clearTimeout(resizeTimer);
         resizeTimer = window.setTimeout(function () {
-            var api = state.api;
-            if (!api || !state.doc) return;
-            var scale = drawScale();
-            if (scale === api.settings.display.scale) return;
-            api.settings.display.scale = scale;
-            api.updateSettings();
-            api.render();
+            state.lineTop = NaN;
+            redraw(false);
         }, 250);
     });
 

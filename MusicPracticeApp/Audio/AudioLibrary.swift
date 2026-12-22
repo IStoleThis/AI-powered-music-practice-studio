@@ -47,6 +47,19 @@ final class AudioLibrary: ObservableObject {
     /// changes: a view that shows the position observes the clock.
     let clock = PlaybackClock()
 
+    /// Fires when playback has reached the end of the song by itself (not when it is paused).
+    let ended = PassthroughSubject<Void, Never>()
+
+    /// Where that is. The separated tracks can be a little shorter or longer than the song.
+    var playbackEnd: TimeInterval {
+        if isStemMixPlaying || (playbackSource == .mix && !availableStems.isEmpty) { return stemEngine.duration }
+        return player?.duration ?? duration
+    }
+
+    /// Seconds from asking for a jump while playing to hearing the new place. Jumping back this much
+    /// before the end of a bar brings in the next beat exactly on time.
+    var jumpDelay: TimeInterval { isStemMixPlaying ? StemPlaybackEngine.startDelay : 0.02 }
+
     /// The song position at the last tick or jump.
     private(set) var currentTime: TimeInterval {
         get { clock.time }
@@ -844,12 +857,16 @@ final class AudioLibrary: ObservableObject {
                 stemEngine.stop()
                 isStemMixPlaying = false
                 progressTimer?.invalidate()
+                ended.send()
             }
         } else if let player {
+            let before = currentTime
             currentTime = player.currentTime
             if !player.isPlaying {
                 isPlaying = false
                 progressTimer?.invalidate()
+                // A phone call stops the player too; the end is only reached from close by.
+                if before >= player.duration - 0.5 { ended.send() }
             }
         }
     }
