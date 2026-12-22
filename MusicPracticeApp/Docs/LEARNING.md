@@ -25,7 +25,7 @@ lessons can **skip ahead** to any lesson from its preview; the lessons before it
 ## Practising a lesson
 
 A lesson opens in the same workspace as a song: the score and tab follow along, the fretboard shows
-where each note goes **with the finger to use**, and the transport loops bars and changes speed. A
+where each note goes **with the finger to use**, and the transport repeats bars and changes speed. A
 lesson adds:
 
 - **How to play it**: short steps, a tip, and chord boxes or the notes on the neck, numbered with fingers.

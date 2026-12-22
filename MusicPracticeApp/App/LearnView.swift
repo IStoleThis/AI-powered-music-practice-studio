@@ -287,7 +287,7 @@ struct LearnView: View {
                         Haptics.tap()
                         practicing = store.session(for: riff)
                     } label: {
-                        Label("Practise it", systemImage: "play.fill")
+                        Label("Practice it", systemImage: "play.fill")
                     }
                     .buttonStyle(GradientButtonStyle(compact: true))
                     Button {
@@ -548,7 +548,7 @@ struct LessonDetailSheet: View {
         VStack(spacing: 8) {
             if store.isUnlocked(lesson) {
                 Button(action: onStart) {
-                    Label(store.stars(lesson) > 0 ? "Practise again" : "Start lesson", systemImage: "play.fill")
+                    Label(store.stars(lesson) > 0 ? "Practice again" : "Start lesson", systemImage: "play.fill")
                 }
                 .buttonStyle(GradientButtonStyle())
             } else {
