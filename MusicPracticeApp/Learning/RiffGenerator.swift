@@ -175,7 +175,7 @@ enum RiffGenerator {
         var string: Int
         var fret: Int
         var token: String { "\(string):\(fret)" }
-        var midi: Int { TabScript.tuning[6 - string] + fret }
+        var midi: Int { Tuning.standard.open(string) + fret }
     }
 
     private static func notes(_ text: String) -> [Position] {
