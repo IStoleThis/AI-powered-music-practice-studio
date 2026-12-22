@@ -112,8 +112,8 @@ def profile(name, arguments):
         time.sleep(0.25)
     time.sleep(2)
     out = f"/tmp/profile.txt"
-    subprocess.run(["sample", pid, "10", "1", "-mayDie", "-file", out], capture_output=True, timeout=90)
-    lines = open(out).read().splitlines()
+    subprocess.run(["sudo", "-n", "sample", pid, "10", "1", "-mayDie", "-file", out], capture_output=True, timeout=90)
+    lines = sh("sudo", "-n", "cat", out).splitlines()
     print(f"PROFILE {name}")
     graph = [l for l in lines[: next((i for i, l in enumerate(lines) if l.startswith("Total number in stack")), len(lines))]]
     waiting = ("mach_msg", "__psynch", "__workq_kernreturn", "semaphore_wait", "__ulock_wait", "kevent", "__semwait", "start_wqthread")
@@ -136,7 +136,9 @@ def profile(name, arguments):
     sys.stdout.flush()
 
 for name in ("Playing with sheet music", "Playing a lesson"):
-    if name in SCENARIOS and os.environ.get("PROFILE"): profile(name, SCENARIOS[name][0])
+    if name in SCENARIOS and os.environ.get("PROFILE"):
+        try: profile(name, SCENARIOS[name][0])
+        except Exception as problem: print(f"no profile of {name}: {problem}", flush=True)
 sh("xcrun", "simctl", "terminate", UDID, BUNDLE, check=False)
 json.dump(results, open(f"cpu-{LABEL}.json", "w"), indent=1)
 print(f"RESULT {LABEL} " + json.dumps(results), flush=True)

@@ -11,7 +11,11 @@ permissions:
 
 jobs:
   measure:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     env:
       BEFORE: 7aab0e7229170095ddc8ba3f51ba5b04fd091e5c
@@ -30,10 +34,17 @@ jobs:
           tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/python-support"
           FRAMEWORK="$(find "$RUNNER_TEMP/python-support" -type d -name Python.xcframework -print -quit)"
           test -n "$FRAMEWORK"
-          for root in "$PWD"; do
+          for root in "$PWD" "$PWD/../before"; do
             cp -R "$FRAMEWORK" "$root/MusicPracticeApp/Python.xcframework"
             python3 measure/measure_flags.py "$root"
           done
+
+      - name: Use Xcode 26
+        run: |
+          set -euo pipefail
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
+          echo "$XCODE"
 
       - name: Start booting an iPhone simulator
         run: |
@@ -65,6 +76,7 @@ jobs:
               SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG build | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
             test -d "$2/Build/Products/Release-iphonesimulator/MusicPracticeApp.app"
           }
+          build "$PWD/../before" "$RUNNER_TEMP/before"
           build "$PWD" "$RUNNER_TEMP/after"
 
       - name: Measure
@@ -73,14 +85,16 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl ui "$UDID" appearance dark
           sleep 60   # let the freshly booted simulator settle
-          export PROFILE=1 ONLY="Playing with sheet music|Playing a lesson"
-          for label in after; do
-            python3 measure/measure_cpu.py "$UDID" "$label" "$RUNNER_TEMP/$label/Build/Products/Release-iphonesimulator/MusicPracticeApp.app"
-          done
+          MAIN="Open on Library, nothing playing|Song open on Practice, paused|Playing on Practice|Playing with sheet music|Playing a lesson"
+          measure() { python3 measure/measure_cpu.py "$UDID" "$1" "$RUNNER_TEMP/$1/Build/Products/Release-iphonesimulator/MusicPracticeApp.app"; }
+          PROFILE=1 ONLY="$MAIN|Sheet music, stepping cursor|Lesson, stepping cursor" measure after
+          ONLY="$MAIN" measure before
           python3 - <<'PY'
           import json
-          after = json.load(open("cpu-after.json"))
-          print(f"{'':34}{'app + score':>12}{'app':>8}{'drawing':>10}")
-          for name, r in after.items():
-              print(f"{name:34}{r['app + score']:>11.1f}%{r['app']:>7.1f}%{r['drawing']:>9.1f}%")
+          before, after = (json.load(open(f"cpu-{x}.json")) for x in ("before", "after"))
+          print(f"{'':34}{'app + score':>22}{'app':>20}{'drawing':>20}")
+          for name, now in after.items():
+              was = before.get(name)
+              cell = lambda key: f"{was[key]:.1f} -> {now[key]:.1f}" if was else f"{now[key]:.1f}"
+              print(f"{name:34}{cell('app + score'):>22}{cell('app'):>20}{cell('drawing'):>20}")
           PY
