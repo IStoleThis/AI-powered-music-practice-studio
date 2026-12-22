@@ -32,6 +32,8 @@ lesson adds:
 - **A click with a one-bar count-in**, and a choice between *Play along* (hear the part) and
   *On your own* (only the click).
 - **Done**: playing to the end, or tapping Done, asks whether you played it all the way through.
+  **Keep practicing** repeats the lesson without asking again, and nothing asks while anything repeats.
+  The question at the end can be turned off in the score settings.
 
 Stars come from the speed: one at any speed, two from 0.75×, three at full speed. Stars earn points
 (10 each), and finishing a level earns a 25-point bonus. It's on the honour system: the app doesn't

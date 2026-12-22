@@ -91,6 +91,8 @@ jobs:
             done
             sleep 1
             xcrun simctl io "$UDID" screenshot --type=png "shots/$name.png" >/dev/null
+            # The picture is always upright; TURN rotates it for the screens on their side.
+            [ -z "${TURN:-}" ] || sips -r "$TURN" "shots/$name.png" >/dev/null
           }
           shoot 01-library -screenshotTab library
           shoot 02-practice -screenshotTab practice
@@ -116,6 +118,10 @@ jobs:
           shoot 25-lesson -screenshotTab learn -screenshotLesson YES -sheetMusicLayout tab
           shoot 26-lesson-fingers -screenshotTab learn -screenshotLessonFingers YES -sheetMusicLayout tab
           shoot 27-lesson-done -screenshotTab learn -screenshotLessonDone YES -sheetMusicLayout tab
+          shoot 28-lesson-choosing-bars -screenshotTab learn -screenshotLesson YES -screenshotChooseBars YES -sheetMusicLayout tab
+          TURN=270 shoot 29-lesson-sideways -screenshotTab learn -screenshotLesson YES -screenshotLandscape YES -sheetMusicLayout tab
+          TURN=270 shoot 30-sheet-music-sideways -screenshotTab practice -screenshotSheet YES -screenshotSheetPlay YES -screenshotLandscape YES -sheetMusicLayout both
+          TURN=270 shoot 31-practice-sideways -screenshotTab practice -screenshotLandscape YES
           ls -la "$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)/Documents/Songs/Lessons" || echo "warning: no lesson audio was written"
           # Runs the real note detection (Basic Pitch through ONNX Runtime) on the demo guitar track.
           WAIT=360 shoot 17-sheet-music-detected -screenshotTab practice -screenshotScroll sheetmusic -screenshotDetect YES
