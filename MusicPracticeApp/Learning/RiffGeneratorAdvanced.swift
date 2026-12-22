@@ -4,6 +4,15 @@ import Foundation
 /// legato runs, bends, odd time, taps, sweeps, polyrhythms and so on up to all of it at once.
 extension RiffGenerator {
     static func writeAdvancedPlan(level: Int, style: RiffStyle, random: inout SeededRandom) -> Plan {
+        var plan = basicPlan(level: level, style: style, random: &random)
+        if style == .math, let shortened = everySecondBarShortened(plan.tab) {
+            plan.tab = shortened
+            plan.hint += " Every second bar is cut short."
+        }
+        return plan
+    }
+
+    private static func basicPlan(level: Int, style: RiffStyle, random: inout SeededRandom) -> Plan {
         switch level {
         case 11: return legato(style, random: &random)
         case 12: return bends(style, random: &random)
@@ -24,6 +33,42 @@ extension RiffGenerator {
     }
 
     // MARK: - Helpers
+
+    /// Takes the end off every second bar (but not the last): half a beat where the notes allow it,
+    /// otherwise a whole one. 4/4 and 7/8 take turns then. Nil when the tab has odd time already.
+    static func everySecondBarShortened(_ tab: String) -> String? {
+        guard let piece = try? TabScript.parse(tab), piece.meters.allSatisfy({ $0.unit == 4 }) else { return nil }
+        let bars = tab.components(separatedBy: " | ")
+        guard bars.count == piece.barCount, bars.count > 2 else { return nil }
+        var result: [String] = []
+        for (index, bar) in bars.enumerated() {
+            // Every bar says its own time signature from here on.
+            let tokens = TabScript.tokenize(bar).filter { $0.hasPrefix("@") || TabScript.length(of: $0) != nil }
+            let count = piece.bars[index].meter.count
+            var written = "\(count)/4 " + tokens.joined(separator: " ")
+            if index % 2 == 1, index < bars.count - 1 {
+                for cut in [0.5, 1, 2] where cut < Double(count) {
+                    var kept = tokens, removed = 0.0
+                    while removed < cut - 0.001, let last = kept.popLast() { removed += TabScript.length(of: last) ?? 0 }
+                    if abs(removed - cut) < 0.001 {
+                        let meter = cut == 0.5 ? "\(2 * count - 1)/8" : "\(count - Int(cut))/4"
+                        written = meter + " " + kept.joined(separator: " ")
+                        break
+                    }
+                }
+            }
+            result.append(written)
+        }
+        return result.joined(separator: " | ")
+    }
+
+    /// Chords that follow each other well, starting from one of `starts`.
+    private static func progression(_ count: Int, starts: [String], moves: [String: [String]],
+                                    random: inout SeededRandom) -> [String] {
+        var chords = [random.pick(starts)]
+        while chords.count < count { chords.append(random.pick(moves[chords.last!]!)) }
+        return chords
+    }
 
     private static func tempo(_ range: ClosedRange<Int>, _ random: inout SeededRandom) -> Int {
         range.lowerBound + 2 * random.int(0...((range.upperBound - range.lowerBound) / 2))
@@ -247,6 +292,11 @@ extension RiffGenerator {
         "Am": (5, 8, 12), "C": (3, 8, 12), "Dm": (5, 10, 13), "Em": (3, 7, 12), "F": (5, 8, 13), "G": (7, 10, 15), "A": (8, 12, 17),
     ]
 
+    private static let tapMoves = [
+        "Am": ["F", "G", "C", "Dm", "Em"], "C": ["G", "Am", "Dm", "Em"], "Dm": ["Am", "F", "G"], "Em": ["F", "Am", "C"],
+        "F": ["G", "Am", "Dm"], "G": ["Am", "A", "F", "Em"], "A": ["G", "F", "Am"],
+    ]
+
     private static func tappedBeat(_ name: String, order: Int) -> String {
         let shape = tapShapes[name]!
         let low = "h1:\(shape.low)/1e3", high = "h1:\(shape.high)/4e3", tap = "t1:\(shape.tap)e3"
@@ -254,7 +304,7 @@ extension RiffGenerator {
     }
 
     private static func tapping(random: inout SeededRandom) -> Plan {
-        let chords = random.pick([["Am", "F", "G", "Am"], ["Am", "C", "Dm", "Am"], ["Am", "Em", "F", "G"], ["Dm", "Am", "G", "F"], ["Am", "G", "F", "Em"], ["F", "G", "A", "Am"]])
+        let chords = progression(4, starts: ["Am", "Am", "Dm", "F", "Em"], moves: tapMoves, random: &random)
         let order = random.int(0...1)
         let half = random.chance(0.4)
         var list = chords.enumerated().map { index, name -> String in
@@ -309,13 +359,13 @@ extension RiffGenerator {
         return "d3:\(shape[0])\(length) d2:\(shape[1])\(length) d1:\(shape[2])\(length) h1:\(shape[3])\(length) h1:\(shape[2])\(length) u2:\(shape[1])\(length)"
     }
 
-    private static let minorProgressions = [
-        ["Am", "F", "G", "C", "Am", "F", "E"], ["Am", "Dm", "E", "Am", "F", "Dm", "E"], ["Am", "Em", "F", "C", "Dm", "Am", "E"],
-        ["Dm", "Am", "E", "Am", "Dm", "F", "E"], ["Am", "G", "F", "E", "Am", "G", "E"], ["F", "G", "Am", "Em", "F", "G", "E"],
+    private static let sweepMoves = [
+        "Am": ["F", "Dm", "G", "Em"], "F": ["G", "Am", "Dm", "E"], "G": ["Am", "C", "Em", "F"], "C": ["G", "Em", "Dm"],
+        "Dm": ["E", "Am", "F", "G"], "Em": ["F", "Am", "C", "G"], "E": ["Am", "F"],
     ]
 
     private static func sweeps(random: inout SeededRandom) -> Plan {
-        let chords = random.pick(minorProgressions)
+        let chords = progression(6, starts: ["Am", "Am", "Dm", "F"], moves: sweepMoves, random: &random) + ["E"]
         let list = chords.map { sweep($0, length: "s6") + " " + sweep($0, length: "s6") }
         return Plan(tab: "2/4 " + bars(list + ["v1:5/1h"]), tempo: tempo(56...72, &random), key: .aMinor, kind: .riff,
                     hint: "One down-stroke through three strings, hammer, pull, one up-stroke. Never let two notes ring together.",
@@ -450,11 +500,14 @@ extension RiffGenerator {
     /// A left hand of root and octave (or fifth), and three notes for the right hand to tap.
     private static let twoHandShapes: [String: [String]] = [
         "Em": ["5:7", "4:9", "3:12", "2:12", "1:12"], "C": ["5:3", "4:5", "3:12", "2:13", "1:12"], "G": ["6:3", "5:5", "3:12", "2:12", "1:10"],
-        "D": ["5:5", "4:7", "3:11", "2:10", "1:10"], "Am": ["6:5", "5:7", "3:14", "2:13", "1:12"], "F": ["5:8", "4:10", "3:14", "2:13", "1:13"],
+        "D": ["5:5", "4:7", "3:11", "2:10", "1:10"], "Am": ["6:5", "5:7", "3:14", "2:13", "1:12"],
+    ]
+    private static let twoHandMoves = [
+        "Em": ["C", "G", "D", "Am"], "C": ["G", "D", "Em", "Am"], "G": ["D", "Em", "C"], "D": ["Em", "G", "C"], "Am": ["Em", "C", "D"],
     ]
 
     private static func twoHands(random: inout SeededRandom) -> Plan {
-        let chords = random.pick([["Em", "C", "G", "D"], ["Am", "F", "C", "G"], ["Em", "D", "C", "D"], ["C", "D", "Em", "Em"], ["Am", "C", "G", "D"], ["Em", "Am", "C", "D"]])
+        let chords = progression(4, starts: ["Em", "Em", "Am", "C"], moves: twoHandMoves, random: &random)
         // Bass on the first, fourth and seventh sixteenth; taps in between.
         let taps = random.pick([[2, 3, 4, 3, 2], [4, 3, 2, 3, 4], [2, 4, 3, 2, 4], [3, 2, 4, 2, 3]])
         let list = chords.map { name -> String in
