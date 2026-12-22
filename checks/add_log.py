@@ -38,6 +38,18 @@ with open(f"{root}/MusicPracticeApp/App/DemoContent.swift", "a") as f:
     }
 }
 """)
+# For the film: the app plays and pauses by itself, a while after the score is there.
+edit("MusicPracticeApp/Score/SheetMusicView.swift", """                            withAnimation(.easeOut(duration: 0.2)) { isRendered = true }
+""", """                            if !isRendered, DemoContent.flag("checkFilm") {
+                                for (second, plays) in [(4.0, true), (9.0, false), (13.0, true), (18.0, false)] {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + second) {
+                                        if plays { library.play() } else { library.pause() }
+                                    }
+                                }
+                            }
+                            withAnimation(.easeOut(duration: 0.2)) { isRendered = true }
+""")
+edit("MusicPracticeApp/ScoreWeb/score.js", "{ duration: 380,", "{ duration: window.__zoomTime || 380,")
 # What the score page shows, frame by frame, as the page itself sees it.
 edit("MusicPracticeApp/Score/ScoreWebView.swift", """                pageReady = true
                 apply()
@@ -50,6 +62,7 @@ edit("MusicPracticeApp/Score/ScoreWebView.swift", """        private func evalua
         private func watchPage() {
             guard UserDefaults.standard.string(forKey: "checkLog") != nil else { return }
             evaluate(Self.markScript)
+            if UserDefaults.standard.bool(forKey: "checkSlow") { evaluate("window.__zoomTime = 2400") }
             if !UserDefaults.standard.bool(forKey: "checkNoFrames") { evaluate(Self.watchScript) }
             watcher = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
