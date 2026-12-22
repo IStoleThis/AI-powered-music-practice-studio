@@ -322,11 +322,12 @@ extension RiffGenerator {
                     position: 5)
     }
 
-    /// Sixteen sixteenths split into odd groups, each starting with a chord.
-    private static func accents(_ groups: [Int], random: inout SeededRandom) -> String {
+    /// Sixteenths split into odd groups, each starting with a chord (or first with the open string,
+    /// which gives the hand time to get there).
+    private static func accents(_ groups: [Int], opening: String = "a{E5}s", random: inout SeededRandom) -> String {
         var tokens: [String] = []
         for (index, group) in groups.enumerated() {
-            tokens.append(index == 0 ? "a{E5}s" : random.pick(["a{G5}s", "a{A5}s", "a{E5}s", "a{D5}s", "a{C5}s"]))
+            tokens.append(index == 0 ? opening : random.pick(["a{G5}s", "a{A5}s", "a{E5}s", "a{D5}s", "a{C5}s"]))
             tokens += Array(repeating: "m6:0s", count: group - 1)
         }
         return tokens.joined(separator: " ")
@@ -375,7 +376,7 @@ extension RiffGenerator {
         let tapped = taps.flatMap { [$0, $0] }.map { tappedBeat($0, order: 0) }.joined(separator: " ")
         let chords = random.pick([["Em", "C"], ["Am", "Em"], ["C", "G"], ["G", "Em"]])
         let swept = chords.map { sweep($0, length: "s6") + " " + sweep($0, length: "s6") }
-        let tab = "4/4 \(first) | \(tapped) | 2/4 \(swept[0]) | \(swept[1]) | 4/4 \(accents([3, 5], random: &random)) a{E5}h"
+        let tab = "4/4 \(first) | \(tapped) | 2/4 \(swept[0]) | \(swept[1]) | 4/4 \(accents([3, 5], opening: "a6:0s", random: &random)) a{E5}h"
         return Plan(tab: tab, tempo: tempo(64...80, &random), key: .eMinor, kind: .riff,
                     hint: "Accents, taps and sweeps, one bar of each. Practice the jumps between them.")
     }
