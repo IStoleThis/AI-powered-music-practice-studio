@@ -1,5 +1,5 @@
 import XCTest
-@testable import Transcription
+@testable import MusicPracticeCore
 
 /// Tests for the guitar transcription code. They use synthetic data only: the note model
 /// itself runs in the app through ONNX Runtime and is checked against Spotify's Python

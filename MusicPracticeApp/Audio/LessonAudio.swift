@@ -7,36 +7,13 @@ import Foundation
 enum LessonAudio {
     static let sampleRate = 44_100.0
 
-    /// When everything happens, in seconds.
-    struct Timeline {
-        let piece: TabPiece
-        let secondsPerBeat: Double
-        let repeats: Int
-
-        init(lesson: Lesson, piece: TabPiece) {
-            self.piece = piece
-            secondsPerBeat = 60 / Double(max(lesson.tempo, 20))
-            repeats = max(lesson.repeats, 1)
-        }
-
-        /// One bar of clicks before the music.
-        var countInBeats: Int { piece.beatsPerBar }
-        var musicBeats: Double { piece.totalBeats * Double(repeats) }
-        /// Music plus two quiet beats to let the last note ring.
-        var duration: Double { (Double(countInBeats) + musicBeats + 2) * secondsPerBeat }
-
-        func time(ofBeat beat: Double, pass: Int) -> Double {
-            (Double(countInBeats) + Double(pass) * piece.totalBeats + beat) * secondsPerBeat
-        }
-    }
-
     // MARK: - Notes
 
-    /// The lesson's notes as a transcription, so the score, the fretboard and the tab playback
-    /// work exactly as they do for songs.
+    /// The lesson's notes as a transcription, so the practice screen treats it like a song. The score
+    /// itself is written from the tab (`LessonScore`).
     static func transcription(for lesson: Lesson, sourceFileName: String) throws -> GuitarTranscription {
         let piece = try lesson.piece()
-        let timeline = Timeline(lesson: lesson, piece: piece)
+        let timeline = LessonTimeline(lesson: lesson, piece: piece)
         var notes: [DetectedNote] = []
         for pass in 0..<timeline.repeats {
             for event in piece.events where !event.isRest {
@@ -48,12 +25,12 @@ enum LessonAudio {
                 }
             }
         }
-        let beatCount = Int((Double(timeline.countInBeats) + timeline.musicBeats).rounded(.up)) + 2
+        let beatCount = Int((timeline.countInBeats + timeline.musicBeats).rounded(.up)) + 2
         let beats = (0...beatCount).map { Double($0) * timeline.secondsPerBeat }
         return GuitarTranscription(
             sourceFileName: sourceFileName, notes: notes, beats: beats,
             detectedKey: MusicalKey(tonic: lesson.key.tonic, mode: lesson.key.isMinor ? .minor : .major),
-            keyConfidence: 1, detectedBeatsPerBar: piece.beatsPerBar, detectedBarOffset: 0
+            keyConfidence: 1, detectedBeatsPerBar: lesson.beatsPerBar, detectedBarOffset: 0
         )
     }
 
@@ -62,9 +39,9 @@ enum LessonAudio {
     /// Writes the guitar part, the click and the two mixed as 44.1 kHz WAV files.
     static func render(_ lesson: Lesson, guitarURL: URL, clickURL: URL, mixURL: URL) throws {
         let piece = try lesson.piece()
-        let timeline = Timeline(lesson: lesson, piece: piece)
+        let timeline = LessonTimeline(lesson: lesson, piece: piece)
         let frames = Int(timeline.duration * sampleRate)
-        var guitar = renderGuitar(lesson, piece: piece, timeline: timeline, frames: frames)
+        var guitar = renderGuitar(lesson, timeline: timeline, frames: frames)
         let click = renderClick(timeline: timeline, frames: frames)
 
         // Keep the guitar's peaks comfortably below full scale.
@@ -82,59 +59,11 @@ enum LessonAudio {
         try write(mix, to: mixURL)
     }
 
-    private struct Pluck {
-        var time: Double
-        var release: Double
-        var midi: Int
-        var string: Int
-        var velocity: Float
-    }
-
-    private static func renderGuitar(_ lesson: Lesson, piece: TabPiece, timeline: Timeline, frames: Int) -> [Float] {
-        var plucks: [Pluck] = []
-        let events = piece.events
-        for pass in 0..<timeline.repeats {
-            for (index, event) in events.enumerated() where !event.isRest {
-                let start = timeline.time(ofBeat: event.beat, pass: pass)
-                let onBarStart = event.beat.truncatingRemainder(dividingBy: Double(piece.beatsPerBar)) < 0.001
-                var end = start + event.length * timeline.secondsPerBeat * 0.96
-                switch event.kind {
-                case .picked:
-                    let velocity: Float = onBarStart ? 0.82 : 0.74
-                    for (order, note) in event.notes.enumerated() {
-                        plucks.append(Pluck(time: start + Double(order) * 0.004, release: end, midi: note.midi,
-                                            string: 6 - note.string, velocity: velocity))
-                    }
-                case .strumDown, .strumUp:
-                    // A strummed chord rings until the next thing played, through skipped strums.
-                    if let next = events[(index + 1)...].first(where: { !$0.isRest }) {
-                        end = timeline.time(ofBeat: next.beat, pass: pass) + 0.01
-                    } else {
-                        end = timeline.time(ofBeat: piece.totalBeats, pass: pass)
-                    }
-                    end = min(end, start + 4 * timeline.secondsPerBeat)
-                    let down = event.kind == .strumDown
-                    let strings = down ? event.notes.sorted { $0.string > $1.string } : event.notes.sorted { $0.string < $1.string }
-                    let base: Float = down ? (onBarStart ? 0.7 : 0.62) : 0.48
-                    for (order, note) in strings.enumerated() {
-                        plucks.append(Pluck(time: start + Double(order) * (down ? 0.011 : 0.008), release: end,
-                                            midi: note.midi, string: 6 - note.string,
-                                            velocity: max(0.3, base - Float(order) * 0.02)))
-                    }
-                }
-            }
-        }
-        plucks.sort { $0.time < $1.time }
-
-        // Commands go in a bar at a time, so the synth's queue never fills up.
+    private static func renderGuitar(_ lesson: Lesson, timeline: LessonTimeline, frames: Int) -> [Float] {
+        // Commands go in half a second at a time, so the synth's queue never fills up.
         let synth = GuitarSynth(sampleRate: sampleRate, seed: DailyChallenge.stableHash(lesson.id))
         var output = [Float](repeating: 0, count: frames)
-        var commands: [(time: Double, command: GuitarSynth.Command)] = []
-        for (id, pluck) in plucks.enumerated() {
-            commands.append((pluck.time, .pluck(id: id + 1, midi: pluck.midi, string: pluck.string, velocity: pluck.velocity)))
-            commands.append((pluck.release, .release(id: id + 1)))
-        }
-        commands.sort { $0.time < $1.time }
+        let commands = LessonPerformance.steps(for: timeline)
         var next = 0
         let block = Int(sampleRate * 0.5)
         var position = 0
@@ -156,15 +85,17 @@ enum LessonAudio {
     }
 
     /// A woodblock-like tick on every beat, higher on the first beat of each bar.
-    private static func renderClick(timeline: Timeline, frames: Int) -> [Float] {
+    private static func renderClick(timeline: LessonTimeline, frames: Int) -> [Float] {
         var output = [Float](repeating: 0, count: frames)
-        let beats = timeline.countInBeats + Int(timeline.musicBeats.rounded(.up))
         let length = Int(0.035 * sampleRate)
-        for beat in 0..<beats {
-            let start = Int(Double(beat) * timeline.secondsPerBeat * sampleRate)
-            let accent = beat % timeline.piece.beatsPerBar == 0
-            let frequency = accent ? 1_760.0 : 1_175.0
-            let level: Float = accent ? 0.42 : 0.3
+        for click in timeline.clicks {
+            let start = Int(click.time * sampleRate)
+            let frequency: Double, level: Float
+            switch click.weight {
+            case .bar: (frequency, level) = (1_760, 0.42)
+            case .beat: (frequency, level) = (1_175, 0.3)
+            case .light: (frequency, level) = (990, 0.13)
+            }
             for offset in 0..<length where start + offset < frames {
                 let t = Double(offset) / sampleRate
                 let envelope = Float(exp(-t * 140))

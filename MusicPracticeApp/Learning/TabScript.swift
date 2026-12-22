@@ -1,82 +1,24 @@
 import Foundation
 
-/// A note on the neck, numbered the way guitarists say it: string 1 is the thin high E,
-/// string 6 the thick low E.
-struct FrettedNote: Equatable, Hashable, Sendable {
-    var string: Int
-    var fret: Int
-    /// 1 index, 2 middle, 3 ring, 4 little finger; nil for an open string.
-    var finger: Int?
-
-    var midi: Int { TabScript.tuning[6 - string] + fret }
-}
-
-/// One moment in a lesson: a note, a chord, a strum or a rest.
-struct TabEvent: Equatable, Sendable {
-    enum Kind: String, Sendable {
-        /// Picked: single notes, or a few notes plucked together.
-        case picked
-        /// All the chord's strings strummed from the thickest down.
-        case strumDown
-        /// The higher strings strummed from the thinnest up.
-        case strumUp
-    }
-
-    /// Start, in beats from the beginning of the piece.
-    var beat: Double
-    /// Length in beats.
-    var length: Double
-    /// Empty for a rest.
-    var notes: [FrettedNote]
-    var kind: Kind
-    /// For strums, the chord's name ("Em").
-    var chord: String?
-
-    var isRest: Bool { notes.isEmpty }
-}
-
-/// A short piece written in `TabScript`, laid out in bars.
-struct TabPiece: Equatable, Sendable {
-    var beatsPerBar: Int
-    var events: [TabEvent]
-    var barCount: Int
-
-    var totalBeats: Double { Double(barCount * beatsPerBar) }
-
-    /// Every position played, in order of first appearance.
-    var positions: [FrettedNote] {
-        var seen = Set<FrettedNote>()
-        var result: [FrettedNote] = []
-        for event in events {
-            for note in event.notes where seen.insert(note).inserted { result.append(note) }
-        }
-        return result
-    }
-
-    /// The chords strummed, in order of first appearance.
-    var chordNames: [String] {
-        var result: [String] = []
-        for event in events {
-            if let chord = event.chord, !result.contains(chord) { result.append(chord) }
-        }
-        return result
-    }
-}
-
 /// A small text notation for writing guitar lessons, one token per note:
 ///
-/// - `6:3` string 6, fret 3 (strings 1 = high E ... 6 = low E), for the default length;
-/// - a length letter after any token: `w` whole (4 beats), `h` half, `q` quarter, `e` eighth,
-///   `s` sixteenth, and a dot for one and a half times as long: `6:3h.`;
+/// - `6:3` string 6, fret 3 (strings 1 = high E ... 6 = low E); `6:3/2` also names the finger;
+/// - a length letter after any token: `w` whole (4 beats), `h` half, `q` quarter (the default),
+///   `e` eighth, `s` sixteenth, `x` thirty-second; then a number for tuplets (`e3` is one note of an
+///   eighth-note triplet, `s5` of a quintuplet) and a dot for one and a half times as long: `6:3h.`;
 /// - `[6:0 5:2]` notes picked together;
 /// - `{Em}` the chord strummed down, `{Em^}` the higher strings strummed up;
 /// - `-` a rest; `|` a bar line (every bar must add up to the time signature);
+/// - `7/8` at the start of a bar changes the time signature, `7/8=3+2+2` also how it is felt;
 /// - `@5` moves the hand so the index finger plays fret 5 (one finger per fret from there).
 ///
-/// Fingers follow the hand position; chords use their usual fingering (`ChordShapes`).
+/// Letters in front of a note say how it is played: `h` hammer-on or pull-off, `s` slide, `t` tap,
+/// `k` hammer-on from nowhere, `b` full bend, `j` half bend, `r` bend and release, `v` vibrato, `m` palm mute, `x` dead note,
+/// `n` natural harmonic, `a` accent, `l` let ring, `d` and `u` down- and up-stroke, and `o` for a
+/// note that rings on from the one before. In front of `[` or `{` they count for every note.
+///
+/// Fingers follow the hand position; chords use their usual fingering (`ChordLibrary`).
 enum TabScript {
-    /// Standard tuning, string 6 (low E) to string 1 (high E), as MIDI notes.
-    static let tuning = [40, 45, 50, 55, 59, 64]
     static let highestFret = 22
 
     struct ParseError: Error, Equatable, CustomStringConvertible {
@@ -84,20 +26,30 @@ enum TabScript {
         var description: String { message }
     }
 
-    /// Reads `text` into bars of events. `defaultLength` is in beats.
-    static func parse(_ text: String, beatsPerBar: Int = 4, defaultLength: Double = 1,
-                      position: Int = 1) throws -> TabPiece {
-        guard (2...7).contains(beatsPerBar) else { throw ParseError(message: "\(beatsPerBar) beats per bar") }
+    /// Reads `text` into bars of events. The music starts in `beatsPerBar`/4 time, with the index
+    /// finger at `position`.
+    static func parse(_ text: String, beatsPerBar: Int = 4, position: Int = 1,
+                      tuning: Tuning = .standard) throws -> TabPiece {
+        guard var meter = Meter(count: beatsPerBar, unit: 4) else {
+            throw ParseError(message: "\(beatsPerBar) beats per bar")
+        }
         var events: [TabEvent] = []
+        var bars: [TabPiece.Bar] = []
         var beat = 0.0
-        var barStart = 0.0
-        var bars = 0
         var hand = position
+
+        func closeBar() throws {
+            let start = bars.last?.end ?? 0
+            guard abs(beat - start - meter.beats) < 1e-6 else {
+                throw ParseError(message: "Bar \(bars.count + 1) has \(beat - start) beats, not \(meter.beats) (\(meter.name))")
+            }
+            bars.append(TabPiece.Bar(start: start, meter: meter))
+            beat = start + meter.beats   // tuplets leave a rounding error
+        }
+
         for token in tokenize(text) {
             if token == "|" {
-                try closeBar(start: barStart, end: beat, beatsPerBar: beatsPerBar, number: bars + 1)
-                bars += 1
-                barStart = beat
+                try closeBar()
                 continue
             }
             if token.hasPrefix("@") {
@@ -107,40 +59,22 @@ enum TabScript {
                 hand = fret
                 continue
             }
-            let (body, length) = try splitLength(token, defaultLength: defaultLength)
-            let event: TabEvent
-            if body == "-" {
-                event = TabEvent(beat: beat, length: length, notes: [], kind: .picked, chord: nil)
-            } else if body.hasPrefix("{") && body.hasSuffix("}") {
-                var name = String(body.dropFirst().dropLast())
-                let up = name.hasSuffix("^")
-                if up { name.removeLast() }
-                guard let shape = ChordShapes.shape(named: name) else {
-                    throw ParseError(message: "Unknown chord \(name) in \(token)")
+            if token.contains("/"), !token.contains(":") {
+                guard abs(beat - (bars.last?.end ?? 0)) < 1e-6 else {
+                    throw ParseError(message: "\(token) in the middle of bar \(bars.count + 1)")
                 }
-                let notes = up ? Array(shape.filter { $0.string <= 4 }) : shape
-                event = TabEvent(beat: beat, length: length, notes: notes, kind: up ? .strumUp : .strumDown, chord: name)
-            } else if body.hasPrefix("[") && body.hasSuffix("]") {
-                let inner = body.dropFirst().dropLast().split(separator: " ").map(String.init)
-                let notes = try inner.map { try note(from: $0, hand: hand) }
-                guard !notes.isEmpty, Set(notes.map(\.string)).count == notes.count else {
-                    throw ParseError(message: "A chord needs different strings: \(token)")
-                }
-                event = TabEvent(beat: beat, length: length, notes: notes.sorted { $0.string > $1.string },
-                                 kind: .picked, chord: nil)
-            } else {
-                event = TabEvent(beat: beat, length: length, notes: [try note(from: body, hand: hand)],
-                                 kind: .picked, chord: nil)
+                meter = try readMeter(token)
+                continue
             }
+            var event = try read(Word(token), hand: hand, tuning: tuning)
+            event.beat = beat
+            event.bar = bars.count
             events.append(event)
-            beat += length
+            beat += event.length
         }
-        if beat > barStart + 1e-9 {
-            try closeBar(start: barStart, end: beat, beatsPerBar: beatsPerBar, number: bars + 1)
-            bars += 1
-        }
-        guard bars > 0 else { throw ParseError(message: "Nothing to play") }
-        return TabPiece(beatsPerBar: beatsPerBar, events: events, barCount: bars)
+        if beat > (bars.last?.end ?? 0) + 1e-6 { try closeBar() }
+        guard !bars.isEmpty else { throw ParseError(message: "Nothing to play") }
+        return TabPiece(bars: bars, events: events, tuning: tuning)
     }
 
     /// The usual finger for a fret with the index finger at `hand`: one finger per fret.
@@ -149,13 +83,17 @@ enum TabScript {
         return min(max(fret - hand + 1, 1), 4)
     }
 
-    // MARK: - Pieces
+    // MARK: - Tokens
 
     /// Splits on spaces, keeping `[...]` together.
     private static func tokenize(_ text: String) -> [String] {
         var tokens: [String] = []
         var current = ""
         var inChord = false
+        func finish() {
+            if !current.isEmpty { tokens.append(current) }
+            current = ""
+        }
         for character in text {
             switch character {
             case "[":
@@ -165,103 +103,156 @@ enum TabScript {
                 inChord = false
                 current.append(character)
             case " ", "\n", "\t":
-                if inChord {
-                    if !current.hasSuffix(" ") && !current.hasSuffix("[") { current.append(" ") }
-                } else if !current.isEmpty {
-                    tokens.append(current)
-                    current = ""
-                }
-            case "|":
-                if inChord {
-                    current.append(character)
-                } else {
-                    if !current.isEmpty { tokens.append(current) }
-                    tokens.append("|")
-                    current = ""
-                }
+                if inChord { current.append(" ") } else { finish() }
+            case "|" where !inChord:
+                finish()
+                tokens.append("|")
             default:
                 current.append(character)
             }
         }
-        if !current.isEmpty { tokens.append(current) }
-        return tokens.map { $0.replacingOccurrences(of: " ]", with: "]") }
+        finish()
+        return tokens
     }
 
-    /// "6:3h." → ("6:3", 3 beats).
-    private static func splitLength(_ token: String, defaultLength: Double) throws -> (String, Double) {
-        var body = token
-        var dotted = false
-        if body.hasSuffix(".") {
-            dotted = true
-            body.removeLast()
+    /// A token taken apart: `ta1:12e3` is the marks "ta", the core "1:12" and an eighth triplet.
+    private struct Word {
+        let token: String
+        let marks: Substring
+        let core: Substring
+        let value: TabEvent.Value
+
+        private static let durations: [Character: Int] = ["w": 1, "h": 2, "q": 4, "e": 8, "s": 16, "x": 32]
+
+        init(_ token: String) throws {
+            self.token = token
+            let bad = ParseError(message: "Bad token \(token)")
+            marks = token.prefix { $0.isLetter }
+            let rest = token[marks.endIndex...]
+            // The note, chord or rest ends where its length begins.
+            var end = rest.startIndex
+            switch rest.first {
+            case "[", "{":
+                guard let close = rest.firstIndex(of: rest.first == "[" ? "]" : "}") else { throw bad }
+                end = rest.index(after: close)
+            case "-":
+                end = rest.index(after: rest.startIndex)
+            default:
+                end = rest.firstIndex { !$0.isNumber && $0 != ":" && $0 != "/" } ?? rest.endIndex
+            }
+            core = rest[..<end]
+            var length = rest[end...]
+            let isDotted = length.last == "."
+            if isDotted { length.removeLast() }
+            var duration = 4
+            if let letter = length.popFirst() {
+                guard let written = Self.durations[letter] else { throw bad }
+                duration = written
+            }
+            var tuplet: Int?
+            if !length.isEmpty {
+                guard let number = Int(length), TabEvent.Value.tuplets[number] != nil else { throw bad }
+                tuplet = number
+            }
+            guard !core.isEmpty else { throw bad }
+            value = TabEvent.Value(duration: duration, dots: isDotted ? 1 : 0, tuplet: tuplet)
         }
-        let lengths: [Character: Double] = ["w": 4, "h": 2, "q": 1, "e": 0.5, "s": 0.25]
-        var length = defaultLength
-        if let last = body.last, let value = lengths[last] {
-            // A length letter only counts after a complete note, chord or rest ("6:3e", "]h", "}q", "-e").
-            let rest = body.dropLast()
-            if rest == "-" || rest.hasSuffix("]") || rest.hasSuffix("}") || (rest.last?.isNumber ?? false) {
-                length = value
-                body = String(rest)
+    }
+
+    /// The letters in front of a note.
+    private struct Marks {
+        var techniques = Set<Technique>()
+        var isTied = false
+        var pick: TabEvent.PickStroke?
+
+        private static let letters: [Character: Technique] = [
+            "h": .legato, "s": .slide, "t": .tap, "k": .hammer, "b": .bend, "j": .halfBend, "r": .bendRelease, "v": .vibrato,
+            "m": .palmMute, "x": .dead, "n": .harmonic, "a": .accent, "l": .letRing,
+        ]
+
+        init(_ text: Substring, in token: String) throws {
+            for letter in text {
+                switch letter {
+                case "o": isTied = true
+                case "d": pick = .down
+                case "u": pick = .up
+                default:
+                    guard let technique = Self.letters[letter] else {
+                        throw ParseError(message: "Unknown mark \(letter) in \(token)")
+                    }
+                    techniques.insert(technique)
+                }
             }
         }
-        if dotted { length *= 1.5 }
-        guard length > 0, !body.isEmpty else { throw ParseError(message: "Bad token \(token)") }
-        return (body, length)
     }
 
-    private static func note(from text: String, hand: Int) throws -> FrettedNote {
-        let parts = text.split(separator: ":")
-        guard parts.count == 2, let string = Int(parts[0]), let fret = Int(parts[1]),
-              (1...6).contains(string), (0...highestFret).contains(fret) else {
-            throw ParseError(message: "Bad note \(text)")
+    private static func read(_ word: Word, hand: Int, tuning: Tuning) throws -> TabEvent {
+        let marks = try Marks(word.marks, in: word.token)
+        var event = TabEvent(beat: 0, value: word.value, bar: 0, notes: [], kind: .picked, chord: nil, pick: marks.pick)
+        if word.core == "-" { return event }
+        if word.core.hasPrefix("{") {
+            var name = String(word.core.dropFirst().dropLast())
+            let isUp = name.hasSuffix("^")
+            if isUp { name.removeLast() }
+            guard let chord = ChordLibrary.chord(named: name) else {
+                throw ParseError(message: "Unknown chord \(name) in \(word.token)")
+            }
+            event.notes = chord.notes.filter { !isUp || $0.string <= 4 }.map { note in
+                FrettedNote(string: note.string, fret: note.fret, finger: note.finger, techniques: marks.techniques,
+                            isTied: marks.isTied, tuning: tuning)
+            }
+            event.kind = isUp ? .strumUp : .strumDown
+            event.chord = name
+            return event
         }
-        return FrettedNote(string: string, fret: fret, finger: finger(forFret: fret, hand: hand))
+        if word.core.hasPrefix("[") {
+            let inner = word.core.dropFirst().dropLast().split(separator: " ")
+            let notes = try inner.map { text -> FrettedNote in
+                let own = text.prefix { $0.isLetter }
+                return try note(text[own.endIndex...], marks: Marks(word.marks + own, in: word.token), hand: hand, tuning: tuning)
+            }
+            guard !notes.isEmpty, Set(notes.map(\.string)).count == notes.count else {
+                throw ParseError(message: "A chord needs different strings: \(word.token)")
+            }
+            event.notes = notes.sorted { $0.string > $1.string }
+            return event
+        }
+        event.notes = [try note(word.core, marks: marks, hand: hand, tuning: tuning)]
+        return event
     }
 
-    private static func closeBar(start: Double, end: Double, beatsPerBar: Int, number: Int) throws {
-        let length = end - start
-        guard abs(length - Double(beatsPerBar)) < 1e-6 else {
-            throw ParseError(message: "Bar \(number) has \(length) beats, not \(beatsPerBar)")
+    /// `6:3`, or `6:3/2` with the finger.
+    private static func note(_ text: Substring, marks: Marks, hand: Int, tuning: Tuning) throws -> FrettedNote {
+        let bad = ParseError(message: "Bad note \(text)")
+        let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+        let place = parts[0].split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count <= 2, place.count == 2, let string = Int(place[0]), let fret = Int(place[1]),
+              (1...6).contains(string), (0...highestFret).contains(fret) else { throw bad }
+        var finger = finger(forFret: fret, hand: hand)
+        if parts.count == 2 {
+            guard let named = Int(parts[1]), (1...4).contains(named), fret > 0 else { throw bad }
+            finger = named
         }
+        if marks.techniques.contains(.harmonic) {
+            guard FrettedNote.harmonics[fret] != nil else {
+                throw ParseError(message: "No harmonic rings at fret \(fret)")
+            }
+            finger = nil
+        }
+        if marks.techniques.contains(.tap) { finger = nil }
+        return FrettedNote(string: string, fret: fret, finger: finger, techniques: marks.techniques,
+                           isTied: marks.isTied, tuning: tuning)
     }
-}
 
-/// Open-position chords and power chords with their usual fingering.
-enum ChordShapes {
-    /// Strings from thickest to thinnest; muted strings are left out.
-    static let shapes: [String: [FrettedNote]] = [
-        "Em": notes("6:0 5:2/2 4:2/3 3:0 2:0 1:0"),
-        "E": notes("6:0 5:2/2 4:2/3 3:1/1 2:0 1:0"),
-        "Am": notes("5:0 4:2/2 3:2/3 2:1/1 1:0"),
-        "A": notes("5:0 4:2/1 3:2/2 2:2/3 1:0"),
-        "Dm": notes("4:0 3:2/2 2:3/3 1:1/1"),
-        "D": notes("4:0 3:2/1 2:3/3 1:2/2"),
-        "G": notes("6:3/2 5:2/1 4:0 3:0 2:0 1:3/3"),
-        "C": notes("5:3/3 4:2/2 3:0 2:1/1 1:0"),
-        "A7": notes("5:0 4:2/2 3:0 2:2/3 1:0"),
-        "D7": notes("4:0 3:2/2 2:1/1 1:2/3"),
-        "E7": notes("6:0 5:2/2 4:0 3:1/1 2:0 1:0"),
-        "G7": notes("6:3/3 5:2/2 4:0 3:0 2:0 1:1/1"),
-        "Fmaj7": notes("4:3/3 3:2/2 2:1/1 1:0"),
-        "E5": notes("6:0 5:2/1"),
-        "A5": notes("5:0 4:2/1"),
-        "D5": notes("4:0 3:2/1"),
-        "G5": notes("6:3/1 5:5/3"),
-        "C5": notes("5:3/1 4:5/3"),
-        "F5": notes("6:1/1 5:3/3"),
-        "B5": notes("5:2/1 4:4/3"),
-    ]
-
-    static func shape(named name: String) -> [FrettedNote]? { shapes[name] }
-
-    /// "5:2/2" = string 5, fret 2, middle finger.
-    private static func notes(_ text: String) -> [FrettedNote] {
-        text.split(separator: " ").map { item in
-            let halves = item.split(separator: "/")
-            let place = halves[0].split(separator: ":")
-            return FrettedNote(string: Int(place[0])!, fret: Int(place[1])!,
-                               finger: halves.count > 1 ? Int(halves[1]) : nil)
+    /// `7/8`, or `7/8=3+2+2` with the groups.
+    private static func readMeter(_ token: String) throws -> Meter {
+        let halves = token.split(separator: "=", omittingEmptySubsequences: false)
+        let numbers = halves[0].split(separator: "/").compactMap { Int($0) }
+        let groups = halves.count == 2 ? halves[1].split(separator: "+").compactMap { Int($0) } : nil
+        guard halves.count <= 2, numbers.count == 2,
+              let meter = Meter(count: numbers[0], unit: numbers[1], groups: groups) else {
+            throw ParseError(message: "Bad time signature \(token)")
         }
+        return meter
     }
 }
