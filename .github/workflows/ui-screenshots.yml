@@ -39,7 +39,7 @@ jobs:
           test -n "$FRAMEWORK"
           cp -R "$FRAMEWORK" MusicPracticeApp/Python.xcframework
 
-      - name: Start booting an iPhone simulator
+      - name: Pick an iPhone simulator
         run: |
           set -euo pipefail
           UDID=$(xcrun simctl list devices available -j | python3 -c '
@@ -56,7 +56,6 @@ jobs:
                   print(pick[-1]["udid"]); print(pick[-1]["name"], runtime, file=sys.stderr); break
           ')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID"
       - name: Build for the simulator
         run: |
           set -euo pipefail
@@ -68,7 +67,8 @@ jobs:
             | grep -E "error:|warning: .*(App|Audio|Guitar|Spotify|Score|Transcription|Separation|Synth)/|BUILD (SUCCEEDED|FAILED)" || true
           test -d build/dd/Build/Products/Debug-iphonesimulator/MusicPracticeApp.app
 
-      - name: Wait for the simulator and install
+      # Only now: starting it during the build makes the build four times slower on an Intel Mac.
+      - name: Start the simulator and install
         run: |
           set -euo pipefail
           xcrun simctl bootstatus "$UDID" -b
