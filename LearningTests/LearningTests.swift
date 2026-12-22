@@ -278,21 +278,21 @@ final class LearningTests: XCTestCase {
     // MARK: - The course
 
     func testEveryLessonIsPlayable() throws {
-        XCTAssertEqual(Curriculum.units.map(\.level), Array(1...10))
+        XCTAssertEqual(Curriculum.units.map(\.level), Array(1...25))
         XCTAssertEqual(Set(Curriculum.lessons.map(\.id)).count, Curriculum.lessons.count, "lesson IDs are unique")
         for unit in Curriculum.units {
             XCTAssertTrue((3...6).contains(unit.lessons.count), "level \(unit.level) has \(unit.lessons.count) lessons")
             for lesson in unit.lessons {
                 let piece = try lesson.piece()
                 XCTAssertGreaterThan(piece.barCount, 0, lesson.id)
-                XCTAssertTrue((50...130).contains(lesson.tempo), lesson.id)
+                XCTAssertTrue((50...(unit.tier == .essentials ? 130 : 140)).contains(lesson.tempo), lesson.id)
                 XCTAssertFalse(lesson.steps.isEmpty, lesson.id)
                 for event in piece.events {
                     XCTAssertEqual(Set(event.notes.map(\.string)).count, event.notes.count, "\(lesson.id): one note per string")
                     for note in event.notes {
                         XCTAssertTrue((1...6).contains(note.string), lesson.id)
-                        XCTAssertTrue((0...12).contains(note.fret), lesson.id)
-                        if note.fret == 0 {
+                        XCTAssertTrue((0...(unit.tier == .essentials ? 12 : 20)).contains(note.fret), lesson.id)
+                        if note.fret == 0 || !note.techniques.isDisjoint(with: [.tap, .harmonic]) {
                             XCTAssertNil(note.finger, lesson.id)
                         } else {
                             XCTAssertTrue((1...4).contains(note.finger ?? 0), "\(lesson.id) fret \(note.fret)")
@@ -302,6 +302,65 @@ final class LearningTests: XCTestCase {
                 XCTAssertFalse(piece.events.allSatisfy(\.isRest), lesson.id)
             }
         }
+    }
+
+    func testTiersCoverTheCourse() {
+        XCTAssertEqual(LessonTier.allCases.flatMap { Array($0.levels) }, Curriculum.units.map(\.level))
+        for tier in LessonTier.allCases {
+            let units = Curriculum.units(in: tier)
+            XCTAssertEqual(units.map(\.level), Array(tier.levels))
+            // Every tier after the first ends with its boss, and there are no others.
+            let bosses = units.flatMap(\.lessons).filter { $0.kind == .boss }
+            XCTAssertEqual(bosses.map(\.id), tier == .essentials ? [] : [units.last?.lessons.last?.id])
+        }
+    }
+
+    func testSlursStartFromANote() throws {
+        for lesson in Curriculum.lessons {
+            // The last note on each string and when it ends.
+            var last: [Int: (note: FrettedNote, end: Double)] = [:]
+            for event in try lesson.piece().events {
+                for note in event.notes {
+                    let label = "\(lesson.id), bar \(event.bar + 1): \(note.string):\(note.fret)"
+                    if !note.techniques.isDisjoint(with: [.legato, .slide]) {
+                        if let before = last[note.string] {
+                            XCTAssertNotEqual(before.note.fret, note.fret, label)
+                            let rings = !before.note.techniques.isDisjoint(with: [.letRing, .tap, .hammer])
+                            XCTAssertTrue(rings || event.beat - before.end < 0.01, "\(label) slurs across a gap")
+                        } else {
+                            XCTFail("\(label) has nothing to slur from")
+                        }
+                    }
+                    if note.isTied { XCTAssertEqual(last[note.string]?.note.fret, note.fret, label) }
+                }
+                for note in event.notes { last[note.string] = (note, event.beat + event.length) }
+            }
+        }
+    }
+
+    func testNewLevelsTeachWhatTheyPromise() throws {
+        func pieces(_ level: Int) throws -> [TabPiece] { try Curriculum.units[level - 1].lessons.map { try $0.piece() } }
+        func uses(_ technique: Technique, _ level: Int) throws -> Bool { try pieces(level).contains { $0.techniques.contains(technique) } }
+        XCTAssertTrue(try uses(.legato, 11) && uses(.slide, 11))
+        XCTAssertTrue(try uses(.bend, 12) && uses(.bendRelease, 12) && uses(.halfBend, 12) && uses(.vibrato, 12))
+        XCTAssertTrue(try pieces(14).allSatisfy { $0.meters.contains { $0.name != "4/4" } }, "level 14 is all odd time")
+        XCTAssertTrue(try uses(.harmonic, 15) && uses(.palmMute, 15))
+        XCTAssertTrue(try pieces(16).allSatisfy { $0.techniques.contains(.tap) })
+        XCTAssertEqual(Set(Curriculum.units[16].lessons.map(\.tuning)), [.facgce, .standard])
+        XCTAssertTrue(try pieces(18).allSatisfy { $0.events.contains { $0.pick == .down } && $0.events.contains { $0.pick == .up } })
+        XCTAssertTrue(try pieces(19).contains { $0.events.contains { $0.value.tuplet == 5 } }, "quintuplets")
+        XCTAssertTrue(try pieces(22).contains { $0.meters.contains { $0.name == "13/16" } })
+        XCTAssertTrue(try uses(.hammer, 23))
+        // Faster and faster: the most notes a second in any lesson of a tier.
+        func speed(_ tier: LessonTier) throws -> Double {
+            try Curriculum.units(in: tier).flatMap(\.lessons).map { lesson in
+                let piece = try lesson.piece()
+                return Double(piece.events.filter { !$0.isRest }.count) / piece.totalBeats * Double(lesson.tempo) / 60
+            }.max() ?? 0
+        }
+        XCTAssertLessThan(try speed(.essentials), try speed(.advanced))
+        XCTAssertLessThan(try speed(.advanced), try speed(.master))
+        XCTAssertLessThan(try speed(.master), try speed(.god))
     }
 
     func testLessonsOnlyUseWhatTheyTeach() throws {
@@ -333,6 +392,21 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(try melody("9-3").prefix(5), [64, 63, 64, 63, 64], "Für Elise")
         XCTAssertEqual(try melody("9-2").last, 57, "Greensleeves ends on A")
         XCTAssertEqual(try melody("9-4").first, 62, "Minuet in G starts on D")
+        XCTAssertEqual(try melody("13-3").prefix(11), [59, 59, 59, 59, 59, 59, 59, 59, 64, 66, 68], "William Tell")
+        XCTAssertEqual(try melody("13-5").prefix(13), [47, 49, 50, 52, 54, 50, 54, 53, 49, 53, 52, 48, 52], "Mountain King")
+        XCTAssertEqual(try melody("15-1").prefix(8), [48, 52, 55, 60, 64, 55, 60, 64], "Prelude in C")
+        XCTAssertEqual(try melody("20-1").prefix(14), [81, 78, 79, 81, 78, 79, 81, 69, 71, 73, 74, 76, 78, 79], "Canon in D")
+        XCTAssertEqual(try melody("20-2").prefix(8), [43, 50, 59, 57, 59, 50, 59, 50], "Cello Suite No. 1")
+        XCTAssertEqual(try melody("20-3").prefix(9), [69, 67, 69, 67, 65, 64, 62, 61, 62], "Toccata")
+        XCTAssertEqual(try melody("24-1").prefix(9), [59, 57, 56, 57, 60, 62, 60, 59, 60], "Turkish March")
+        XCTAssertEqual(try melody("24-2").prefix(12), [69, 69, 69, 72, 71, 69, 76, 64, 64, 68, 66, 64], "Caprice No. 24")
+        XCTAssertEqual(try melody("24-3").prefix(8), [56, 61, 64, 68, 61, 64, 68, 73], "Moonlight, third movement")
+        XCTAssertEqual(try melody("24-4").prefix(16), [64, 63, 62, 61, 60, 65, 64, 63, 64, 63, 62, 61, 60, 61, 62, 63], "Bumblebee")
+        // Tapped with the right hand, the minuet's melody is the one from level 9, an octave higher.
+        let minuet = try XCTUnwrap(Curriculum.lesson(id: "23-3")).piece().events.compactMap { event in
+            event.notes.first { $0.techniques.contains(.tap) }?.midi
+        }
+        XCTAssertEqual(minuet.prefix(12).map { $0 - 12 }, try melody("9-4").prefix(12))
     }
 
     func testContentKeyChangesWithTheMusic() throws {
@@ -341,6 +415,7 @@ final class LearningTests: XCTestCase {
                              steps: lesson.steps, tempo: lesson.tempo + 5, tab: lesson.tab)
         XCTAssertNotEqual(lesson.contentKey, changed.contentKey)
         XCTAssertEqual(lesson.contentKey, try XCTUnwrap(Curriculum.lesson(id: "1-1")).contentKey)
+        XCTAssertNotEqual(self.lesson("6:0w").contentKey, self.lesson("6:0w", tuning: .dropD).contentKey)
     }
 
     // MARK: - Generated riffs
@@ -362,8 +437,11 @@ final class LearningTests: XCTestCase {
                     let label = "level \(level) \(style) seed \(seed): \(lesson.tab)"
                     let notes = piece.events.flatMap(\.notes)
                     XCTAssertFalse(notes.isEmpty, label)
-                    XCTAssertTrue((2...4).contains(piece.barCount), label)
-                    XCTAssertTrue((55...125).contains(lesson.tempo), label)
+                    XCTAssertTrue((2...8).contains(piece.barCount), label)
+                    XCTAssertTrue((55...132).contains(lesson.tempo), label)
+                    if style == .math || [14, 17, 22].contains(level) {
+                        XCTAssertTrue(piece.meters.contains { $0.name != "4/4" }, label)
+                    }
                     XCTAssertFalse(lesson.title.isEmpty)
                     switch level {
                     case 1:
@@ -376,17 +454,15 @@ final class LearningTests: XCTestCase {
                     case 7:
                         XCTAssertTrue(notes.allSatisfy { (5...8).contains($0.fret) }, label)
                     default:
-                        XCTAssertTrue(notes.allSatisfy { $0.fret <= 12 }, label)
+                        XCTAssertTrue(notes.allSatisfy { $0.fret <= (level > 10 ? 19 : 12) }, label)
                     }
                     if [1, 2, 3, 7, 9].contains(level) {
                         // Melodies come home: the last note is the key's root.
                         let last = try XCTUnwrap(piece.events.last { !$0.isRest }?.notes.first)
                         XCTAssertEqual(last.midi % 12, lesson.key.tonic, label)
                     }
-                    for event in piece.events where !event.notes.isEmpty {
-                        for note in event.notes where note.fret > 0 {
-                            XCTAssertTrue((1...4).contains(note.finger ?? 0), label)
-                        }
+                    for note in notes where note.fret > 0 && note.techniques.isDisjoint(with: [.tap, .harmonic]) {
+                        XCTAssertTrue((1...4).contains(note.finger ?? 0), label)
                     }
                 }
             }
@@ -402,7 +478,7 @@ final class LearningTests: XCTestCase {
             XCTAssertGreaterThan(variety.count, 10, "level \(level) riffs vary")
         }
         XCTAssertEqual(RiffGenerator.make(level: 0, style: .folk, seed: 1).level, 1)
-        XCTAssertEqual(RiffGenerator.make(level: 99, style: .folk, seed: 1).level, 10)
+        XCTAssertEqual(RiffGenerator.make(level: 99, style: .folk, seed: 1).level, 25)
     }
 
     // MARK: - Daily challenge
@@ -430,6 +506,12 @@ final class LearningTests: XCTestCase {
         // A different style each day, over a week.
         let styles = Set((1...7).compactMap { DailyChallenge.shifted(today, by: $0) }.map { DailyChallenge.make(dayKey: $0, level: 5).style })
         XCTAssertGreaterThan(styles.count, 1)
+        // Odd time only once the course has taught it.
+        func stylesInAYear(_ level: Int) -> Set<RiffStyle> {
+            Set((1...365).compactMap { DailyChallenge.shifted(today, by: $0) }.map { DailyChallenge.make(dayKey: $0, level: level).style })
+        }
+        XCTAssertFalse(stylesInAYear(13).contains(.math))
+        XCTAssertEqual(stylesInAYear(14), Set(RiffStyle.allCases))
     }
 
     // MARK: - Progress
@@ -492,8 +574,52 @@ final class LearningTests: XCTestCase {
         var progress = LearningProgress()
         for lesson in Curriculum.lessons { _ = progress.recordLesson(lesson.id, speed: 1) }
         XCTAssertNil(progress.nextLesson())
-        XCTAssertEqual(progress.level(), 10)
-        XCTAssertEqual(progress.points, Curriculum.lessons.count * 30 + Curriculum.units.count * LearningProgress.levelBonus)
+        XCTAssertEqual(progress.level(), 25)
+        let stars = Curriculum.units.reduce(0) { $0 + $1.lessons.count * 3 * $1.tier.pointsPerStar }
+        XCTAssertEqual(progress.points, stars + Curriculum.units.count * LearningProgress.levelBonus + 3 * LearningProgress.bossBonus)
+    }
+
+    func testWhoeverFinishedTheOldCourseGoesOn() {
+        var progress = LearningProgress()
+        for lesson in Curriculum.units(in: .essentials).flatMap(\.lessons) { _ = progress.recordLesson(lesson.id, speed: 0.8) }
+        XCTAssertEqual(progress.level(), 11)
+        XCTAssertEqual(progress.nextLesson()?.id, "11-1")
+    }
+
+    func testABossHasToBeBeaten() throws {
+        var progress = LearningProgress()
+        let boss = try XCTUnwrap(Curriculum.units[14].lessons.last)
+        progress.skipAhead(to: boss.id)
+        let slow = progress.recordLesson(boss.id, speed: 0.6)
+        XCTAssertEqual(slow.stars, 1)
+        XCTAssertFalse(slow.isPassed)
+        XCTAssertFalse(slow.leveledUp)
+        XCTAssertFalse(progress.isUnlocked("16-1"), "0.75× opens the next tier, not 0.6×")
+        XCTAssertEqual(progress.nextLesson()?.id, boss.id)
+        let beaten = progress.recordLesson(boss.id, speed: 0.75)
+        XCTAssertTrue(beaten.isPassed)
+        XCTAssertEqual(beaten.openedTier, .master)
+        XCTAssertEqual(beaten.points, LessonTier.advanced.pointsPerStar + LearningProgress.bossBonus)
+        XCTAssertEqual(progress.level(), 16)
+        // An ordinary level doesn't open a tier.
+        var other = LearningProgress()
+        for lesson in Curriculum.units[0].lessons { XCTAssertNil(other.recordLesson(lesson.id, speed: 1).openedTier) }
+    }
+
+    func testCrowns() {
+        var progress = LearningProgress()
+        XCTAssertFalse(progress.recordLesson("1-1", speed: 1).crown)
+        let fast = progress.recordLesson("1-1", speed: 1.1)
+        XCTAssertTrue(fast.crown && fast.isNewCrown)
+        XCTAssertEqual(fast.points, LearningProgress.crownPoints)
+        XCTAssertTrue(progress.hasCrown("1-1"))
+        let again = progress.recordLesson("1-1", speed: 1.25)
+        XCTAssertTrue(again.crown)
+        XCTAssertFalse(again.isNewCrown)
+        XCTAssertEqual(again.points, 0)
+        XCTAssertFalse(progress.recordLesson("1-2", speed: 0.9, fromMemory: true).crown, "from memory it takes full speed")
+        XCTAssertTrue(progress.recordLesson("1-2", speed: 1, fromMemory: true).crown)
+        XCTAssertEqual(progress.crowns, ["1-1", "1-2"])
     }
 
     func testDailyStreaks() {
@@ -537,5 +663,8 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(LearningProgress.self, from: Data("{}".utf8)), LearningProgress())
         let partial = try JSONDecoder().decode(LearningProgress.self, from: Data(#"{"points": 40}"#.utf8))
         XCTAssertEqual(partial.points, 40)
+        XCTAssertTrue(partial.crowns.isEmpty)
+        _ = progress.recordLesson("1-1", speed: 1.5)
+        XCTAssertEqual(try JSONDecoder().decode(LearningProgress.self, from: JSONEncoder().encode(progress)).crowns, ["1-1"])
     }
 }
