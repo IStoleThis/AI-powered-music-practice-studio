@@ -208,9 +208,9 @@ struct SheetMusicView: View {
                 proxy.scrollTo("sound", anchor: .bottom)
             }
         }
+        if DemoContent.flag("screenshotMemory") { fromMemory = true }
         if DemoContent.flag("screenshotHarder") {
             getsFaster = true
-            fromMemory = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 proxy.scrollTo("harder", anchor: .bottom)
             }
