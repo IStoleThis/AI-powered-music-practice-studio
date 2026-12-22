@@ -1,5 +1,5 @@
 import XCTest
-@testable import Synth
+@testable import MusicPracticeCore
 
 /// Tests for the guitar voice the app plays notes with: tuning, the pluck-and-sustain shape,
 /// damped releases, guitar-like string behaviour and sample-accurate scheduling.
@@ -171,5 +171,112 @@ final class GuitarSynthTests: XCTestCase {
             return rms(render(synth, seconds: 0.3), from: 0, to: 0.3)
         }
         XCTAssertGreaterThan(level(0.9), level(0.4) * 1.5)
+    }
+
+    // MARK: - Techniques
+
+    /// How far a stretch of sound is from a pitch, in cents.
+    private func cents(_ x: [Float], midi: Double, from start: Double, length: Double = 0.2) -> Double {
+        let expected = 440 * pow(2, (midi - 69) / 12)
+        return 1200 * log2(measuredFrequency(x, expected: expected, from: start, length: length) / expected)
+    }
+
+    func testHammerOnsAndPullOffsChangeThePitchWithoutAPick() {
+        for (first, second) in [(57, 59), (64, 76), (76, 64), (52, 50)] {
+            let synth = GuitarSynth(sampleRate: rate, seed: 5)
+            synth.schedule(.pluck(id: 1, midi: first, string: 1, velocity: 0.8))
+            synth.schedule(.slur(id: 2, midi: second, string: 1, velocity: 0.45), at: Int64(0.4 * rate))
+            synth.schedule(.release(id: 1), at: Int64(0.41 * rate))   // the note goes by its new id
+            let output = render(synth, seconds: 1)
+            XCTAssertEqual(synth.activeVoiceCount, 1, "it is still the same string")
+            XCTAssertLessThan(abs(cents(output, midi: Double(second), from: 0.5)), 4, "\(first) to \(second)")
+            let before = rms(output, from: 0.3, to: 0.4), after = rms(output, from: 0.42, to: 0.52)
+            XCTAssertGreaterThan(after, before * 0.6, "\(first) to \(second) keeps ringing")
+            XCTAssertLessThan(after, 0.3)
+        }
+    }
+
+    func testLegatoNotesAreEvenlyLoud() {
+        // The finger's strike must never cancel what is still ringing.
+        var levels: [Double] = []
+        for midi in 57...72 {
+            let synth = GuitarSynth(sampleRate: rate, seed: 11)
+            synth.schedule(.pluck(id: 1, midi: midi - 2, string: 1, velocity: 0.8))
+            synth.schedule(.slur(id: 2, midi: midi, string: 1, velocity: 0.45), at: Int64(0.12 * rate))
+            levels.append(rms(render(synth, seconds: 0.3), from: 0.14, to: 0.21))
+        }
+        for (index, level) in levels.enumerated().dropFirst() {
+            XCTAssertLessThan(max(level, levels[index - 1]) / min(level, levels[index - 1]), 1.35, "MIDI \(57 + index)")
+        }
+        // A long trill neither fades away nor builds up.
+        let synth = GuitarSynth(sampleRate: rate, seed: 11)
+        synth.schedule(.pluck(id: 1, midi: 64, string: 1, velocity: 0.8))
+        for note in 1..<24 {
+            synth.schedule(.slur(id: 1 + note, midi: note % 2 == 0 ? 64 : 67, string: 1, velocity: 0.42),
+                           at: Int64(Double(note) * 0.12 * rate))
+        }
+        let trill = render(synth, seconds: 2.9)
+        XCTAssertEqual(rms(trill, from: 0.26, to: 0.34) / rms(trill, from: 2.66, to: 2.74), 1, accuracy: 0.3)
+    }
+
+    func testBendsReachTheirPitchAndComeBack() {
+        let synth = GuitarSynth(sampleRate: rate, seed: 3)
+        synth.schedule(.pluck(id: 1, midi: 67, string: 3, velocity: 0.8))
+        synth.schedule(.bend(string: 3, halfSteps: 2, seconds: 0.15), at: Int64(0.1 * rate))
+        synth.schedule(.bend(string: 3, halfSteps: 0, seconds: 0.15), at: Int64(0.7 * rate))
+        let output = render(synth, seconds: 1.3)
+        XCTAssertLessThan(abs(cents(output, midi: 69, from: 0.35)), 4, "a whole step up")
+        XCTAssertLessThan(abs(cents(output, midi: 67, from: 0.95)), 4, "and back down")
+        // The way there is smooth: no jumps between samples beyond what the note itself has.
+        func jump(_ start: Double, _ end: Double) -> Float {
+            (Int(start * rate)..<Int(end * rate)).reduce(Float(0)) { max($0, abs(output[$1 + 1] - output[$1])) }
+        }
+        XCTAssertLessThan(jump(0.1, 0.25), jump(0.03, 0.1) * 1.3)
+    }
+
+    func testVibratoOnlyGoesSharp() {
+        let synth = GuitarSynth(sampleRate: rate, seed: 3)
+        synth.schedule(.pluck(id: 1, midi: 64, string: 2, velocity: 0.8))
+        synth.schedule(.vibrato(string: 2, halfSteps: 0.45), at: Int64(0.1 * rate))
+        let output = render(synth, seconds: 1.4)
+        let average = cents(output, midi: 64.2, from: 0.6, length: 0.37) + 20
+        XCTAssertGreaterThan(average, 5)
+        XCTAssertLessThan(average, 45)
+    }
+
+    func testMutedNotesAreShort() {
+        func ring(_ touch: GuitarSynth.Touch) -> [Float] {
+            let synth = GuitarSynth(sampleRate: rate, seed: 7)
+            synth.schedule(.play(id: 1, midi: 45, string: 1, velocity: 0.85, touch: touch))
+            return render(synth, seconds: 0.6)
+        }
+        let picked = ring(.picked), muted = ring(.palmMuted), dead = ring(.dead)
+        XCTAssertGreaterThan(rms(muted, from: 0.005, to: 0.05), rms(picked, from: 0.005, to: 0.05) * 0.4, "a palm mute hits hard")
+        XCTAssertLessThan(rms(muted, from: 0.3, to: 0.35), rms(picked, from: 0.3, to: 0.35) * 0.2, "and stops soon")
+        XCTAssertLessThan(rms(dead, from: 0.1, to: 0.15), rms(muted, from: 0.1, to: 0.15) * 0.3, "a dead note is only a click")
+        XCTAssertGreaterThan(rms(dead, from: 0, to: 0.03), 0.005)
+    }
+
+    func testHarmonicsRingInTune() {
+        for midi in [52, 64, 76] {
+            let synth = GuitarSynth(sampleRate: rate, seed: 7)
+            synth.schedule(.play(id: 1, midi: midi, string: 2, velocity: 0.8, touch: .harmonic))
+            let output = render(synth, seconds: 0.95)
+            XCTAssertLessThan(abs(cents(output, midi: Double(midi), from: 0.35, length: 0.45)), 3)
+            XCTAssertGreaterThan(rms(output, from: 0.8, to: 0.9), 0.003, "it rings on")
+        }
+    }
+
+    func testASilentStringCanBeHammered() {
+        let synth = GuitarSynth(sampleRate: rate, seed: 7)
+        synth.schedule(.slur(id: 1, midi: 69, string: 4, velocity: 0.6))
+        let output = render(synth, seconds: 0.7)
+        XCTAssertGreaterThan(rms(output, from: 0.01, to: 0.1), 0.02)
+        XCTAssertLessThan(abs(cents(output, midi: 69, from: 0.2)), 4)
+        // Bending a string that isn't ringing does nothing.
+        synth.schedule(.bend(string: 0, halfSteps: 2, seconds: 0.1))
+        synth.schedule(.vibrato(string: 0, halfSteps: 0.5))
+        _ = render(synth, seconds: 0.2)
+        XCTAssertEqual(synth.activeVoiceCount, 1)
     }
 }

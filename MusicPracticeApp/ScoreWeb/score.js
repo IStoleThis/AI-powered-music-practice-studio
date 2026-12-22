@@ -124,6 +124,30 @@
 
     // MARK: - Score model
 
+    // How each playing technique is written. `from` is the note before on the same string.
+    var TECHNIQUES = {
+        legato: function (note, beat, from) { if (from) from.isHammerPullOrigin = true; },
+        slide: function (note, beat, from) { if (from) from.slideOutType = model.SlideOutType.Legato; },
+        tap: function (note, beat) { beat.tap = true; },
+        bend: function (note) { bend(note, [[0, 0], [20, 4], [60, 4]]); },
+        halfBend: function (note) { bend(note, [[0, 0], [20, 2], [60, 2]]); },
+        bendRelease: function (note) { bend(note, [[0, 0], [15, 4], [35, 4], [50, 0], [60, 0]]); },
+        vibrato: function (note) { note.vibrato = model.VibratoType.Slight; },
+        palmMute: function (note) { note.isPalmMute = true; },
+        dead: function (note) { note.isDead = true; },
+        harmonic: function (note) {
+            note.harmonicType = model.HarmonicType.Natural;
+            note.harmonicValue = note.fret;
+        },
+        accent: function (note) { note.accentuated = model.AccentuationType.Normal; },
+        letRing: function (note) { note.isLetRing = true; }
+    };
+
+    // Points of a bend: where in the note (0 to 60) and how far, in quarter tones.
+    function bend(note, points) {
+        points.forEach(function (point) { note.addBendPoint(new model.BendPoint(point[0], point[1])); });
+    }
+
     function buildScore(doc, settings) {
         var score = new model.Score();
         score.title = doc.title || '';
@@ -134,15 +158,17 @@
         score.addTrack(track);
         track.ensureStaveCount(1);
         var staff = track.staves[0];
-        staff.stringTuning = new model.Tuning('Guitar Standard Tuning', doc.tuning.slice(), true);
+        staff.stringTuning = new model.Tuning(doc.tuningName || 'Guitar Standard Tuning', doc.tuning.slice(), !doc.tuningName);
+        // The last note on every string: hammer-ons, pull-offs and slides start there.
+        var lastOnString = {};
 
         var keySignature = Math.max(-7, Math.min(7, doc.keyFifths | 0));
         var keyType = doc.keyMinor ? model.KeySignatureType.Minor : model.KeySignatureType.Major;
 
         doc.bars.forEach(function (barDoc, index) {
             var master = new model.MasterBar();
-            master.timeSignatureNumerator = doc.beatsPerBar;
-            master.timeSignatureDenominator = doc.beatUnit || 4;
+            master.timeSignatureNumerator = barDoc.meter ? barDoc.meter[0] : doc.beatsPerBar;
+            master.timeSignatureDenominator = barDoc.meter ? barDoc.meter[1] : doc.beatUnit || 4;
             if (index === 0) {
                 master.tempoAutomations.push(model.Automation.buildTempoAutomation(false, 0, doc.tempo, 2));
             }
@@ -162,6 +188,11 @@
                 var beat = new model.Beat();
                 beat.duration = beatDoc.duration;
                 beat.dots = beatDoc.dots;
+                if (beatDoc.tuplet) {
+                    beat.tupletNumerator = beatDoc.tuplet[0];
+                    beat.tupletDenominator = beatDoc.tuplet[1];
+                }
+                if (beatDoc.pick) beat.pickStroke = beatDoc.pick === 'up' ? model.PickStroke.Up : model.PickStroke.Down;
                 if (!beatDoc.rest) {
                     beatDoc.notes.forEach(function (noteDoc) {
                         var note = new model.Note();
@@ -169,6 +200,10 @@
                         note.fret = noteDoc.fret;
                         note.isTieDestination = !!noteDoc.tied;
                         beat.addNote(note);
+                        (noteDoc.technique || []).forEach(function (name) {
+                            if (TECHNIQUES[name]) TECHNIQUES[name](note, beat, lastOnString[note.string]);
+                        });
+                        lastOnString[note.string] = note;
                     });
                 }
                 voice.addBeat(beat);
@@ -207,6 +242,7 @@
         var room = 0, extra = 12, tightest = 0.6, seen = {};
         barDoc.beats.forEach(function (beat) {
             var sixteenths = 16 / beat.duration * (2 - Math.pow(0.5, beat.dots || 0));
+            if (beat.tuplet) sixteenths *= beat.tuplet[1] / beat.tuplet[0];
             var own = 18.75 * Math.sqrt(sixteenths), digits = 1, sign = false;
             (beat.notes || []).forEach(function (note) {
                 digits = Math.max(digits, String(note.fret).length);

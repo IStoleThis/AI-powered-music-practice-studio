@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import Learning
+@testable import MusicPracticeCore
 
 /// Tests for the course: the lesson notation, the built-in lessons, the riff generator, the
 /// daily challenge and the progress rules.
@@ -47,6 +47,230 @@ final class LearningTests: XCTestCase {
         XCTAssertThrowsError(try TabScript.parse("[5:0 5:2]w"), "two notes on one string")
         XCTAssertThrowsError(try TabScript.parse(""), "nothing")
         XCTAssertThrowsError(try TabScript.parse("6:0 6:0 6:0", beatsPerBar: 1))
+        XCTAssertThrowsError(try TabScript.parse("7/8 6:0 6:0 6:0 6:0"), "four beats don't fit in 7/8")
+        XCTAssertThrowsError(try TabScript.parse("6:0 7/8 6:0 6:0 6:0"), "a time signature in the middle of a bar")
+        XCTAssertThrowsError(try TabScript.parse("7/9 6:0"), "no such time signature")
+        XCTAssertThrowsError(try TabScript.parse("7/8=2+2+2 6:0h."), "groups that don't add up")
+        XCTAssertThrowsError(try TabScript.parse("6:0e4 6:0e4 6:0e4 6:0e4 6:0h"), "no such tuplet")
+        XCTAssertThrowsError(try TabScript.parse("z6:0w"), "an unknown technique")
+        XCTAssertThrowsError(try TabScript.parse("n6:1w"), "no harmonic rings there")
+        XCTAssertThrowsError(try TabScript.parse("6:3/5w"), "nobody has a fifth finger there")
+        XCTAssertThrowsError(try TabScript.parse("6:w"))
+        XCTAssertThrowsError(try TabScript.parse("6:3k"))
+    }
+
+    func testOddTime() throws {
+        let piece = try TabScript.parse("7/8 6:0e 6:0e 6:0e 6:0e 6:0e 6:0e 6:0e | 4/4 6:0w | 13/16 6:0q 6:0q 6:0q 6:0s | 7/8=3+2+2 6:0h. 6:0e")
+        XCTAssertEqual(piece.bars.map(\.meter.name), ["7/8", "4/4", "13/16", "7/8"])
+        XCTAssertEqual(piece.bars.map(\.start), [0, 3.5, 7.5, 10.75])
+        XCTAssertEqual(piece.totalBeats, 14.25)
+        XCTAssertEqual(piece.bars[0].meter.groups, [2, 2, 3])
+        XCTAssertEqual(piece.bars[0].meter.grouping, "2+2+3")
+        XCTAssertNil(piece.bars[1].meter.grouping)
+        XCTAssertEqual(piece.bars[2].meter.groups, [4, 4, 3, 2])
+        XCTAssertEqual(piece.bars[3].meter.groupStarts, [0, 1.5, 2.5])
+        XCTAssertEqual(piece.meters.map(\.name), ["7/8", "4/4", "13/16"])
+        XCTAssertEqual(piece.events.map(\.bar), [0, 0, 0, 0, 0, 0, 0, 1, 2, 2, 2, 2, 3, 3])
+        for count in 2...17 {
+            for unit in [4, 8, 16] {
+                let meter = try XCTUnwrap(Meter(count: count, unit: unit))
+                XCTAssertEqual(meter.groups.reduce(0, +), count, meter.name)
+            }
+        }
+    }
+
+    func testTuplets() throws {
+        let piece = try TabScript.parse("6:0e3 6:0e3 6:0e3 6:0s5 6:0s5 6:0s5 6:0s5 6:0s5 6:0s6 6:0s6 6:0s6 6:0s6 6:0s6 6:0s6 6:0q3 6:0e3 | 6:0q7 6:0q7 6:0q7 6:0q7 6:0q7 6:0q7 6:0q7")
+        XCTAssertEqual(piece.barCount, 2)
+        XCTAssertEqual(piece.events[0].length, 1.0 / 3, accuracy: 1e-9)
+        XCTAssertEqual(piece.events[3].beat, 1, accuracy: 1e-9)
+        XCTAssertEqual(piece.events[3].length, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(piece.events[8].beat, 2, accuracy: 1e-9)
+        XCTAssertEqual(piece.events[14].value, TabEvent.Value(duration: 4, dots: 0, tuplet: 3))
+        XCTAssertEqual(piece.events[16].beat, 4, "the next bar starts exactly on the beat")
+    }
+
+    func testTechniques() throws {
+        let piece = try TabScript.parse("5:5 h5:7 av5:7/3 s5:9/1 | t1:12 n1:12 n4:7 mx6:0 | a[6:0 l5:2]q d{Em} o{Em} u-", position: 5)
+        let notes = piece.events.map(\.notes)
+        XCTAssertEqual(notes[1][0].techniques, [.legato])
+        XCTAssertEqual(notes[2][0].techniques, [.accent, .vibrato])
+        XCTAssertEqual(notes[2][0].finger, 3)
+        XCTAssertEqual(notes[3][0].finger, 1)
+        XCTAssertNil(notes[4][0].finger, "a tap is the picking hand's")
+        XCTAssertEqual(notes[4][0].midi, 76)
+        XCTAssertEqual(notes[5][0].midi, 76, "the harmonic at fret 12 is an octave up")
+        XCTAssertEqual(notes[6][0].midi, 50 + 19, "at fret 7 an octave and a fifth")
+        XCTAssertEqual(notes[7][0].techniques, [.palmMute, .dead])
+        XCTAssertEqual(notes[8].map(\.techniques), [[.accent], [.accent, .letRing]])
+        XCTAssertEqual(piece.events[9].pick, .down)
+        XCTAssertTrue(notes[10].allSatisfy(\.isTied))
+        XCTAssertEqual(piece.techniques, [.legato, .slide, .tap, .vibrato, .palmMute, .dead, .harmonic, .accent, .letRing])
+        for technique in Technique.allCases {
+            XCTAssertFalse(technique.title.isEmpty)
+            XCTAssertFalse(technique.instruction.isEmpty)
+        }
+    }
+
+    func testTunings() throws {
+        let piece = try TabScript.parse("6:0 5:0 4:0 3:0", tuning: .dropD)
+        XCTAssertEqual(piece.events.map { $0.notes[0].midi }, [38, 45, 50, 55])
+        XCTAssertTrue(Tuning.standard.changes.isEmpty)
+        XCTAssertEqual(Tuning.dropD.changes, [Tuning.Change(string: 6, midi: 38, halfSteps: -2)])
+        XCTAssertEqual(Tuning.facgce.midi.map(Tuning.noteName).joined(), "FACGCE")
+        XCTAssertEqual(Tuning.facgce.changes.map(\.halfSteps), [1, -2, 1])
+        XCTAssertEqual(Tuning.facgce.changes.map(\.string), [6, 4, 2])
+        XCTAssertTrue(Tuning.all.allSatisfy { $0.midi.count == 6 })
+    }
+
+    // MARK: - From tab to score and sound
+
+    private func lesson(_ tab: String, tempo: Int = 60, beatsPerBar: Int = 4, repeats: Int = 1, tuning: Tuning = .standard) -> Lesson {
+        Lesson(id: "test", title: "Test", summary: "", kind: .riff, steps: ["Play it."], tempo: tempo, beatsPerBar: beatsPerBar,
+               tab: tab, repeats: repeats, tuning: tuning)
+    }
+
+    func testTheScoreIsWrittenAsTheTabSays() throws {
+        let score = try LessonScore.document(for: lesson("7/8 t1:12e3 h1:5e3 h1:8e3 6:0e 6:0e 6:0e 6:0e 6:0e | 4/4 u6:0h. o6:0", repeats: 2, tuning: .dropD))
+        XCTAssertEqual(score.bars.count, 4)
+        XCTAssertEqual(score.bars.map { $0.meter ?? [] }, [[7, 8], [4, 4], [7, 8], [4, 4]])
+        XCTAssertEqual([score.beatsPerBar, score.beatUnit], [7, 8])
+        XCTAssertEqual(score.tuning, [64, 59, 55, 50, 45, 38])
+        XCTAssertEqual(score.tuningName, "Drop D")
+        let first = score.bars[0]
+        XCTAssertEqual(first.start, 3.5, accuracy: 1e-9, "one bar of 7/8 to count in")
+        XCTAssertEqual(first.end, 7, accuracy: 1e-9)
+        XCTAssertEqual(first.beats[0].tuplet, [3, 2])
+        XCTAssertEqual(first.beats[0].notes[0].technique, ["tap"])
+        XCTAssertEqual(first.beats[0].notes[0].string, 6, "alphaTab counts strings from the lowest")
+        XCTAssertEqual(first.beats[1].notes[0].technique, ["legato"])
+        XCTAssertNil(first.beats[3].tuplet)
+        XCTAssertNil(first.beats[3].notes[0].technique)
+        XCTAssertEqual(first.sync.map(\.ratio), [0, 2.0 / 7, 4.0 / 7])
+        XCTAssertEqual(first.sync.map(\.time), [3.5, 4.5, 5.5])
+        XCTAssertEqual(score.bars[1].beats[0].pick, "up")
+        XCTAssertEqual(score.bars[1].beats[0].dots, 1)
+        XCTAssertTrue(score.bars[1].beats[1].notes[0].tied)
+        XCTAssertEqual(score.bars[2].start, score.bars[1].end, accuracy: 1e-9)
+        // Songs' scores don't change: nothing about techniques in what the page gets.
+        XCTAssertFalse(try LessonScore.document(for: lesson("6:0w")).json.contains("technique"))
+    }
+
+    func testTheClickFollowsTheTimeSignature() throws {
+        func clicks(_ tab: String, beatsPerBar: Int = 4) throws -> [LessonTimeline.Click] {
+            let lesson = self.lesson(tab, beatsPerBar: beatsPerBar)
+            return LessonTimeline(lesson: lesson, piece: try lesson.piece()).clicks
+        }
+        let plain = try clicks("6:0w | 6:0w")
+        XCTAssertEqual(plain.map(\.time), (0..<12).map(Double.init))
+        XCTAssertEqual(plain.map { $0.weight == .bar }, (0..<12).map { $0 % 4 == 0 })
+        let odd = try clicks("7/8 6:0h. 6:0e")
+        XCTAssertEqual(odd.map(\.time), (0..<14).map { Double($0) / 2 })
+        XCTAssertEqual(odd.prefix(7).map(\.weight), [.bar, .light, .beat, .light, .beat, .light, .light])
+        XCTAssertEqual(try clicks("13/16 6:0h. 6:0s").prefix(4).map(\.time), [0, 1, 2, 2.75], "only the groups in x/16")
+        let short = try clicks("2/4 6:0h")
+        XCTAssertEqual(short.count, 6, "a very short bar is counted in twice")
+        XCTAssertEqual(LessonTimeline(lesson: lesson("2/4 6:0h"), piece: try lesson("2/4 6:0h").piece()).time(ofBeat: 0, pass: 0), 4)
+    }
+
+    private func steps(_ tab: String, repeats: Int = 1) throws -> [LessonPerformance.Step] {
+        let lesson = self.lesson(tab, repeats: repeats)
+        return LessonPerformance.steps(for: LessonTimeline(lesson: lesson, piece: try lesson.piece()))
+    }
+
+    func testPlainNotesArePluckedAndDamped() throws {
+        let steps = try self.steps("6:3h 5:0h")
+        XCTAssertEqual(steps.map { ($0.time * 100).rounded() }, [400, 592, 600, 792])
+        XCTAssertEqual(steps[0].command, .pluck(id: 1, midi: 43, string: 0, velocity: 0.82))
+        XCTAssertEqual(steps[1].command, .release(id: 1))
+        XCTAssertEqual(steps[2].command, .pluck(id: 2, midi: 45, string: 1, velocity: 0.74))
+    }
+
+    func testSlursKeepTheStringRinging() throws {
+        let steps = try self.steps("5:5 h5:7 s5:10 5:5")
+        // The first two notes are never damped: the string carries on into the next note.
+        XCTAssertEqual(steps.compactMap { step -> Int? in
+            if case let .release(id) = step.command { return id } else { return nil }
+        }, [3, 4])
+        guard case let .slur(_, midi, string, velocity) = steps[1].command else { return XCTFail("a hammer-on") }
+        XCTAssertEqual(steps[1].time, 5)
+        XCTAssertEqual([midi, string], [52, 1])
+        XCTAssertGreaterThan(velocity, 0)
+        // The slide passes the frets in between and lands on the beat.
+        let slide = steps.filter { if case .slur(3, _, _, _) = $0.command { return true } else { return false } }
+        XCTAssertEqual(slide.count, 3)
+        XCTAssertEqual(slide.last?.time, 6)
+        XCTAssertTrue(slide.dropLast().allSatisfy { $0.time > 5.8 && $0.time < 6 })
+    }
+
+    func testTiedNotesArePlayedOnce() throws {
+        let steps = try self.steps("6:0h. 5:2 | o5:2h 6:0h")
+        XCTAssertEqual(steps.count, 6)
+        XCTAssertEqual(steps.first { $0.command == .release(id: 2) }?.time ?? 0, 9.92, accuracy: 1e-9)
+    }
+
+    func testBendsMutesAndHarmonics() throws {
+        let steps = try self.steps("b3:7h rv2:8h | m6:0 x6:0 n1:12h")
+        let bends = steps.filter { if case .bend = $0.command { return true } else { return false } }
+        XCTAssertEqual(bends.count, 3, "up, and up and down")
+        XCTAssertTrue(steps.contains { if case .vibrato(4, _) = $0.command { return true } else { return false } })
+        XCTAssertTrue(steps.contains { if case .play(_, 40, 0, _, .palmMuted) = $0.command { return true } else { return false } })
+        XCTAssertTrue(steps.contains { if case .play(_, 40, 0, _, .dead) = $0.command { return true } else { return false } })
+        XCTAssertTrue(steps.contains { if case .play(_, 76, 5, _, .harmonic) = $0.command { return true } else { return false } })
+        XCTAssertEqual(steps.map(\.time), steps.map(\.time).sorted())
+    }
+
+    // MARK: - Chords
+
+    func testEveryChordInTheLibrarySpellsItsName() throws {
+        let intervals: [String: Set<Int>] = [
+            "": [0, 4, 7], "m": [0, 3, 7], "5": [0, 7], "7": [0, 4, 7, 10], "maj7": [0, 4, 7, 11], "m7": [0, 3, 7, 10],
+            "sus2": [0, 2, 7], "sus4": [0, 5, 7], "7sus4": [0, 5, 7, 10], "add9": [0, 2, 4, 7], "m(add9)": [0, 2, 3, 7],
+            "6": [0, 4, 7, 9], "m6": [0, 3, 7, 9], "9": [0, 2, 4, 7, 10], "maj9": [0, 2, 4, 7, 11], "m9": [0, 2, 3, 7, 10],
+            "13": [0, 4, 7, 9, 10], "7♯9": [0, 3, 4, 7, 10], "dim": [0, 3, 6], "dim7": [0, 3, 6, 9], "m7♭5": [0, 3, 6, 10],
+            "aug": [0, 4, 8],
+        ]
+        let letters = ["C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11]
+        func pitchClass(_ note: Substring) -> Int {
+            (letters[String(note.prefix(1))]! + (note.contains("♯") ? 1 : 0) + (note.contains("♭") ? 11 : 0)) % 12
+        }
+        XCTAssertGreaterThanOrEqual(ChordLibrary.chords.count, 80)
+        XCTAssertEqual(Set(ChordLibrary.chords.map(\.id)).count, ChordLibrary.chords.count, "no shape twice")
+        for chord in ChordLibrary.chords {
+            let halves = chord.name.split(separator: "/")
+            let rootLength = halves[0].dropFirst().hasPrefix("♯") || halves[0].dropFirst().hasPrefix("♭") ? 2 : 1
+            let root = pitchClass(halves[0].prefix(rootLength))
+            var expected = try XCTUnwrap(intervals[String(halves[0].dropFirst(rootLength))], chord.name)
+            let sounded = Set(chord.notes.map { ($0.midi - root + 120) % 12 })
+            if halves.count > 1 { expected.insert((pitchClass(halves[1]) - root + 12) % 12) }
+            XCTAssertTrue(sounded.isSubset(of: expected), "\(chord.id): \(sounded)")
+            // The fifth may be left out of a big chord, nothing else.
+            XCTAssertTrue(expected.subtracting(sounded).isSubset(of: [7]), "\(chord.id): \(sounded)")
+            XCTAssertEqual(chord.notes.map(\.midi).min()! % 12, halves.count > 1 ? pitchClass(halves[1]) : root, "\(chord.id): bass")
+            XCTAssertFalse(chord.fullName.isEmpty)
+        }
+        XCTAssertEqual(ChordLibrary.chord(named: "F♯m7")?.fullName, "F♯ minor seventh")
+        XCTAssertEqual(ChordLibrary.chord(named: "D/F♯")?.fullName, "D major with F♯ in the bass")
+    }
+
+    func testEveryChordFitsAHand() {
+        for chord in ChordLibrary.chords {
+            XCTAssertEqual(chord.frets.count, 6, chord.id)
+            XCTAssertEqual(chord.fingers.count, 6, chord.id)
+            let pressed = chord.notes.filter { $0.fret > 0 }
+            XCTAssertTrue(pressed.allSatisfy { (1...4).contains($0.finger ?? 0) }, "\(chord.id): every fretted note has a finger")
+            XCTAssertTrue(chord.notes.filter { $0.fret == 0 }.allSatisfy { $0.finger == nil }, chord.id)
+            let frets = pressed.map(\.fret)
+            XCTAssertLessThanOrEqual((frets.max() ?? 0) - (frets.min() ?? 0), 3, chord.id)
+            for (_, held) in Dictionary(grouping: pressed, by: \.finger) {
+                XCTAssertEqual(Set(held.map(\.fret)).count, 1, "\(chord.id): a finger holds one fret")
+            }
+            XCTAssertTrue(pressed.allSatisfy { (chord.firstFret...(chord.firstFret + 4)).contains($0.fret) }, "\(chord.id): fits the diagram")
+        }
+        XCTAssertEqual(ChordLibrary.chord(named: "Bm")?.barre?.fret, 2)
+        XCTAssertNil(ChordLibrary.chord(named: "C")?.barre)
+        XCTAssertEqual(ChordLibrary.chord(withFrets: [1: 3, 2: 2, 3: 0, 4: 1, 5: 0])?.name, "C")
+        XCTAssertNil(ChordLibrary.chord(withFrets: [0: 9]))
     }
 
     // MARK: - The course

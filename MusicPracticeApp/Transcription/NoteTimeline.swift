@@ -10,6 +10,8 @@ struct NoteTimeline: Equatable, Sendable {
         var fret: Int
         /// Fretting finger (1 index ... 4 little), when the music says.
         var finger: Int?
+        /// How it is played, as in `ScoreDocument`.
+        var technique: [String]? = nil
         /// Seconds into the song.
         var start: Double
         var end: Double
@@ -50,7 +52,7 @@ struct NoteTimeline: Equatable, Sendable {
                         events[previous].end = max(events[previous].end, beatEnd)
                     } else {
                         events.append(Note(midi: note.midi, string: note.string, fret: note.fret, finger: note.finger,
-                                           start: beat.time, end: beatEnd))
+                                           technique: note.technique, start: beat.time, end: beatEnd))
                     }
                 }
             }
