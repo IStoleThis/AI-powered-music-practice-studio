@@ -186,18 +186,30 @@ struct SheetMusicView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// The tuning this music needs, and the one the guitar most likely has now, if they differ.
+    private var retuning: (to: Tuning, from: Tuning)? {
+        if let lesson { return lesson.lesson.retuning.map { (lesson.lesson.tuning, $0) } }
+        guard let transcription = library.guitarTranscription else { return nil }
+        let now = GuitarInHand.tuning ?? .standard
+        return transcription.tuning.midi == now.midi ? nil : (transcription.tuning, now)
+    }
+
     @ViewBuilder private var tuningCard: some View {
-        if let lesson, !isTuned, let before = lesson.lesson.retuning {
-            TuningCard(tuning: lesson.lesson.tuning, from: before) {
+        if !isTuned, let retuning {
+            TuningCard(tuning: retuning.to, from: retuning.from) {
                 Haptics.success()
-                GuitarInHand.tuning = lesson.lesson.tuning
+                GuitarInHand.tuning = retuning.to
                 withAnimation(.easeInOut(duration: 0.2)) { isTuned = true }
             }
         }
     }
 
     @ViewBuilder private var guide: some View {
-        if let lesson { LessonGuideCard(lesson: lesson.lesson, isExpanded: $guideExpanded) }
+        if let lesson {
+            LessonGuideCard(lesson: lesson.lesson, isExpanded: $guideExpanded)
+        } else if let document, document.noteCount > 0 {
+            SongGuideCard(document: document, isExpanded: $guideExpanded)
+        }
     }
 
     /// On its side the score fills the screen, except for the top of the next card: that shows
@@ -310,8 +322,8 @@ struct SheetMusicView: View {
             documentVersion += 1
             return
         }
-        // Rebuilt whenever a score setting changes; this takes a few milliseconds. A lesson's score
-        // is written straight from its tab.
+        // Rebuilt whenever a score setting changes; this takes a few hundredths of a second. A lesson's
+        // score is written straight from its tab.
         let built = lesson.flatMap { try? LessonScore.document(for: $0.lesson) }
             ?? ScoreBuilder.build(transcription, title: song.title, songDuration: library.duration)
         document = built
@@ -674,8 +686,7 @@ struct SheetMusicView: View {
 
     private var summary: String? {
         guard let transcription = library.guitarTranscription else { return nil }
-        let settings = transcription.settings
-        return "\(transcription.key.name) · \(Int(transcription.tempoBPM.rounded())) BPM · \(settings.beatsPerBar)/4"
+        return "\(transcription.key.name) · \(Int(transcription.tempoBPM.rounded())) BPM · \(transcription.meterName)"
     }
 
     // MARK: - Settings
@@ -693,57 +704,7 @@ struct SheetMusicView: View {
 
     private var settingsMenu: some View {
         Menu {
-            if lesson == nil, let transcription = library.guitarTranscription {
-                Section("Time signature") {
-                    Picker("Time signature", selection: Binding(get: { settings.beatsPerBar },
-                                                                set: { value in change { $0.beatsPerBar = value } })) {
-                        ForEach([2, 3, 4], id: \.self) { beats in
-                            Text("\(beats)/4").tag(beats)
-                        }
-                    }
-                }
-                Section("Bar lines") {
-                    Button {
-                        change { $0.barOffset -= 1 }
-                    } label: {
-                        Label("Move one beat earlier", systemImage: "arrow.left")
-                    }
-                    Button {
-                        change { $0.barOffset += 1 }
-                    } label: {
-                        Label("Move one beat later", systemImage: "arrow.right")
-                    }
-                    if settings.barOffset != transcription.detectedBarOffset {
-                        Button {
-                            change { $0.barOffset = transcription.detectedBarOffset }
-                        } label: {
-                            Label("Back to detected", systemImage: "arrow.uturn.backward")
-                        }
-                    }
-                }
-                Section("Tempo") {
-                    Picker("Tempo", selection: Binding(get: { settings.tempoMultiplier },
-                                                       set: { value in change { $0.tempoMultiplier = value } })) {
-                        let detected = BeatGrid.tempoBPM(of: transcription.beats)
-                        Text("As detected (\(Int(detected.rounded())) BPM)").tag(1.0)
-                        Text("Half time (\(Int((detected / 2).rounded())) BPM)").tag(0.5)
-                        Text("Double time (\(Int((detected * 2).rounded())) BPM)").tag(2.0)
-                    }
-                }
-                Section("Key") {
-                    Menu {
-                        Picker("Key", selection: Binding(get: { settings.keyOverride },
-                                                         set: { value in change { $0.keyOverride = value } })) {
-                            Text("Detected: \(transcription.detectedKey.name)").tag(MusicalKey?.none)
-                            ForEach(MusicalKey.all, id: \.self) { key in
-                                Text(key.name).tag(MusicalKey?.some(key))
-                            }
-                        }
-                    } label: {
-                        Label("Key: \(transcription.key.name)", systemImage: "music.quarternote.3")
-                    }
-                }
-            }
+            if lesson == nil, let transcription = library.guitarTranscription { songSettings(transcription) }
             Section("Size") {
                 Button {
                     zoom = zoomSteps.last(where: { $0 < zoom - 0.001 }) ?? zoom
@@ -777,6 +738,82 @@ struct SheetMusicView: View {
         }
         .accessibilityLabel("Score settings")
     }
+
+    /// How the song is written out. None of this finds the notes again.
+    @ViewBuilder private func songSettings(_ transcription: GuitarTranscription) -> some View {
+        Section("Music") {
+            choice("Time", value: transcription.meterName, systemImage: "metronome", selection: \.meter) {
+                if let found = transcription.detectedMeter {
+                    Text("As found: mostly \(name(of: found))").tag([Int]?.none)
+                } else {
+                    Text("\(transcription.settings.beatsPerBar)/4").tag([Int]?.none)
+                }
+                ForEach(ScoreSettings.meters, id: \.self) { meter in
+                    Text(name(of: meter)).tag([Int]?.some(meter))
+                }
+            }
+            choice("Tuning", value: transcription.tuning.name, systemImage: "tuningfork", selection: \.tuning) {
+                let found = transcription.detectedTuning.flatMap { midi in Tuning.common.first { $0.midi == midi } }
+                Text("As found: \((found ?? .standard).name)").tag([Int]?.none)
+                ForEach(Tuning.common, id: \.self) { tuning in
+                    Text(tuning.name).tag([Int]?.some(tuning.midi))
+                }
+            }
+            choice("Key", value: transcription.key.name, systemImage: "music.quarternote.3", selection: \.keyOverride) {
+                Text("As found: \(transcription.detectedKey.name)").tag(MusicalKey?.none)
+                ForEach(MusicalKey.all, id: \.self) { key in
+                    Text(key.name).tag(MusicalKey?.some(key))
+                }
+            }
+            let detected = BeatGrid.tempoBPM(of: transcription.beats) / (transcription.beatUnit == 8 ? 2 : 1)
+            choice("Tempo", value: "\(Int(transcription.tempoBPM.rounded())) BPM", systemImage: "speedometer", selection: \.tempoMultiplier) {
+                Text("As found (\(Int(detected.rounded())) BPM)").tag(1.0)
+                Text("Half time (\(Int((detected / 2).rounded())) BPM)").tag(0.5)
+                Text("Double time (\(Int((detected * 2).rounded())) BPM)").tag(2.0)
+            }
+        }
+        Section("Bar lines") {
+            Button {
+                change { $0.barOffset -= 1 }
+            } label: {
+                Label("Move one count earlier", systemImage: "arrow.left")
+            }
+            Button {
+                change { $0.barOffset += 1 }
+            } label: {
+                Label("Move one count later", systemImage: "arrow.right")
+            }
+            if settings.barOffset != transcription.detectedBarOffset {
+                Button {
+                    change { $0.barOffset = transcription.detectedBarOffset }
+                } label: {
+                    Label("Back to where they were found", systemImage: "arrow.uturn.backward")
+                }
+            }
+        }
+        Section("Show") {
+            Toggle(isOn: Binding(get: { settings.hidesChordNames != true }, set: { isOn in change { $0.hidesChordNames = isOn ? nil : true } })) {
+                Label("Chord names", systemImage: "textformat")
+            }
+            Toggle(isOn: Binding(get: { settings.hidesTechniques != true }, set: { isOn in change { $0.hidesTechniques = isOn ? nil : true } })) {
+                Label("Bends, slides and other signs", systemImage: "scribble.variable")
+            }
+        }
+    }
+
+    /// One setting as a menu of its own that shows what is chosen.
+    private func choice<Value: Hashable>(_ title: String, value: String, systemImage: String,
+                                         selection: WritableKeyPath<ScoreSettings, Value>,
+                                         @ViewBuilder options: () -> some View) -> some View {
+        Menu {
+            Picker(title, selection: Binding(get: { settings[keyPath: selection] },
+                                             set: { value in change { $0[keyPath: selection] = value } }), content: options)
+        } label: {
+            Label("\(title): \(value)", systemImage: systemImage)
+        }
+    }
+
+    private func name(of meter: [Int]) -> String { meter.map(String.init).joined(separator: "/") }
 }
 
 // MARK: - Live guitar guidance
@@ -797,12 +834,12 @@ private struct LiveGuitarFretboardCard: View {
         let midi: Int
         let string: Int
         let fret: Int
-        /// The finger the music asks for (lessons), if any.
+        /// The finger the music asks for, or a suggestion for a song.
         let finger: Int?
-        /// How to play it, beyond picking (lessons).
+        /// How to play it, beyond picking.
         let techniques: [Technique]
         var id: String { "\(midi)-\(string)-\(fret)" }
-        /// The music itself says how to play it, so it isn't a guess.
+        /// The music says how to play it.
         var isExplained: Bool { finger != nil || !techniques.isEmpty }
     }
 
@@ -901,7 +938,9 @@ private struct LiveGuitarFretboardCard: View {
             case .hammer: return "Hammer down · \(finger)"
             case .legato: return "Don't pick · \(finger)"
             case .slide: return "Slide · \(finger)"
-            case .bend, .halfBend, .bendRelease: return "Bend · \(finger)"
+            case .preBendRelease, .halfPreBendRelease: return "Bend first, then pick · \(finger)"
+            case .bend, .halfBend, .wideBend: return "Bend · \(finger)"
+            case .bendRelease, .halfBendRelease, .wideBendRelease: return "Bend and let down · \(finger)"
             case .vibrato: return "Vibrato · \(finger)"
             case .palmMute: return "Palm mute · \(finger)"
             case .accent, .letRing: continue
