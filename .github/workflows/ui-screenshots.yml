@@ -118,6 +118,9 @@ jobs:
           shoot 14-sheet-music-tab -screenshotTab practice -screenshotSheet YES -sheetMusicLayout tab
           shoot 15-sheet-music-playing -screenshotTab practice -screenshotSheet YES -screenshotSheetPlay YES -sheetMusicLayout notation
           shoot 16-sheet-music-what-you-hear -screenshotTab practice -screenshotSheet YES -screenshotSound YES -sheetMusicLayout tab
+          shoot 16b-sheet-music-how-to-play -screenshotTab practice -screenshotSheet YES -screenshotGuide YES -sheetMusicLayout tab
+          shoot 16c-sheet-music-tuning -screenshotTab practice -screenshotSheet YES -screenshotDropD YES -sheetMusicLayout both
+          shoot 16d-practice-notes-from-before -screenshotTab practice -screenshotScroll sheetmusic -screenshotOldNotes YES
           # The guitar course, with sample progress (partway through level 3).
           shoot 21-learn -screenshotTab learn
           shoot 22-learn-riff-generator -screenshotTab learn -screenshotScroll riffs
@@ -147,7 +150,7 @@ jobs:
           shoot 43-learn-locked-tier -screenshotTab learn -screenshotScroll god
           shoot 44-lesson-odd-tuning -screenshotTab learn -screenshotLessonID 17-2 -screenshotLessonFingers YES
           shoot 45-lesson-signs -screenshotTab learn -screenshotLessonID 24-3 -screenshotLesson YES
-          # Runs the real note detection (Basic Pitch through ONNX Runtime) on the demo guitar track.
+          # Runs the real detection (notes, beat and chords through ONNX Runtime) on the demo song.
           WAIT=360 shoot 17-sheet-music-detected -screenshotTab practice -screenshotScroll sheetmusic -screenshotDetect YES
           DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)
           for notes in "$DATA"/Documents/Songs/*-guitar-notes.json; do
@@ -158,8 +161,10 @@ jobs:
           notes = t["notes"]
           pitches = sorted({n["p"] for n in notes})
           print(f"detected {len(notes)} notes, pitches {pitches[:12]}{'…' if len(pitches) > 12 else ''}")
-          print(f"{len(t['beats'])} beats, key {t['detectedKey']} (confidence {t['keyConfidence']:.2f}), "
-                f"{t['detectedBeatsPerBar']}/4, bar offset {t['detectedBarOffset']}")
+          print(f"{len(t['beats'])} beats, bars start at {t.get('barStarts')}, key {t['detectedKey']} "
+                f"(confidence {t['keyConfidence']:.2f}), time {t.get('detectedMeter')}, open strings {t.get('detectedTuning')}")
+          print("chords:", [(round(c["s"], 2), c["r"], c["q"]) for c in t.get("chords", [])])
+          print("played:", {how: sum(how in n.get("t", []) for n in notes) for how in sorted({how for n in notes for how in n.get("t", [])})})
           PY
           done
           # The demo song's guitar track holds two guitars (riff left, chords right): the prompt, then

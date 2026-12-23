@@ -9,7 +9,7 @@ Build a local-first music practice studio. The first instrument workflow is guit
 1. Library and import — Files picker adapters import user-accessible audio into app-managed project storage.
 2. Audio playback — AVFoundation handles original-song decoding, playback, seeking, and playback rate. StemPlaybackEngine uses AVAudioEngine player nodes for synchronized multi-track playback and per-stem gain/mute.
 3. Source separation — Apple's Core ML runtime runs HTDemucs v4 locally. The four-stem model returns drums, bass, other and vocals; the UI only offers stems actually produced. Model installation is on-demand and checksum-verified. A dedicated guitar stem is not assumed.
-4. Transcription — isolated audio is converted into timestamped note events with confidence values. Spotify's Basic Pitch model runs through ONNX Runtime; beats, downbeats and key come from the full song and the detected notes (`Transcription/`, see GUITAR_SHEET_MUSIC.md).
+4. Transcription — isolated audio is converted into timestamped note events with confidence values. Spotify's Basic Pitch model runs through ONNX Runtime and hears the guitar track; Beat This! and ChordNet hear beats, bars and chords in the full song. Plain Swift turns that into notes, techniques, key and tuning (`Transcription/`, see GUITAR_SHEET_MUSIC.md).
 5. Guitar arrangement — note events are mapped to playable string/fret positions. Multiple valid positions are ranked for beginner-friendly movement.
 6. Notation — note events are quantised into bars (`ScoreBuilder`) and drawn by alphaTab in a web view as notation, tablature, or both, with a cursor that follows playback.
 7. Practice engine — metronome, count-in, section markers, A/B looping, and speed control.
