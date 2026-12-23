@@ -139,8 +139,9 @@ When the song plays, the page lays the score out again up to 1.7 times larger, a
 normal size shortly after it pauses. Lines then hold fewer bars, usually one on a phone held upright,
 so the bar being played fills the width with the next one below it. How large depends on the music
 and the screen: `score.js` estimates the width the busiest bar needs for its fret numbers not to
-touch, and keeps at least half of the next line in view (or, on a phone on its side, the whole line
-being played). When the next line can't be seen in full, the page turns to it halfway through the
+touch, and keeps at least half of the next line in view. On a phone on its side the whole line being
+played has to fit; when chord names and signs make the lines tall, the music may even get a little
+smaller there. When the next line can't be seen in full, the page turns to it halfway through the
 last note of this one, so it can be read 0.3 to 0.8 seconds before it starts. While you scroll by
 hand the page doesn't pull you back for three seconds.
 

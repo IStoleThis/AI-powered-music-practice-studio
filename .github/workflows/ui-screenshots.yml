@@ -167,6 +167,8 @@ jobs:
           print("played:", {how: sum(how in n.get("t", []) for n in notes) for how in sorted({how for n in notes for how in n.get("t", [])})})
           PY
           done
+          # The score of what was just detected.
+          shoot 17b-sheet-music-as-detected -screenshotTab practice -screenshotSheet YES -screenshotKeepSongs YES -sheetMusicLayout both
           # The demo song's guitar track holds two guitars (riff left, chords right): the prompt, then
           # the real guitar finder splitting it in the simulator.
           shoot 18-practice-more-guitars -screenshotTab practice -screenshotScroll instruments -screenshotGuitars YES

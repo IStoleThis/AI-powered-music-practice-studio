@@ -79,7 +79,8 @@ enum DemoContent {
     /// Writes the sample songs before the library loads. Call once at launch.
     static func prepareIfRequested() {
         #if DEBUG
-        guard isActive else { return }
+        // The screen after a note detection keeps its songs, to open what was found.
+        guard isActive, !flag("screenshotKeepSongs") else { return }
         let songs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Songs", isDirectory: true)
         try? FileManager.default.removeItem(at: songs)
