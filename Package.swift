@@ -17,7 +17,7 @@ let package = Package(
                       "MusicPracticeApp.xcodeproj", "ONNXRuntime-Bridging-Header.h", "Score", "ScoreWeb", "Spotify", "app"],
             sources: ["Transcription", "Synth", "Separation", "Learning"]
         ),
-        .testTarget(name: "TranscriptionTests", dependencies: ["MusicPracticeCore"], path: "TranscriptionTests"),
+        .testTarget(name: "TranscriptionTests", dependencies: ["MusicPracticeCore"], path: "TranscriptionTests", exclude: ["Fixtures"]),
         .testTarget(name: "SynthTests", dependencies: ["MusicPracticeCore"], path: "SynthTests"),
         .testTarget(name: "SeparationTests", dependencies: ["MusicPracticeCore"], path: "SeparationTests"),
         .testTarget(name: "LearningTests", dependencies: ["MusicPracticeCore"], path: "LearningTests")

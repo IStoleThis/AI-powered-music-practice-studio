@@ -116,9 +116,15 @@ enum ScoreBuilder {
             if events.last?.tick == tick { events[events.count - 1].add(strum) } else { events.append(Event(tick: tick, notes: strum)) }
         }
         for index in events.indices { events[index].notes.sort { ($0.start, $0.midi) < ($1.start, $1.midi) } }
-        let lengths = writtenLengths(of: events, grid: grid, isCompound: rhythm.isCompound)
-        let measures = layOutBars(transcription, meter: meter, isCompound: rhythm.isCompound, isOdd: isOdd,
+        var lengths = writtenLengths(of: events, grid: grid, isCompound: rhythm.isCompound)
+        var measures = layOutBars(transcription, meter: meter, isCompound: rhythm.isCompound, isOdd: isOdd,
                                   from: events.first?.tick ?? 0, to: (events.last?.tick ?? 0) + (lengths.last ?? 1) - 1)
+        if let last = events.last, let bar = measures.last, last.tick < bar.start,
+           last.tick + lengths[lengths.count - 1] - bar.start < beatTicks {
+            // No bar of its own for the tail of the last note.
+            lengths[lengths.count - 1] = bar.start - last.tick
+            measures.removeLast()
+        }
 
         // 2. Strings, frets and fingers.
         let chords = transcription.chords ?? []
@@ -523,16 +529,30 @@ enum ScoreBuilder {
         var event: Int?
     }
 
-    /// Notes last until the next ones unless they clearly stopped early.
+    /// Notes last until the next ones unless they clearly stopped early. Then they end on the simplest
+    /// place close by.
     private static func writtenLengths(of events: [Event], grid: BeatGrid, isCompound: Bool) -> [Int] {
-        let step = isCompound ? 8 : 6
-        return events.enumerated().map { index, event in
+        events.enumerated().map { index, event in
+            let start = event.tick, next = index + 1 < events.count ? events[index + 1].tick : nil
             let end = event.notes.map { Int((grid.position(of: $0.end) * Double(beatTicks) + 0.5).rounded(.down)) }.max()!
-            let held = end - event.tick
-            let rounded = max(step, Int((Double(held) / Double(step) + 0.5).rounded(.down)) * step)
-            guard index + 1 < events.count else { return min(rounded, 96) }
-            let gap = events[index + 1].tick - event.tick
-            return gap <= 12 || 2 * held >= gap ? gap : min(gap, rounded)
+            let held = end - start
+            if let next, next - start <= 12 || 2 * held >= next - start { return next - start }
+
+            let place = floorMod(start, beatTicks)
+            let isTripleBeat = isCompound || place % 3 != 0 || next.map { next in
+                next % 3 != 0 && RhythmReader.floorDivide(next, beatTicks) == RhythmReader.floorDivide(start, beatTicks)
+            } == true
+            let step: Int
+            if isTripleBeat {
+                step = place % 8 == 0 ? 8 : 4
+            } else if place % 12 == 0 && held >= 10 {
+                step = place == 0 && held >= 36 ? 24 : 12
+            } else {
+                step = place % 6 == 0 ? 6 : 3
+            }
+            let nearest = Int((Double(end) / Double(step) + 0.5).rounded(.down)) * step
+            let first = (RhythmReader.floorDivide(start, step) + 1) * step
+            return min(max(nearest, first) - start, next.map { $0 - start } ?? 96)
         }
     }
 
