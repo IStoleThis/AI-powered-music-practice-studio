@@ -94,7 +94,16 @@ struct Tuning: Equatable, Hashable, Sendable {
     /// The open tuning math rock and Midwest emo are known for.
     static let facgce = Tuning(name: "FACGCE", midi: [41, 45, 48, 55, 60, 64])
 
+    static let halfStepDown = Tuning(name: "Half step down", midi: [39, 44, 49, 54, 58, 63])
+    static let wholeStepDown = Tuning(name: "Whole step down", midi: [38, 43, 48, 53, 57, 62])
+    static let dropCSharp = Tuning(name: "Drop C♯", midi: [37, 44, 49, 54, 58, 63])
+    static let dropC = Tuning(name: "Drop C", midi: [36, 43, 48, 53, 57, 62])
+    static let dropB = Tuning(name: "Drop B", midi: [35, 42, 47, 52, 56, 61])
+
+    /// The tunings lessons are written for.
     static let all = [standard, dropD, facgce]
+    /// The tunings songs are commonly played in.
+    static let common = [standard, halfStepDown, dropD, wholeStepDown, dropCSharp, dropC, dropB]
 
     /// The open note of a string, 1 = high E ... 6 = low E.
     func open(_ string: Int) -> Int { midi[6 - string] }
