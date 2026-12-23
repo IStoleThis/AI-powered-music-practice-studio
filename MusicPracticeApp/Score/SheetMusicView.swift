@@ -81,8 +81,8 @@ struct SheetMusicView: View {
     @State private var hasPeeked = false
     /// Times the music has started over, to count bars with and without the click.
     @State private var roundsPlayed = 0
-    /// The speed of the last full round, while it gets faster.
-    @State private var lastRoundRate: Float?
+    /// How the last full round went, while the whole piece repeats.
+    @State private var lastRound: LessonRun?
 
     private let zoomSteps = [0.8, 0.9, 1.0, 1.15, 1.3, 1.5]
     private var bars: [ScoreDocument.Bar] { document?.bars ?? [] }
@@ -128,10 +128,11 @@ struct SheetMusicView: View {
         .onChange(of: repeats) { mode in
             if mode == .off { getsFaster = false }
             roundsPlayed = 0
+            lastRound = nil
             tick()
         }
         .onChange(of: getsFaster) { isOn in
-            lastRoundRate = nil
+            lastRound = nil
             // There has to be a next time around.
             if isOn, repeats == .off { repeats = .song }
         }
@@ -142,6 +143,7 @@ struct SheetMusicView: View {
         .onChange(of: isPeeking) { peeking in if peeking { hasPeeked = true } }
         .onChange(of: fromMemory) { isOn in
             isPeeking = false
+            lastRound = nil
             hasPeeked = isOn && library.currentTime > (bars.first?.start ?? 0)   // seen what came before
         }
         .onChange(of: guitarSound) { _ in
@@ -211,6 +213,9 @@ struct SheetMusicView: View {
             }
         }
         if DemoContent.flag("screenshotMemory") { fromMemory = true }
+        if DemoContent.flag("screenshotPeek") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { isPeeking = true }
+        }
         if DemoContent.flag("screenshotHarder") {
             getsFaster = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
@@ -521,16 +526,20 @@ struct SheetMusicView: View {
     /// The music starts over: a notch faster if the player wants that, up to one and a half times.
     private func startNextRound() {
         roundsPlayed += 1
+        if repeats == .song { lastRound = thisRound }
         guard getsFaster else { return }
-        if repeats == .song { lastRoundRate = library.playbackRate }
         library.playbackRate = min(((library.playbackRate + 0.05) * 20).rounded() / 20, 1.5)
     }
 
-    /// What the player can be proud of: the speed of the last full round when it kept getting faster,
-    /// and whether the notes stayed hidden.
+    /// The speed, and whether the notes stayed hidden.
+    private var thisRound: LessonRun {
+        LessonRun(speed: Double(library.playbackRate), fromMemory: fromMemory && !hasPeeked)
+    }
+
+    /// Counts this round if it has got to its last bar. When the music has just started over, that is
+    /// the round before.
     private func finishLesson() {
-        let rate = getsFaster ? lastRoundRate ?? library.playbackRate : library.playbackRate
-        onLessonFinished?(LessonRun(speed: Double(rate), fromMemory: fromMemory && !hasPeeked))
+        onLessonFinished?(barIndex >= bars.count - 1 ? thisRound : lastRound ?? thisRound)
     }
 
     /// Two bars with the click, two without. It turns on and off halfway between the last click of a

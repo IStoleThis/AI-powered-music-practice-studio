@@ -139,6 +139,7 @@ jobs:
           shoot 37-lesson-tapping -screenshotTab learn -screenshotLessonID 16-1 -screenshotLessonFingers YES -sheetMusicLayout tab
           shoot 38-lesson-odd-time -screenshotTab learn -screenshotLessonID 14-2 -screenshotLesson YES -sheetMusicLayout both
           shoot 39-lesson-from-memory -screenshotTab learn -screenshotLessonID 13-5 -screenshotLesson YES -screenshotMemory YES
+          shoot 39b-lesson-peeking -screenshotTab learn -screenshotLessonID 13-5 -screenshotLesson YES -screenshotMemory YES -screenshotPeek YES
           shoot 40-lesson-harder -screenshotTab learn -screenshotLessonID 13-5 -screenshotHarder YES
           shoot 41-boss-beaten -screenshotTab learn -screenshotLessonID 15-5 -screenshotLessonDone YES -sheetMusicLayout tab
           ls -la "$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)/Documents/Songs/Lessons" || echo "warning: no lesson audio was written"
