@@ -139,6 +139,8 @@
         halfBendRelease: function (note) { bend(note, [[0, 0], [15, 2], [35, 2], [50, 0], [60, 0]]); },
         preBendRelease: function (note) { bend(note, [[0, 4], [20, 4], [50, 0], [60, 0]]); },
         halfPreBendRelease: function (note) { bend(note, [[0, 2], [20, 2], [50, 0], [60, 0]]); },
+        wideBend: function (note) { bend(note, [[0, 0], [20, 6], [60, 6]]); },
+        wideBendRelease: function (note) { bend(note, [[0, 0], [15, 6], [35, 6], [50, 0], [60, 0]]); },
         vibrato: function (note) { note.vibrato = model.VibratoType.Slight; },
         palmMute: function (note) { note.isPalmMute = true; },
         dead: function (note) { note.isDead = true; },

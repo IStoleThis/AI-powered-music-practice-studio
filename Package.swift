@@ -13,7 +13,7 @@ let package = Package(
         // plays the synth.
         .target(
             name: "MusicPracticeCore", path: "MusicPracticeApp",
-            exclude: ["App", "Assets.xcassets", "Audio", "BasicPitch", "Docs", "Guitar", "Info.plist", "Models",
+            exclude: ["App", "Assets.xcassets", "Audio", "BasicPitch", "Docs", "Guitar", "Info.plist", "Models", "MusicModels",
                       "MusicPracticeApp.xcodeproj", "ONNXRuntime-Bridging-Header.h", "Score", "ScoreWeb", "Spotify", "app"],
             sources: ["Transcription", "Synth", "Separation", "Learning"]
         ),
