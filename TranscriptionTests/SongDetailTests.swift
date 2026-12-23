@@ -162,13 +162,25 @@ final class RhythmReaderTests: XCTestCase {
 
     /// Times for places in beats, played a little unevenly and `late` seconds behind the beat.
     private func times(_ places: [Double], late: Double = 0, uneven: Double = 0.006) -> [Double] {
-        places.enumerated().map { 1 + $0.element * 0.5 + late + ($0.offset % 3 == 0 ? uneven : $0.offset % 3 == 1 ? -uneven : 0) }
+        places.enumerated().map { index, place -> Double in
+            let slip = index % 3 == 0 ? uneven : index % 3 == 1 ? -uneven : 0
+            return 1 + place * 0.5 + late + slip
+        }
     }
 
     private func ticks(_ places: [Double]) -> [Int] { places.map { Int(($0 * 24).rounded()) } }
 
+    /// The same places in every one of some beats.
+    private func every(_ beats: Range<Int>, _ inside: [Double]) -> [Double] {
+        var places: [Double] = []
+        for beat in beats { places += inside.map { Double(beat) + $0 } }
+        return places
+    }
+
+    private let eighths = [0, 0.5], thirds = [0, 1 / 3.0, 2 / 3.0]
+
     func testEighthsAndSixteenths() {
-        let places = (0..<8).flatMap { [Double($0), Double($0) + 0.5] } + (8..<12).flatMap { beat in [0, 0.25, 0.5, 0.75].map { Double(beat) + $0 } }
+        let places = every(0..<8, eighths) + every(8..<12, [0, 0.25, 0.5, 0.75])
         // A guitarist who is 40 ms behind the beat still plays eighth notes.
         let reading = RhythmReader.read(times(places, late: 0.04), beats: beats)
         XCTAssertEqual(reading.ticks, ticks(places))
@@ -178,22 +190,21 @@ final class RhythmReaderTests: XCTestCase {
     }
 
     func testTripletsAmongEighths() {
-        let places = (0..<9).flatMap { [Double($0), Double($0) + 0.5] } + [9, 9 + 1 / 3.0, 9 + 2 / 3.0, 10, 11]
+        let places = every(0..<9, eighths) + every(9..<10, thirds) + [10, 11]
         let reading = RhythmReader.read(times(places), beats: beats)
         XCTAssertEqual(reading.ticks, ticks(places))
         XCTAssertFalse(reading.isCompound)
     }
 
     func testSwungEighthsAreWrittenEven() {
-        let written = (0..<14).flatMap { [Double($0), Double($0) + 0.5] }
-        let played = written.map { $0.truncatingRemainder(dividingBy: 1) == 0 ? $0 : $0 + 0.16 }
+        let written = every(0..<14, eighths), played = every(0..<14, [0, 0.66])
         let reading = RhythmReader.read(times(played), beats: beats)
         XCTAssertEqual(reading.ticks, ticks(written))
         XCTAssertEqual(reading.swing, 0.66, accuracy: 0.03)
     }
 
     func testBeatsThatAlwaysSplitInThree() {
-        let places = (0..<12).flatMap { beat in [0, 1 / 3.0, 2 / 3.0].map { Double(beat) + $0 } }
+        let places = every(0..<12, thirds)
         let reading = RhythmReader.read(times(places), beats: beats)
         XCTAssertTrue(reading.isCompound)
         XCTAssertEqual(reading.ticks, ticks(places))
@@ -204,7 +215,7 @@ final class RhythmReaderTests: XCTestCase {
     }
 
     func testStraightFeelHasNoTriplets() {
-        let places = (0..<12).flatMap { beat in [0, 1 / 3.0, 2 / 3.0].map { Double(beat) + $0 } }
+        let places = every(0..<12, thirds)
         XCTAssertTrue(RhythmReader.read(times(places), beats: beats, feel: .straight).ticks.allSatisfy { $0 % 3 == 0 })
     }
 
@@ -351,13 +362,15 @@ final class PitchGestureTests: XCTestCase {
     }
 
     func testBends() {
-        let bend = PitchGesture.read(path(0.8) { 62 + 2 * min(1, max(0, ($0 - 0.05) / 0.12)) }, midi: 62)
+        /// From 0 to 1 within a tenth of a second.
+        func rise(_ time: Double, from start: Double) -> Double { min(1, max(0, (time - start) / 0.1)) }
+        let bend = PitchGesture.read(path(0.8) { 62 + 2 * rise($0, from: 0.05) }, midi: 62)
         XCTAssertEqual(bend.gesture.bend, 2)
         XCTAssertFalse(bend.gesture.isReleased)
         XCTAssertEqual(bend.fretted, 62)
-        let half = PitchGesture.read(path(0.8) { 62 + min(1, max(0, ($0 - 0.05) / 0.1)) }, midi: 62)
+        let half = PitchGesture.read(path(0.8) { 62 + rise($0, from: 0.05) }, midi: 62)
         XCTAssertEqual(half.gesture.bend, 1)
-        let release = PitchGesture.read(path(1) { 62 + 2 * min(1, max(0, ($0 - 0.05) / 0.12)) - 2 * min(1, max(0, ($0 - 0.55) / 0.12)) }, midi: 62)
+        let release = PitchGesture.read(path(1) { 62 + 2 * (rise($0, from: 0.05) - rise($0, from: 0.55)) }, midi: 62)
         XCTAssertEqual(release.gesture.bend, 2)
         XCTAssertTrue(release.gesture.isReleased)
     }
@@ -469,7 +482,8 @@ final class ScoreDetailTests: XCTestCase {
     }
 
     func testTwelveEight() {
-        let notes = (0..<12).flatMap { beat in (0..<3).map { note(52 + $0 * 3, Double(beat) + Double($0) / 3, 1 / 3.0) } }
+        var notes: [DetectedNote] = []
+        for index in 0..<36 { notes.append(note(52 + index % 3 * 3, Double(index) / 3, 1 / 3.0)) }
         let document = build(song(notes))
         XCTAssertEqual(document.bars.map { $0.meter ?? [] }, Array(repeating: [12, 8], count: 3))
         XCTAssertEqual(document.bars[0].beats.map(\.duration), Array(repeating: 8, count: 12))
