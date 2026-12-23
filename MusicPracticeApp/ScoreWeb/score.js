@@ -136,6 +136,9 @@
         bend: function (note) { bend(note, [[0, 0], [20, 4], [60, 4]]); },
         halfBend: function (note) { bend(note, [[0, 0], [20, 2], [60, 2]]); },
         bendRelease: function (note) { bend(note, [[0, 0], [15, 4], [35, 4], [50, 0], [60, 0]]); },
+        halfBendRelease: function (note) { bend(note, [[0, 0], [15, 2], [35, 2], [50, 0], [60, 0]]); },
+        preBendRelease: function (note) { bend(note, [[0, 4], [20, 4], [50, 0], [60, 0]]); },
+        halfPreBendRelease: function (note) { bend(note, [[0, 2], [20, 2], [50, 0], [60, 0]]); },
         vibrato: function (note) { note.vibrato = model.VibratoType.Slight; },
         palmMute: function (note) { note.isPalmMute = true; },
         dead: function (note) { note.isDead = true; },
@@ -159,6 +162,18 @@
         return model.BeamingRules.createSimple(meter[0], meter[1], unit, groups.map(function (count) {
             return count * unit / meter[1];
         }));
+    }
+
+    // Writes a chord's name above the staff.
+    function nameChord(beat, name, staff) {
+        if (!staff.hasChord(name)) {
+            var chord = new model.Chord();
+            chord.name = name;
+            chord.showDiagram = false;
+            chord.showFingering = false;
+            staff.addChord(name, chord);
+        }
+        beat.chordId = name;
     }
 
     // Points of a bend: where in the note (0 to 60) and how far, in quarter tones.
@@ -195,6 +210,8 @@
                 var beats = Array(master.timeSignatureNumerator).fill(1);
                 master.beamingRules = beaming(barDoc.meter, barDoc.meter[1] === 4 ? beats : barDoc.groups || beats);
             }
+            // Swung eighth notes are written even, with a sign at the start that says so.
+            if (doc.feel === 'swing') master.tripletFeel = model.TripletFeel.Triplet8th;
             if (index === 0) {
                 master.tempoAutomations.push(model.Automation.buildTempoAutomation(false, 0, doc.tempo, 2));
             }
@@ -218,6 +235,7 @@
                     beat.tupletNumerator = beatDoc.tuplet[0];
                     beat.tupletDenominator = beatDoc.tuplet[1];
                 }
+                if (beatDoc.chord) nameChord(beat, beatDoc.chord, staff);
                 if (beatDoc.pick) beat.pickStroke = beatDoc.pick === 'up' ? model.PickStroke.Up : model.PickStroke.Down;
                 if (!beatDoc.rest) {
                     beatDoc.notes.forEach(function (noteDoc) {
