@@ -7,12 +7,35 @@ extension LessonKind {
         case .riff: return "bolt.fill"
         case .chords: return "square.grid.3x3.fill"
         case .song: return "music.note"
+        case .boss: return "bolt.shield.fill"
         }
     }
 }
 
-/// The guitar course, from the first open string to fast riffs: your level and progress, the
-/// next lesson, today's challenge, the riff generator and every lesson in order.
+extension LessonTier {
+    var systemImage: String {
+        switch self {
+        case .essentials: return "guitars.fill"
+        case .advanced: return "mountain.2.fill"
+        case .master: return "medal.fill"
+        case .god: return "cloud.bolt.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .essentials: return Theme.accent
+        case .advanced: return Theme.violet
+        case .master: return Theme.accentGold
+        case .god: return Theme.accentPink
+        }
+    }
+
+    var levelRange: String { "Levels \(levels.lowerBound) to \(levels.upperBound)" }
+}
+
+/// The guitar course, from the first open string to the God tier: your level and progress, the next
+/// lesson, today's challenge, the riff generator and every lesson in order.
 struct LearnView: View {
     /// Only handed on to lessons; nothing here shows the player, so it isn't observed.
     let library: AudioLibrary
@@ -24,6 +47,12 @@ struct LearnView: View {
     @State private var pendingStart: LessonSession?
     /// The lesson being practised.
     @State private var practicing: LessonSession?
+    /// Tiers and levels that are unfolded. Nil until the player touches them: then it's the ones the
+    /// player is at.
+    @State private var openTiers: Set<LessonTier>?
+    @State private var openLevels: Set<Int>?
+    /// The tier the player wants to skip ahead to, while asking whether that's meant.
+    @State private var skippingTo: LessonTier?
 
     var body: some View {
         NavigationStack {
@@ -50,6 +79,11 @@ struct LearnView: View {
             .navigationTitle("Learn")
         }
         .onAppear { store.refreshChallenge() }
+        .onChange(of: store.level) { level in
+            // The level just reached unfolds as well.
+            openLevels?.insert(level)
+            openTiers?.insert(store.currentUnit.tier)
+        }
         // The next challenge comes out at midnight: sleep until then instead of checking back.
         .task {
             while !Task.isCancelled {
@@ -98,7 +132,8 @@ struct LearnView: View {
                 .accessibilityLabel("Level \(unit.level) of \(store.units.count)")
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Eyebrow(text: "Level \(unit.level) of \(store.units.count)")
+                    Eyebrow(text: unit.tier == .essentials ? "Level \(unit.level) of \(store.units.count)"
+                            : "\(unit.tier.title) · Level \(unit.level) of \(store.units.count)", color: unit.tier.color)
                     Text(unit.title)
                         .font(.rounded(.title3, weight: .bold))
                     Text(unit.summary)
@@ -119,6 +154,9 @@ struct LearnView: View {
                 stat(value: store.progress.points, label: "Points", systemImage: "bolt.fill", tint: Theme.accentGold)
                 stat(value: store.streak, label: "Day streak", systemImage: "flame.fill", tint: Theme.accentPink)
                 stat(value: store.progress.totalStars, label: "Stars", systemImage: "star.fill", tint: Theme.accentGold)
+                if !store.progress.crowns.isEmpty {
+                    stat(value: store.progress.crowns.count, label: "Crowns", systemImage: "crown.fill", tint: Theme.accent)
+                }
             }
         }
         .card()
@@ -130,9 +168,13 @@ struct LearnView: View {
                 .font(.rounded(.headline, weight: .heavy))
                 .foregroundStyle(tint)
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
             Text(label)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
@@ -147,7 +189,8 @@ struct LearnView: View {
         if let next = store.nextLesson {
             let session = store.session(for: next)
             VStack(alignment: .leading, spacing: 12) {
-                Eyebrow(text: store.progress.lessonStars.isEmpty ? "Start here" : "Up next")
+                Eyebrow(text: next.kind == .boss ? "Boss fight" : store.progress.lessonStars.isEmpty ? "Start here" : "Up next",
+                        color: next.kind == .boss ? Theme.accentPink : Theme.accent)
                 Button {
                     detail = session
                 } label: {
@@ -192,9 +235,9 @@ struct LearnView: View {
                 Image(systemName: "trophy.fill")
                     .font(.system(size: 34, weight: .bold))
                     .foregroundStyle(Theme.accentGold)
-                Text("You finished the course!")
+                Text("You finished all \(store.units.count) levels!")
                     .font(.rounded(.title3, weight: .bold))
-                Text("Keep your hands busy with the daily challenge and new riffs. Lessons with fewer than three stars are waiting for a full-speed run.")
+                Text("From one open string to God mode. Keep your hands busy with the daily challenge and level \(RiffGenerator.levels.upperBound) riffs, and hunt for the crowns you're still missing.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondaryText)
                     .multilineTextAlignment(.center)
@@ -266,7 +309,7 @@ struct LearnView: View {
                 .foregroundStyle(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 ForEach(RiffStyle.allCases) { style in styleChip(style) }
             }
             levelStepper
@@ -319,6 +362,8 @@ struct LearnView: View {
         } label: {
             Text(style.title)
                 .font(.rounded(.subheadline, weight: .bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .foregroundStyle(isOn ? .white : Theme.secondaryText)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 9)
@@ -332,13 +377,35 @@ struct LearnView: View {
     private var levelStepper: some View {
         let level = store.effectiveRiffLevel
         return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Level \(level)")
-                    .font(.rounded(.subheadline, weight: .bold))
-                Text(store.riffLevel == nil ? "Your level" : (Curriculum.units.first(where: { $0.level == level })?.title ?? ""))
-                    .font(.caption)
-                    .foregroundStyle(Theme.secondaryText)
+            // Tapping the level opens the whole list: stepping from 3 to 25 would take a while.
+            Menu {
+                ForEach(LessonTier.allCases) { tier in
+                    Picker(tier.title, selection: Binding(get: { level }, set: { setRiffLevel($0) })) {
+                        ForEach(Curriculum.units(in: tier)) { unit in
+                            Text("\(unit.level). \(unit.title)").tag(unit.level)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text("Level \(level)")
+                            .font(.rounded(.subheadline, weight: .bold))
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Theme.tertiaryText)
+                    }
+                    Text(store.riffLevel == nil ? "Your level" : (Curriculum.units.first(where: { $0.level == level })?.title ?? ""))
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Riff level")
+            .accessibilityValue("Level \(level)")
             Spacer()
             CircleIconButton(systemImage: "minus", size: 36, accessibilityLabel: "Easier") { setRiffLevel(level - 1) }
                 .disabled(level <= RiffGenerator.levels.lowerBound)
@@ -363,40 +430,147 @@ struct LearnView: View {
             Text("The course")
                 .font(.rounded(.title3, weight: .bold))
                 .padding(.top, 6)
-            ForEach(store.units) { unit in unitCard(unit) }
+            ForEach(LessonTier.allCases) { tier in
+                tierHeader(tier).id("tier-\(tier.rawValue)")
+                if isOpen(tier) {
+                    ForEach(Curriculum.units(in: tier)) { unit in unitCard(unit) }
+                }
+            }
         }
     }
 
+    private func isOpen(_ tier: LessonTier) -> Bool { (openTiers ?? [store.currentUnit.tier]).contains(tier) }
+    private func isOpen(_ unit: LessonUnit) -> Bool { (openLevels ?? [store.level]).contains(unit.level) }
+
+    private func toggle(_ tier: LessonTier) {
+        Haptics.selection()
+        withAnimation(.easeInOut(duration: 0.25)) {
+            openTiers = (openTiers ?? [store.currentUnit.tier]).symmetricDifference([tier])
+        }
+    }
+
+    private func toggle(_ unit: LessonUnit) {
+        Haptics.selection()
+        withAnimation(.easeInOut(duration: 0.2)) {
+            openLevels = (openLevels ?? [store.level]).symmetricDifference([unit.level])
+        }
+    }
+
+    private func skipAhead(to tier: LessonTier) {
+        guard let first = Curriculum.units(in: tier).first?.lessons.first else { return }
+        Haptics.success()
+        withAnimation(.easeInOut(duration: 0.25)) {
+            store.skipAhead(to: first)
+            openTiers = [tier]
+            openLevels = [tier.levels.lowerBound]
+        }
+    }
+
+    /// A tier: tap it to see its levels. One the player hasn't reached offers to skip ahead.
+    private func tierHeader(_ tier: LessonTier) -> some View {
+        let completion = store.completion(of: tier)
+        let isDone = completion.done == completion.total
+        let isReached = store.units.first { $0.level == tier.levels.lowerBound }?.lessons.first.map(store.isUnlocked) ?? true
+        return VStack(alignment: .leading, spacing: 12) {
+            Button { toggle(tier) } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: isDone ? "checkmark" : tier.systemImage)
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundStyle(isReached ? Color.white : tier.color)
+                        .frame(width: 48, height: 48)
+                        .background(isReached ? AnyShapeStyle(tier.color.gradient) : AnyShapeStyle(tier.color.opacity(0.16)),
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(tier.title)
+                                .font(.rounded(.headline, weight: .heavy))
+                            if !isReached {
+                                Image(systemName: "lock.fill")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(Theme.tertiaryText)
+                            }
+                        }
+                        Text("\(tier.levelRange) · \(completion.done) of \(completion.total) lessons")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(tier.color)
+                        Text(tier.summary)
+                            .font(.caption)
+                            .foregroundStyle(Theme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    chevron(isOpen: isOpen(tier))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(isOpen(tier) ? "Hides its levels" : "Shows its levels")
+
+            if !isReached, isOpen(tier) {
+                Button { skippingTo = tier } label: {
+                    Label("Skip ahead to this tier", systemImage: "forward.fill")
+                }
+                .buttonStyle(GlassButtonStyle(compact: true))
+                .confirmationDialog("Skip ahead to the \(tier.title) tier?", isPresented: Binding(
+                    get: { skippingTo == tier }, set: { if !$0 { skippingTo = nil } }), titleVisibility: .visible) {
+                    Button("Skip ahead") { skipAhead(to: tier) }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This opens every lesson up to level \(tier.levels.lowerBound). The ones you haven't played stay open, so you can come back to them.")
+                }
+            }
+        }
+        .card(tint: tier.color)
+    }
+
+    private func chevron(isOpen: Bool) -> some View {
+        Image(systemName: "chevron.down")
+            .font(.caption.weight(.bold))
+            .foregroundStyle(Theme.secondaryText)
+            .rotationEffect(.degrees(isOpen ? 0 : -90))
+    }
+
+    /// A level: tap it to see its lessons.
     private func unitCard(_ unit: LessonUnit) -> some View {
         let completion = store.progress.completion(of: unit)
         let isDone = completion.done == completion.total
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(isDone ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Color.white.opacity(0.08)))
-                    if isDone {
-                        Image(systemName: "checkmark").font(.system(size: 14, weight: .heavy))
-                    } else {
-                        Text("\(unit.level)").font(.system(size: 15, weight: .heavy, design: .rounded))
+            Button { toggle(unit) } label: {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle().fill(isDone ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Color.white.opacity(0.08)))
+                        if isDone {
+                            Image(systemName: "checkmark").font(.system(size: 14, weight: .heavy))
+                        } else {
+                            Text("\(unit.level)").font(.system(size: 15, weight: .heavy, design: .rounded))
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Level \(unit.level): \(unit.title)")
+                            .font(.rounded(.headline, weight: .bold))
+                        Text(unit.summary)
+                            .font(.caption)
+                            .foregroundStyle(Theme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    VStack(spacing: 6) {
+                        Text("\(completion.done)/\(completion.total)")
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundStyle(Theme.secondaryText)
+                        chevron(isOpen: isOpen(unit))
                     }
                 }
-                .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Level \(unit.level): \(unit.title)")
-                        .font(.rounded(.headline, weight: .bold))
-                    Text(unit.summary)
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 4)
-                Text("\(completion.done)/\(completion.total)")
-                    .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(Theme.secondaryText)
+                .contentShape(Rectangle())
             }
-            VStack(spacing: 2) {
-                ForEach(unit.lessons) { lesson in lessonRow(lesson) }
+            .buttonStyle(.plain)
+            .accessibilityHint(isOpen(unit) ? "Hides its lessons" : "Shows its lessons")
+            if isOpen(unit) {
+                VStack(spacing: 2) {
+                    ForEach(unit.lessons) { lesson in lessonRow(lesson) }
+                }
             }
         }
         .card(tint: unit.level == store.level && store.nextLesson != nil ? Theme.accent : nil)
@@ -406,12 +580,15 @@ struct LearnView: View {
         let stars = store.stars(lesson)
         let isUnlocked = store.isUnlocked(lesson)
         let isNext = store.nextLesson?.id == lesson.id
-        let icon = stars > 0 ? "checkmark" : isNext ? "play.fill" : isUnlocked ? lesson.kind.systemImage : "lock.fill"
+        let icon = store.isComplete(lesson) ? "checkmark" : lesson.kind == .boss ? lesson.kind.systemImage
+            : isNext ? "play.fill" : isUnlocked ? lesson.kind.systemImage : "lock.fill"
         let iconColor: Color
         if isNext {
             iconColor = .white
         } else if stars > 0 {
             iconColor = Theme.accent
+        } else if lesson.kind == .boss {
+            iconColor = Theme.accentPink
         } else {
             iconColor = isUnlocked ? Theme.secondaryText : Theme.tertiaryText
         }
@@ -436,7 +613,7 @@ struct LearnView: View {
                         .foregroundStyle(Theme.tertiaryText)
                 }
                 Spacer(minLength: 4)
-                if stars > 0 { StarsView(count: stars, size: 10, spacing: 1) }
+                if stars > 0 { StarsView(count: stars, crown: store.hasCrown(lesson), size: 10, spacing: 1) }
             }
             .padding(.vertical, 6)
             .contentShape(Rectangle())
@@ -454,11 +631,19 @@ struct LearnView: View {
         if let target = DemoContent.scrollTarget, ["challenge", "riffs", "course"].contains(target) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo(target, anchor: .top) }
         }
+        if DemoContent.scrollTarget == "tiers" {
+            openTiers = []
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo("course", anchor: .top) }
+        }
+        if let tier = LessonTier.allCases.first(where: { $0.title.lowercased() == DemoContent.scrollTarget }) {
+            openTiers = [tier]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo("tier-\(tier.rawValue)", anchor: .top) }
+        }
         if DemoContent.flag("screenshotLessonDetail") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { detail = next }
         }
         if DemoContent.flag("screenshotLesson") || DemoContent.flag("screenshotLessonFingers")
-            || DemoContent.flag("screenshotLessonDone") {
+            || DemoContent.flag("screenshotLessonDone") || DemoContent.flag("screenshotHarder") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { practicing = next }
         }
     }
@@ -491,20 +676,23 @@ struct LessonDetailSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     HStack(spacing: 8) {
-                        Badge(text: lesson.kind.title)
+                        Badge(text: lesson.kind.title, color: lesson.kind == .boss ? Theme.accentPink : Theme.accent)
                         Badge(text: "\(lesson.tempo) BPM", color: Theme.violet)
-                        if lesson.beatsPerBar != 4 {
-                            Badge(text: "\(lesson.beatsPerBar)/4 time", color: Theme.accentGold)
+                        if let time = lesson.timeLabel { Badge(text: time, color: Theme.accentGold) }
+                        if lesson.tuning != .standard { Badge(text: lesson.tuning.name, color: Theme.accentGold) }
+                        Spacer(minLength: 0)
+                        if store.stars(lesson) > 0 {
+                            StarsView(count: store.stars(lesson), crown: store.hasCrown(lesson), size: 13)
                         }
-                        Spacer()
-                        if store.stars(lesson) > 0 { StarsView(count: store.stars(lesson), size: 13) }
                     }
+                    if let before = lesson.retuning { TuningCard(tuning: lesson.tuning, from: before) }
                     if let piece = try? lesson.piece() {
                         LessonDiagrams(piece: piece)
                         TabPreview(piece: piece)
                     }
                     LessonSteps(lesson: lesson)
-                    starsNote
+                    if let piece = try? lesson.piece() { TechniqueLegend(techniques: piece.techniques) }
+                    if session.hasCrown { starsNote }
                 }
                 .padding(20)
             }
@@ -522,16 +710,26 @@ struct LessonDetailSheet: View {
     }
 
     private var starsNote: some View {
-        HStack(spacing: 14) {
+        HStack(alignment: .top, spacing: 8) {
             starRule(1, "Any speed")
-            starRule(2, "From 0.75×")
+            starRule(2, lesson.kind == .boss ? "0.75× beats it" : "From 0.75×")
             starRule(3, "Full speed")
+            VStack(spacing: 4) {
+                Image(systemName: "crown.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.accentGradient)
+                Text("1.1×, or from memory")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.secondaryText)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity)
         .padding(12)
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("One star for playing it through at any speed, two from 0.75 times, three at full speed")
+        .accessibilityLabel("One star for playing it through at any speed, two from 0.75 times, three at full speed, and a crown at 1.1 times or at full speed from memory")
     }
 
     private func starRule(_ count: Int, _ text: String) -> some View {
@@ -548,7 +746,8 @@ struct LessonDetailSheet: View {
         VStack(spacing: 8) {
             if store.isUnlocked(lesson) {
                 Button(action: onStart) {
-                    Label(store.stars(lesson) > 0 ? "Practice again" : "Start lesson", systemImage: "play.fill")
+                    Label(store.stars(lesson) > 0 ? "Practice again" : lesson.kind == .boss ? "Face the boss" : "Start lesson",
+                          systemImage: lesson.kind == .boss ? "bolt.shield.fill" : "play.fill")
                 }
                 .buttonStyle(GradientButtonStyle())
             } else {
@@ -605,15 +804,15 @@ struct LessonPracticeView: View {
     /// One run through the lesson, for the finish sheet.
     private struct FinishedRun: Identifiable {
         let id = UUID()
-        let speed: Double
+        let run: LessonRun
     }
 
     var body: some View {
         ZStack {
             if let session {
-                SheetMusicView(library: library, repeats: $repeats, lesson: session) { speed in
+                SheetMusicView(library: library, repeats: $repeats, lesson: session) { run in
                     library.pause()
-                    finished = FinishedRun(speed: speed)
+                    finished = FinishedRun(run: run)
                 }
                 .id(session.id)
             } else {
@@ -626,12 +825,14 @@ struct LessonPracticeView: View {
         .onDisappear(perform: restore)
         .sheet(item: $finished, onDismiss: {
             if closeAfterSheet { dismiss() }
-        }) { run in
+        }) { ending in
             if let session {
                 LessonCompletionSheet(
                     noun: noun(for: session),
-                    speed: run.speed,
-                    record: { store.recordPlay(session, speed: $0) },
+                    run: ending.run,
+                    hasCrown: session.hasCrown,
+                    starsToPass: session.lesson.starsToPass,
+                    record: { store.recordPlay(session, run: $0) },
                     nextTitle: { nextTitle(after: session) },
                     onNext: { goNext(after: session) },
                     onKeepPracticing: keepPracticing,
@@ -692,6 +893,8 @@ struct LessonPracticeView: View {
         session = nil
         failure = nil
         repeats = .off
+        // What got faster and faster starts over at the next lesson. A slower speed stays.
+        library.playbackRate = min(library.playbackRate, 1)
         loading = next
         loadTask?.cancel()
         loadTask = Task {
@@ -737,7 +940,7 @@ struct LessonPracticeView: View {
 
     private func noun(for session: LessonSession) -> String {
         switch session.source {
-        case .course: return "Lesson"
+        case .course: return session.lesson.kind == .boss ? "Boss" : "Lesson"
         case .daily: return "Challenge"
         case .riff: return "Riff"
         }

@@ -13,6 +13,10 @@ import Foundation
 /// a real guitar. All voices then pass through a small guitar-body stage (wood resonances, a
 /// little presence, a gentle top end).
 ///
+/// A ringing string can also change pitch without being picked again. For hammer-ons, pull-offs and
+/// the frets of a slide, the wave in the loops is stretched to the new length and the finger's
+/// strike is added on top; bends and vibrato move the pitch smoothly.
+///
 /// Plain Swift with no audio frameworks, so it builds and is unit-tested on Linux. Not
 /// thread-safe: the app drives it only from its audio render callback (see `NotePlayer`).
 final class GuitarSynth {
@@ -21,10 +25,33 @@ final class GuitarSynth {
         /// 0 = low E ... 5 = high E); nil when unknown, in which case only a repeat of the same
         /// pitch stops the earlier note.
         case pluck(id: Int, midi: Int, string: Int?, velocity: Float)
+        /// Plays `midi` on `string` with a different touch: muted, as a harmonic, tapped...
+        case play(id: Int, midi: Int, string: Int, velocity: Float, touch: Touch)
+        /// Changes the note ringing on `string` to `midi` without picking again, the way a hammer-on,
+        /// a pull-off or one fret of a slide does. It goes by the new `id` from then on. `velocity`
+        /// is how hard the finger lands: 0 only changes the pitch. A silent string is hammered.
+        case slur(id: Int, midi: Int, string: Int, velocity: Float)
+        /// Bends the note ringing on `string` to `halfSteps` above its fret, over `seconds`.
+        case bend(string: Int, halfSteps: Float, seconds: Float)
+        /// Rocks the note ringing on `string` up by `halfSteps` and back, over and over.
+        case vibrato(string: Int, halfSteps: Float)
         /// Damps one plucked note, like lifting the fretting finger.
         case release(id: Int)
         /// Quickly damps everything and drops whatever is still scheduled.
         case stopAll
+    }
+
+    /// What sets the string going.
+    enum Touch: Equatable, Sendable {
+        case picked
+        /// The picking hand rests on the strings at the bridge: a short, dark thud.
+        case palmMuted
+        /// The string is stopped completely: a click with hardly any pitch.
+        case dead
+        /// Touched over a fret instead of pressed: pure and bell-like.
+        case harmonic
+        /// Hammered onto the fret by a finger instead of picked.
+        case tapped
     }
 
     let sampleRate: Double
@@ -42,6 +69,7 @@ final class GuitarSynth {
     private let voices: UnsafeMutablePointer<Voice>
     private let maxDelay: Int
     private let scratch: UnsafeMutablePointer<Float>
+    private let wave: UnsafeMutablePointer<Float>
     private let pending: UnsafeMutablePointer<Scheduled>
     private let pendingCapacity = 1024
     private var pendingCount = 0
@@ -67,6 +95,8 @@ final class GuitarSynth {
         }
         scratch = .allocate(capacity: maxDelay)
         scratch.initialize(repeating: 0, count: maxDelay)
+        wave = .allocate(capacity: maxDelay)
+        wave.initialize(repeating: 0, count: maxDelay)
         pending = .allocate(capacity: pendingCapacity)
         pending.initialize(repeating: Scheduled(command: .stopAll, at: 0, sequence: 0), count: pendingCapacity)
         body = Body(sampleRate: sampleRate)
@@ -83,6 +113,7 @@ final class GuitarSynth {
         voices.deinitialize(count: voiceCount)
         voices.deallocate()
         scratch.deallocate()
+        wave.deallocate()
         pending.deinitialize(count: pendingCapacity)
         pending.deallocate()
     }
@@ -150,7 +181,17 @@ final class GuitarSynth {
     private func perform(_ command: Command) {
         switch command {
         case let .pluck(id, midi, string, velocity):
-            pluck(id: id, midi: midi, string: string ?? -1, velocity: velocity)
+            pluck(id: id, midi: midi, string: string ?? -1, velocity: velocity, touch: .picked)
+        case let .play(id, midi, string, velocity, touch):
+            pluck(id: id, midi: midi, string: string, velocity: velocity, touch: touch)
+        case let .slur(id, midi, string, velocity):
+            slur(id: id, midi: midi, string: string, velocity: velocity)
+        case let .bend(string, halfSteps, seconds):
+            if let index = ringingVoice(on: string) {
+                voices[index].motion.bend(to: Double(halfSteps), over: Double(seconds))
+            }
+        case let .vibrato(string, halfSteps):
+            if let index = ringingVoice(on: string) { voices[index].motion.vibratoTarget = Double(halfSteps) }
         case let .release(id):
             for index in 0..<voiceCount where voices[index].isActive && voices[index].noteID == id {
                 damp(index, t60: Self.releaseTime)
@@ -170,7 +211,14 @@ final class GuitarSynth {
         voices[index].isReleased = true
     }
 
-    private func pluck(id: Int, midi: Int, string: Int, velocity: Float) {
+    /// The note still held on a string, if any.
+    private func ringingVoice(on string: Int) -> Int? {
+        for index in 0..<voiceCount
+        where voices[index].isActive && !voices[index].isReleased && voices[index].string == string { return index }
+        return nil
+    }
+
+    private func pluck(id: Int, midi: Int, string: Int, velocity: Float, touch: Touch) {
         let fs = sampleRate
         let f0 = min(max(Self.frequency(midi: midi), 30), fs / 6)
         let velocity = min(max(velocity, 0.05), 1)
@@ -191,16 +239,15 @@ final class GuitarSynth {
         voices[index].frequency = f0
         voices[index].level = 1
         voices[index].age = 0
+        voices[index].touch = touch
+        voices[index].motion = Motion()
 
         // The A polarization carries the bright attack and fades first; B rings on.
-        let longest = Self.sustainTime(frequency: f0)
-        let timeA = 0.5 * longest, timeB = longest
-        let poleA = Self.pole(frequency: f0, t60Low: timeA, t60High: 0.45, at: 3000, sampleRate: fs)
-        let poleB = Self.pole(frequency: f0, t60Low: timeB, t60High: 0.60, at: 3000, sampleRate: fs)
-        voices[index].a.tune(frequency: f0, sampleRate: fs, pole: poleA, capacity: maxDelay)
-        voices[index].b.tune(frequency: f0 * 1.0004, sampleRate: fs, pole: poleB, capacity: maxDelay)  // ~0.7 cent apart
-        let gainA = Float(Self.loopGain(t60: timeA, frequency: f0))
-        let gainB = Float(Self.loopGain(t60: timeB, frequency: f0))
+        let ring = touch.ring(frequency: f0)
+        voices[index].a.tune(frequency: f0, sampleRate: fs, pole: ring.poleA(f0, fs), capacity: maxDelay)
+        voices[index].b.tune(frequency: f0 * Self.detune, sampleRate: fs, pole: ring.poleB(f0, fs), capacity: maxDelay)
+        let gainA = Float(Self.loopGain(t60: ring.timeA, frequency: f0))
+        let gainB = Float(Self.loopGain(t60: ring.timeB, frequency: f0))
         voices[index].a.gain = gainA
         voices[index].a.targetGain = gainA
         voices[index].b.gain = gainB
@@ -208,18 +255,27 @@ final class GuitarSynth {
         voices[index].mixA = 0.7
         voices[index].mixB = 0.3
 
-        // The pluck: a zero-mean pulse as wide as the pick's distance from the bridge (about over
-        // the soundhole), a little pick noise, then two smoothing poles that open up with force.
         let length = voices[index].a.length
-        let width = 0.22 + 0.02 * Double(random.bipolar())
+        let rms = excite(length: length, velocity: velocity, touch: touch)
+        let amplitude = Float(touch.strength(velocity) / rms)
+        for i in 0..<length { voices[index].a.line[i] = scratch[i] * amplitude }
+        let lengthB = voices[index].b.length
+        for i in 0..<lengthB { voices[index].b.line[i] = scratch[i % length] * amplitude }
+    }
+
+    /// Writes one period of the pluck into `scratch` and returns how strong it is (RMS): a zero-mean
+    /// pulse as wide as the pick's distance from the bridge (about over the soundhole), a little pick
+    /// noise, then two smoothing poles that open up with force.
+    private func excite(length: Int, velocity: Float, touch: Touch) -> Double {
+        let strike = touch.strike(velocity)
+        let width = strike.width + 0.02 * Double(random.bipolar())
         let edge = min(max(Int((width * Double(length)).rounded()), 1), length - 1)
         let high = Float(length - edge) / Float(length)
         let low = -Float(edge) / Float(length)
         for i in 0..<length {
-            scratch[i] = (i < edge ? high : low) + 0.12 * random.bipolar()
+            scratch[i] = (i < edge ? high : low) + strike.noise * random.bipolar()
         }
-        let cutoff = 1500 + 3500 * Double(velocity * velocity)
-        let k = Float(exp(-2 * Double.pi * cutoff / fs))
+        let k = Float(exp(-2 * Double.pi * strike.cutoff / sampleRate))
         for _ in 0..<2 {
             var state: Float = 0
             for pass in 0..<2 {    // the second pass starts from the steady state around the loop
@@ -238,10 +294,64 @@ final class GuitarSynth {
             energy += Double(scratch[i]) * Double(scratch[i])
         }
         let rms = (energy / Double(length)).squareRoot()
-        let amplitude = Float((0.22 + 0.78 * Double(velocity)) / (rms > 1e-9 ? rms : 1))
-        for i in 0..<length { voices[index].a.line[i] = scratch[i] * amplitude }
-        let lengthB = voices[index].b.length
-        for i in 0..<lengthB { voices[index].b.line[i] = scratch[i % length] * amplitude }
+        return rms > 1e-9 ? rms : 1
+    }
+
+    /// Changes the pitch of the note ringing on a string, and lets a finger strike it.
+    private func slur(id: Int, midi: Int, string: Int, velocity: Float) {
+        guard let index = ringingVoice(on: string) else {
+            pluck(id: id, midi: midi, string: string, velocity: max(velocity, 0.3), touch: .tapped)
+            return
+        }
+        let fs = sampleRate
+        let f0 = min(max(Self.frequency(midi: midi), 30), fs / 6)
+        voices[index].noteID = id
+        voices[index].midi = midi
+        voices[index].frequency = f0
+        voices[index].age = 0
+        voices[index].motion = Motion()
+        // A palm-muted string stays muted; any other rings like a picked one.
+        if voices[index].touch != .palmMuted { voices[index].touch = .picked }
+        let ring = voices[index].touch.ring(frequency: f0)
+        voices[index].a.reshape(frequency: f0, sampleRate: fs, pole: ring.poleA(f0, fs), capacity: maxDelay, spare: wave)
+        voices[index].b.reshape(frequency: f0 * Self.detune, sampleRate: fs, pole: ring.poleB(f0, fs), capacity: maxDelay, spare: wave)
+        voices[index].a.targetGain = Float(Self.loopGain(t60: ring.timeA, frequency: f0))
+        voices[index].b.targetGain = Float(Self.loopGain(t60: ring.timeB, frequency: f0))
+        guard velocity > 0 else { return }
+
+        // The strike lines up with the wave that is still going, so the two never cancel out. The
+        // note ends up as loud as the strike, or as what was already ringing.
+        let velocity = min(velocity, 1)
+        let length = voices[index].a.length
+        let rms = excite(length: length, velocity: velocity, touch: .tapped)
+        let strength = Touch.tapped.strength(velocity)
+        var energy: Double = 0
+        for i in 0..<length {
+            wave[i] = voices[index].a.sample(i)
+            energy += Double(wave[i]) * Double(wave[i])
+        }
+        let ringing = (energy / Double(length)).squareRoot()
+        let shift = Int((Self.crest(scratch, length) - Self.crest(wave, length)).rounded())
+        let added = Float(0.7 * strength / rms)
+        energy = 0
+        for i in 0..<length {
+            wave[i] += scratch[((i + shift) % length + length) % length] * added
+            energy += Double(wave[i]) * Double(wave[i])
+        }
+        let gain = Float(max(0.96 * ringing, strength) / max((energy / Double(length)).squareRoot(), 1e-9))
+        for i in 0..<length { voices[index].a.setSample(i, wave[i] * gain) }
+        for i in 0..<voices[index].b.length { voices[index].b.setSample(i, wave[i % length] * gain) }
+    }
+
+    /// Where the fundamental of one period peaks, in samples.
+    private static func crest(_ period: UnsafeMutablePointer<Float>, _ length: Int) -> Double {
+        var cosine = 0.0, sine = 0.0
+        for i in 0..<length {
+            let angle = 2 * Double.pi * Double(i) / Double(length)
+            cosine += Double(period[i]) * cos(angle)
+            sine += Double(period[i]) * sin(angle)
+        }
+        return atan2(sine, cosine) / (2 * Double.pi) * Double(length)
     }
 
     private func freeVoice() -> Int {
@@ -256,6 +366,36 @@ final class GuitarSynth {
     // MARK: - Rendering
 
     private func renderVoices(into output: UnsafeMutablePointer<Float>, count: Int) {
+        var done = 0
+        while done < count {
+            var run = count - done
+            if isAnyPitchMoving {
+                run = min(run, 32)
+                movePitches(by: run)
+            }
+            renderBlock(into: output + done, count: run)
+            done += run
+        }
+    }
+
+    private var isAnyPitchMoving: Bool {
+        for index in 0..<voiceCount where voices[index].isActive && voices[index].motion.isMoving { return true }
+        return false
+    }
+
+    /// Bends and vibrato, a few samples at a time.
+    private func movePitches(by samples: Int) {
+        for index in 0..<voiceCount where voices[index].isActive && voices[index].motion.isMoving {
+            voices[index].motion.advance(by: Double(samples) / sampleRate)
+            let halfSteps = Double(voices[index].midi) + voices[index].motion.halfSteps
+            let frequency = min(440 * pow(2, (halfSteps - 69) / 12), sampleRate / 6)
+            voices[index].a.nudge(to: frequency, sampleRate: sampleRate, capacity: maxDelay)
+            voices[index].b.nudge(to: frequency * Self.detune, sampleRate: sampleRate, capacity: maxDelay)
+            voices[index].frequency = frequency
+        }
+    }
+
+    private func renderBlock(into output: UnsafeMutablePointer<Float>, count: Int) {
         let maxAge = Int(sampleRate * 30)
         for frame in 0..<count {
             var sum: Float = 0
@@ -283,6 +423,9 @@ final class GuitarSynth {
     }
 
     // MARK: - String design
+
+    /// The two polarizations are about 0.7 cent apart.
+    private static let detune = 1.0004
 
     /// T60 in seconds of the longest-ringing part of a plain pluck. Lower strings ring longer.
     static func sustainTime(frequency: Double) -> Double {
@@ -352,8 +495,62 @@ final class GuitarSynth {
             return x
         }
 
+        /// The sample that comes out `offset` from now.
+        func sample(_ offset: Int) -> Float { line[(position + offset) % length] }
+        func setSample(_ offset: Int, _ value: Float) { line[(position + offset) % length] = value }
+
         /// Sets the length and filters so the whole loop is one period of `frequency` long.
         mutating func tune(frequency: Double, sampleRate: Double, pole p: Double, capacity: Int) {
+            let (whole, c) = Self.design(frequency: frequency, sampleRate: sampleRate, pole: p, capacity: capacity)
+            length = whole
+            position = 0
+            pole = Float(p)
+            allpass = Float(c)
+            lowpass = 0
+            allpassIn = 0
+            allpassOut = 0
+        }
+
+        /// A new pitch while it rings: the wave in the loop is stretched or squeezed to fit.
+        mutating func reshape(frequency: Double, sampleRate: Double, pole p: Double, capacity: Int,
+                              spare: UnsafeMutablePointer<Float>) {
+            let (whole, c) = Self.design(frequency: frequency, sampleRate: sampleRate, pole: p, capacity: capacity)
+            for i in 0..<whole {
+                let place = Double(i) * Double(length) / Double(whole)
+                let before = Int(place)
+                let fraction = Float(place - Double(before))
+                spare[i] = sample(before) * (1 - fraction) + sample(before + 1) * fraction
+            }
+            line.update(from: spare, count: whole)
+            length = whole
+            position = 0
+            pole = Float(p)
+            allpass = Float(c)
+        }
+
+        /// A tiny change of pitch while it rings, for bends and vibrato: the loop loses or gains a
+        /// sample at a time and the allpass covers what lies between.
+        mutating func nudge(to frequency: Double, sampleRate: Double, capacity: Int) {
+            let (whole, c) = Self.design(frequency: frequency, sampleRate: sampleRate, pole: Double(pole), capacity: capacity)
+            while length > whole {
+                let next = (position + 1) % length
+                line[next] = 0.5 * (line[position] + line[next])
+                for i in position..<(length - 1) { line[i] = line[i + 1] }
+                length -= 1
+                if position >= length { position = 0 }
+            }
+            while length < whole {
+                let between = 0.5 * (line[(position + length - 1) % length] + line[position])
+                for i in stride(from: length, to: position, by: -1) { line[i] = line[i - 1] }
+                line[position] = between
+                length += 1
+            }
+            allpass = Float(c)
+        }
+
+        /// The whole samples and the allpass coefficient that make the loop one period long.
+        private static func design(frequency: Double, sampleRate: Double, pole p: Double,
+                                   capacity: Int) -> (whole: Int, allpass: Double) {
             let w = 2 * Double.pi * frequency / sampleRate
             let total = sampleRate / frequency
             let lowpassDelay = atan2(p * sin(w), 1 - p * cos(w)) / w
@@ -365,13 +562,47 @@ final class GuitarSynth {
                 fraction += wanted - GuitarSynth.allpassDelay(c, w)
                 c = (1 - fraction) / (1 + fraction)
             }
-            length = whole
-            position = 0
-            pole = Float(p)
-            allpass = Float(c)
-            lowpass = 0
-            allpassIn = 0
-            allpassOut = 0
+            return (whole, c)
+        }
+    }
+
+    /// How far a note is from its fret's pitch: a bend that goes somewhere, and vibrato on top.
+    private struct Motion {
+        /// Where the bend is now, in half steps.
+        private var bend = 0.0
+        private var bendStart = 0.0
+        private var bendTarget = 0.0
+        private var bendTime = 0.0
+        private var bendLength = 0.0
+        /// How wide the vibrato is, growing towards its target.
+        private var vibrato = 0.0
+        var vibratoTarget = 0.0
+        private var phase = 0.0
+
+        var isMoving: Bool { bendLength > 0 || vibratoTarget > 0 || vibrato > 0.0001 }
+        /// Vibrato on a guitar pulls the string up and lets it back, so it only goes sharp.
+        var halfSteps: Double { bend + vibrato * 0.5 * (1 - cos(phase)) }
+
+        mutating func bend(to halfSteps: Double, over seconds: Double) {
+            bendStart = bend
+            bendTarget = halfSteps
+            bendTime = 0
+            bendLength = max(seconds, 0.001)
+        }
+
+        mutating func advance(by seconds: Double) {
+            if bendLength > 0 {
+                bendTime += seconds
+                let progress = bendTime / bendLength
+                if progress >= 1 {
+                    bend = bendTarget
+                    bendLength = 0
+                } else {
+                    bend = bendStart + (bendTarget - bendStart) * progress * progress * (3 - 2 * progress)
+                }
+            }
+            vibrato += (vibratoTarget - vibrato) * (1 - exp(-seconds / 0.12))
+            phase += 2 * Double.pi * 5.4 * seconds
         }
     }
 
@@ -384,6 +615,8 @@ final class GuitarSynth {
         var midi = 0
         var string = -1
         var frequency: Double = 110
+        var touch = Touch.picked
+        var motion = Motion()
         var mixA: Float = 0.7
         var mixB: Float = 0.3
         var level: Float = 0
@@ -488,6 +721,60 @@ final class GuitarSynth {
         /// Uniform in -1 ..< 1.
         mutating func bipolar() -> Float {
             Float(next() >> 8) * (2 / 16_777_216) - 1
+        }
+    }
+}
+
+private extension GuitarSynth.Touch {
+    /// How long the string rings: seconds to fade by 60 dB for each polarization, for the fundamental
+    /// and for the partials around 3 kHz.
+    struct Ring {
+        var timeA: Double
+        var timeB: Double
+        var highA: Double
+        var highB: Double
+
+        func poleA(_ frequency: Double, _ sampleRate: Double) -> Double {
+            GuitarSynth.pole(frequency: frequency, t60Low: timeA, t60High: highA, at: 3000, sampleRate: sampleRate)
+        }
+
+        func poleB(_ frequency: Double, _ sampleRate: Double) -> Double {
+            GuitarSynth.pole(frequency: frequency, t60Low: timeB, t60High: highB, at: 3000, sampleRate: sampleRate)
+        }
+    }
+
+    func ring(frequency: Double) -> Ring {
+        let longest = GuitarSynth.sustainTime(frequency: frequency)
+        switch self {
+        case .picked: return Ring(timeA: 0.5 * longest, timeB: longest, highA: 0.45, highB: 0.60)
+        case .palmMuted: return Ring(timeA: 0.22 + 18 / frequency, timeB: 0.30 + 26 / frequency, highA: 0.055, highB: 0.075)
+        case .dead: return Ring(timeA: 0.035, timeB: 0.05, highA: 0.02, highB: 0.03)
+        case .harmonic: return Ring(timeA: 0.6 * longest, timeB: 1.1 * longest, highA: 0.5, highB: 0.7)
+        case .tapped: return Ring(timeA: 0.45 * longest, timeB: 0.9 * longest, highA: 0.35, highB: 0.5)
+        }
+    }
+
+    /// The shape of the strike: how wide the pulse is, how much noise is in it and how bright it is.
+    func strike(_ velocity: Float) -> (width: Double, noise: Float, cutoff: Double) {
+        let force = Double(velocity * velocity)
+        switch self {
+        case .picked: return (0.22, 0.12, 1500 + 3500 * force)
+        case .palmMuted: return (0.22, 0.12, 900 + 1700 * force)
+        case .dead: return (0.22, 0.9, 2600)
+        case .harmonic: return (0.42, 0.03, 1100 + 1600 * force)
+        case .tapped: return (0.36, 0.10, 1200 + 2400 * force)
+        }
+    }
+
+    /// How strong the note starts.
+    func strength(_ velocity: Float) -> Double {
+        let picked = 0.22 + 0.78 * Double(velocity)
+        switch self {
+        case .picked: return picked
+        case .palmMuted: return 1.05 * picked
+        case .dead: return 0.9 * picked
+        case .harmonic: return 0.8 * picked
+        case .tapped: return 0.85 * picked
         }
     }
 }

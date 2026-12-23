@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Interactive guitar neck drawn like a chord chart: nut at the top, low E on the left.
 /// Notes: tap a string at any fret to see the note, how to fret it, and hear it.
-/// Chords: put one finger per string to build a chord shape, see its name, and strum it.
+/// Chords: pick one from the library, or put one finger per string to build a shape, see its name, and
+/// strum it.
 struct GuitarFretboardView: View {
     private enum Mode: String, CaseIterable, Identifiable {
         case notes, chords
@@ -26,6 +27,7 @@ struct GuitarFretboardView: View {
     @State private var chord: [Int: Int] = DemoContent.flag("screenshotChord") ? [1: 3, 2: 2, 3: 0, 4: 1, 5: 0] : [:]
     /// The sounding note on each string of the chord, to damp it when the finger is lifted.
     @State private var chordVoices: [Int: Int] = [:]
+    @State private var showsLibrary = DemoContent.flag("screenshotChordLibrary")
 
     var body: some View {
         NavigationStack {
@@ -45,7 +47,13 @@ struct GuitarFretboardView: View {
                         .fixedSize()
                         .accessibilityLabel("Show every note on the neck")
                     }
-                    if mode == .notes { noteCard } else { chordCard }
+                    if mode == .notes {
+                        noteCard
+                    } else {
+                        // The chord's name stays next to the neck, where a shape is built.
+                        ChordLibraryCard(selected: knownChord, onSelect: show, onSeeAll: { showsLibrary = true })
+                        chordCard
+                    }
                     neck
                         .card(padding: 14)
                 }
@@ -62,6 +70,9 @@ struct GuitarFretboardView: View {
             .onChange(of: mode) { _ in
                 NotePlayer.shared.stopAll()
                 chordVoices = [:]
+            }
+            .sheet(isPresented: $showsLibrary) {
+                ChordLibrarySheet(selected: knownChord, onSelect: show)
             }
         }
     }
@@ -123,9 +134,27 @@ struct GuitarFretboardView: View {
         chord.sorted { $0.key < $1.key }.map { Self.openMIDI[$0.key] + $0.value }
     }
 
+    /// The shape on the neck, when it is one from the library.
+    private var knownChord: GuitarChord? { ChordLibrary.chord(withFrets: chord) }
+    private var chordName: String? { knownChord?.name ?? Self.chordName(chordMIDI) }
+
+    /// The chord's notes, spelled the way the chord is: E♭ in Cm, D♯ in B.
+    private func chordNotes(_ midis: [Int], in name: String?) -> [String] {
+        name.map { GuitarChord.noteNames(midis, in: $0) } ?? midis.map(Self.noteLetter)
+    }
+
+    /// Puts a chord from the library on the neck and plays it.
+    private func show(_ known: GuitarChord) {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+            chord = Dictionary(uniqueKeysWithValues: known.frets.enumerated().compactMap { string, fret in fret.map { (string, $0) } })
+        }
+        strumChord()
+    }
+
     private var chordCard: some View {
         let notes = chordMIDI
-        let name = Self.chordName(notes)
+        let known = knownChord
+        let name = chordName
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 16) {
                 Group {
@@ -146,11 +175,11 @@ struct GuitarFretboardView: View {
                 .shadow(color: Theme.accent.opacity(0.4), radius: 14, y: 6)
 
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(name.map { "\($0) chord" } ?? (notes.isEmpty ? "Build a chord" : "Your chord"))
+                    Text(known?.fullName ?? name.map { "\($0) chord" } ?? (notes.isEmpty ? "Build a chord" : "Your chord"))
                         .font(.rounded(.headline, weight: .bold))
                     Text(notes.isEmpty
-                         ? "Tap a fret on each string you want to play, or the row above the nut for an open string."
-                         : notes.map { Self.noteLetter($0) }.joined(separator: " · "))
+                         ? "Tap a fret on each string you want to play, or the row above the nut for an open string. Or pick one above."
+                         : chordNotes(notes, in: name).joined(separator: " · "))
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -225,7 +254,8 @@ struct GuitarFretboardView: View {
     }
 
     private var neck: some View {
-        GeometryReader { geometry in
+        let chordName = mode == .chords ? chordName : nil
+        return GeometryReader { geometry in
             let labelWidth: CGFloat = 26
             let width = geometry.size.width - labelWidth
             let stringSpacing = width / 6
@@ -268,7 +298,7 @@ struct GuitarFretboardView: View {
                                     .fill(Theme.accentGradient)
                                     .frame(width: 32, height: 32)
                                     .shadow(color: Theme.accent.opacity(0.9), radius: 10)
-                                Text(Self.noteLetter(midi))
+                                Text(chordNotes([midi], in: chordName)[0])
                                     .font(.system(size: 12, weight: .heavy, design: .rounded))
                                     .foregroundStyle(.white)
                             } else if showAllNotes {

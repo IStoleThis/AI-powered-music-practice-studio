@@ -3,6 +3,8 @@ import Foundation
 /// The flavour of a generated riff.
 enum RiffStyle: String, CaseIterable, Identifiable, Sendable {
     case rock, blues, folk, metal
+    /// Odd time signatures at every level.
+    case math
 
     var id: String { rawValue }
     var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
@@ -18,14 +20,22 @@ struct GeneratedRiff: Equatable, Sendable {
 
 /// Writes new practice riffs that only use what a level has taught: open strings at level 1,
 /// the first frets at level 2, chords from level 4, power chords from level 6, the pentatonic
-/// box from level 7, and so on. The same level, style and seed always give the same riff.
+/// box from level 7, and so on up to level 25 (`writeAdvancedPlan`). The same level, style and seed
+/// always give the same riff.
 enum RiffGenerator {
-    static let levels = 1...10
+    static let levels = 1...25
 
     static func make(level: Int, style: RiffStyle, seed: UInt64) -> GeneratedRiff {
         let level = min(max(level, levels.lowerBound), levels.upperBound)
         var random = SeededRandom(seed: seed &+ UInt64(level) &* 0x9E37_79B9 &+ UInt64(style.hashSeed))
-        let plan = writePlan(level: level, style: style, random: &random)
+        let plan: Plan
+        if level > 10 {
+            plan = writeAdvancedPlan(level: level, style: style, random: &random)
+        } else if style == .math {
+            plan = writeMathPlan(level: level, random: &random)
+        } else {
+            plan = writePlan(level: level, style: style, random: &random)
+        }
         let title = name(style: style, random: &random)
         let lesson = Lesson(
             id: "riff-\(level)-\(style.rawValue)-\(seed)",
@@ -39,7 +49,7 @@ enum RiffGenerator {
             tempo: plan.tempo,
             beatsPerBar: plan.beatsPerBar,
             tab: plan.tab,
-            position: 1,
+            position: plan.position,
             repeats: 2,
             key: plan.key
         )
@@ -48,13 +58,65 @@ enum RiffGenerator {
 
     // MARK: - Plans
 
-    private struct Plan {
+    struct Plan {
         var tab: String
         var tempo: Int
         var beatsPerBar: Int = 4
         var key: LessonKey
         var kind: LessonKind
         var hint: String
+        /// Fret of the index finger.
+        var position = 1
+    }
+
+    /// Simple notes in bars of five, or of seven eighths: math rock for the first ten levels.
+    private static func writeMathPlan(level: Int, random: inout SeededRandom) -> Plan {
+        let slow = 60 + 4 * level, tempo = slow + 5 * random.int(0...3)
+        if level == 4 || level == 5 {
+            let order = random.pick([["Em", "C", "G", "D"], ["Am", "C", "G", "Am"], ["Em", "D", "C", "Em"]])
+            let bars = order.map { chord in
+                level == 4 ? random.pick(["{\(chord)} {\(chord)} {\(chord)} {\(chord)}h", "{\(chord)}h. {\(chord)}h"])
+                           : "{\(chord)} {\(chord)}e {\(chord)^}e {\(chord)} {\(chord)}e {\(chord)^}e {\(chord)}"
+            }
+            return Plan(tab: "5/4=3+2 " + bars.joined(separator: " | "), tempo: tempo, key: key(of: order[0]), kind: .chords,
+                        hint: "Five beats per bar: count ONE two three ONE two.")
+        }
+        let pool: [Position], root: Int
+        switch level {
+        case 1: (pool, root) = (notes("6:0 5:0 4:0"), 0)
+        case 2: (pool, root) = (notes("6:0 6:3 5:0 5:2"), 0)
+        case 3, 6: (pool, root) = (notes("6:0 6:3 5:0 5:2 4:0 4:2"), 0)
+        case 7: (pool, root) = (pentatonicBox, 5)
+        case 8: (pool, root) = (bluesBox, 6)
+        default: (pool, root) = (notes("5:0 5:2 5:3 4:0 4:2 4:3 3:0 3:2 2:0 2:1"), 0)
+        }
+        let isBox = level == 7 || level == 8
+        let tonic: LessonKey = isBox || level >= 9 ? .aMinor : .eMinor
+        // Quarters in 5/4 to begin with; eighths in 7/8 from level 6.
+        let groups = level < 6 ? [3, 2] : random.pick([[2, 2, 3], [3, 2, 2]])
+        let unit = level < 6 ? "q" : "e"
+        var index = root
+        func bar(_ random: inout SeededRandom) -> [String] {
+            index = root
+            return groups.flatMap { group in
+                (0..<group).map { offset -> String in
+                    if offset > 0 || index != root { index = min(max(index + random.pick([-2, -1, 1, 1, 2]), 0), pool.count - 1) }
+                    return (offset == 0 ? "a" : "") + pool[index].token + unit
+                }
+            }
+        }
+        let motif = bar(&random)
+        var answer = motif
+        answer.replaceSubrange((answer.count - groups[groups.count - 1])..., with: bar(&random).suffix(groups[groups.count - 1]))
+        let lengths = [2: unit == "q" ? "h" : "q", 3: unit == "q" ? "h." : "q."]
+        let ending = groups.enumerated().map { place, group in
+            (place == groups.count - 1 ? pool[root] : random.pick(pool)).token + lengths[group]!
+        }
+        let meter = (level < 6 ? "5/4=" : "7/8=") + groups.map(String.init).joined(separator: "+")
+        return Plan(tab: (isBox ? "@5 " : "") + meter + " " + [motif, answer, motif, ending].map { $0.joined(separator: " ") }.joined(separator: " | "),
+                    tempo: tempo, key: tonic, kind: .riff,
+                    hint: level < 6 ? "Five beats per bar: count ONE two three ONE two." : "Seven eighths per bar, in groups of \(groups.map(String.init).joined(separator: "+")). Play the orange notes harder.",
+                    position: isBox ? 5 : 1)
     }
 
     private static func writePlan(level: Int, style: RiffStyle, random: inout SeededRandom) -> Plan {
@@ -90,7 +152,7 @@ enum RiffGenerator {
             let progressions: [[String]] = {
                 switch style {
                 case .folk: return [["G", "C"], ["C", "G"], ["G", "D"], ["D", "A"], ["G", "C", "D"], ["C", "G", "D"]]
-                case .rock: return [["Em", "C"], ["Em", "G"], ["Am", "Em"], ["Em", "D"], ["Em", "C", "D"]]
+                case .rock, .math: return [["Em", "C"], ["Em", "G"], ["Am", "Em"], ["Em", "D"], ["Em", "C", "D"]]
                 case .blues: return [["A", "D"], ["D", "A"], ["Am", "Em"]]
                 case .metal: return [["Em", "Am"], ["Am", "Em"], ["Em", "C"]]
                 }
@@ -109,7 +171,7 @@ enum RiffGenerator {
             let progressions: [[String]] = {
                 switch style {
                 case .folk: return [["G", "C", "D", "G"], ["C", "G", "Am", "C"], ["D", "A", "G", "D"], ["G", "Em", "C", "D"]]
-                case .rock: return [["Em", "C", "G", "D"], ["Am", "C", "D", "Am"], ["Em", "D", "C", "Em"]]
+                case .rock, .math: return [["Em", "C", "G", "D"], ["Am", "C", "D", "Am"], ["Em", "D", "C", "Em"]]
                 case .blues: return [["A", "D", "A", "E"], ["E", "A", "E", "A"], ["A", "A", "D", "E"]]
                 case .metal: return [["Em", "C", "D", "Em"], ["Am", "Em", "C", "Em"]]
                 }
@@ -175,7 +237,7 @@ enum RiffGenerator {
         var string: Int
         var fret: Int
         var token: String { "\(string):\(fret)" }
-        var midi: Int { TabScript.tuning[6 - string] + fret }
+        var midi: Int { Tuning.standard.open(string) + fret }
     }
 
     private static func notes(_ text: String) -> [Position] {
@@ -346,6 +408,7 @@ enum RiffGenerator {
             case .blues: return ["Shuffle", "Crossroads", "Rain", "Train", "Porch", "Moan", "Delta", "Boogie"]
             case .folk: return ["River", "Meadow", "Lantern", "Harbor", "Morning", "Waltz", "Valley", "Ballad"]
             case .metal: return ["Anvil", "Storm", "Forge", "Fury", "Dragon", "Avalanche", "Blade", "Inferno"]
+            case .math: return ["Theorem", "Paradox", "Polygon", "Fractal", "Equation", "Prime", "Abacus", "Tangent"]
             }
         }()
         return "\(random.pick(adjectives)) \(random.pick(nouns))"
@@ -359,6 +422,7 @@ private extension RiffStyle {
         case .blues: return 23
         case .folk: return 37
         case .metal: return 53
+        case .math: return 71
         }
     }
 }
@@ -381,7 +445,8 @@ enum DailyChallenge {
     /// The challenge for a day at a level.
     static func make(dayKey: String, level: Int) -> GeneratedRiff {
         let seed = stableHash(dayKey)
-        let styles = RiffStyle.allCases
+        // Odd time joins in once the course has taught it.
+        let styles = RiffStyle.allCases.filter { $0 != .math || level >= 14 }
         let style = styles[Int(seed % UInt64(styles.count))]
         let riff = RiffGenerator.make(level: level, style: style, seed: seed)
         let source = riff.lesson

@@ -1,5 +1,5 @@
 import XCTest
-@testable import Transcription
+@testable import MusicPracticeCore
 
 final class NoteTimelineTests: XCTestCase {
     private func note(_ midi: Int, _ start: Double, _ end: Double, string: Int = 1) -> NoteTimeline.Note {

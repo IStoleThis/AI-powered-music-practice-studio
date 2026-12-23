@@ -1,7 +1,6 @@
 import Foundation
 import XCTest
-@testable import Separation
-@testable import Synth
+@testable import MusicPracticeCore
 
 /// Tests for finding and splitting the separate guitars in a stereo guitar track. The guitars are
 /// played by the app's own guitar voice: a distorted power-chord rhythm part (recorded twice for

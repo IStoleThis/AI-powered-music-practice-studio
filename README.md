@@ -16,11 +16,12 @@
 </p>
 
 <p align="center">
-  <img src="MusicPracticeApp/Docs/Screenshots/1-library.jpg" width="200" alt="Library">
-  <img src="MusicPracticeApp/Docs/Screenshots/2-practice.jpg" width="200" alt="Practice: player with waveform, transport and speed">
-  <img src="MusicPracticeApp/Docs/Screenshots/3-instruments.jpg" width="200" alt="Instrument mixer with each guitar on its own track">
-  <img src="MusicPracticeApp/Docs/Screenshots/4-fretboard.jpg" width="200" alt="Fretboard: building a chord and strumming it">
-  <img src="MusicPracticeApp/Docs/Screenshots/5-sheet-music.jpg" width="200" alt="Guitar sheet music and tab following the song">
+  <img src="MusicPracticeApp/Docs/Screenshots/0-learn.jpg" width="160" alt="Learn: your level, the next lesson and today's challenge">
+  <img src="MusicPracticeApp/Docs/Screenshots/1-library.jpg" width="160" alt="Library">
+  <img src="MusicPracticeApp/Docs/Screenshots/2-practice.jpg" width="160" alt="Practice: player with waveform, transport and speed">
+  <img src="MusicPracticeApp/Docs/Screenshots/3-instruments.jpg" width="160" alt="Instrument mixer with each guitar on its own track">
+  <img src="MusicPracticeApp/Docs/Screenshots/4-fretboard.jpg" width="160" alt="Fretboard: the chord library, and a chord on the neck">
+  <img src="MusicPracticeApp/Docs/Screenshots/5-sheet-music.jpg" width="160" alt="Guitar sheet music and tab following the song">
 </p>
 
 ## Install
@@ -48,7 +49,9 @@ AltStore signs the app with your Apple ID when it installs it. With a free Apple
 
 ## What it does
 
-**Learn guitar from zero.** The Learn tab is a course in ten levels, from your first open string to chords, strumming, power chords, the pentatonic box, the blues and fast riffs. Each lesson is a short riff or a public-domain melody (*Ode to Joy*, *Greensleeves*, *Für Elise*…) that plays along with you, with a click and count-in, the tab, and a fretboard that shows which finger goes where. Play it through to earn stars (three at full speed) and open the next lesson, or skip ahead if you already know the basics. There's a new **daily challenge** every day, made for your level, and a **riff generator** that writes fresh riffs in rock, blues, folk or metal using only what you've learned. More in [`Docs/LEARNING.md`](MusicPracticeApp/Docs/LEARNING.md).
+**Learn guitar from zero, and keep going.** The Learn tab is a course of 110 lessons in 25 levels, from your first open string to chords, strumming, power chords and the blues, and on through three more tiers: **Advanced** (legato, bends, fast picking, odd time), **Master** (tapping, math rock in open tunings, sweeps, polyrhythms) and **God** (shred, 13/16, two-handed pieces, *Flight of the Bumblebee*). Each lesson is a short riff or a public-domain piece (*Ode to Joy*, *Für Elise*, *Caprice No. 24*…) that plays along with you, with a click and count-in, the tab, and a fretboard that shows which finger goes where. Play it through to earn stars (three at full speed) and open the next lesson, or skip ahead if you already know it. Each upper tier ends with a boss. There's a new **daily challenge** every day, made for your level, and a **riff generator** that writes fresh riffs in rock, blues, folk, metal or math rock using only what you've learned. More in [`Docs/LEARNING.md`](MusicPracticeApp/Docs/LEARNING.md).
+
+**Make it harder.** Let a lesson get 5% faster every time round, have the click drop out for two bars at a time, or hide the music and play from memory. Playing a lesson faster than written or by heart earns its crown.
 
 **Add songs.** Import audio from Files, or look songs up through your Spotify account from the Library's **+** menu.
 
@@ -64,7 +67,7 @@ AltStore signs the app with your Apple ID when it installs it. With a free Apple
 
 **Read the guitar part.** One tap isolates the guitar and writes out what it plays as sheet music, tab, or both, with the song's key and tempo. When the song has several guitars, choose which one the tab follows. Press play and the score zooms in on the music and follows along, lighting up the notes as they're played, while a fretboard shows where to put your fingers. Tap any note to jump there, step through the song bar by bar, and repeat one bar, a few bars you tap on the score, or the whole song. Turn the phone on its side and the controls shrink to one slim row to make room for the music. For the guitar you can hear the original recording, the notes from the tab played with a realistic plucked-guitar sound, or nothing at all so you can play the part yourself. If the detector gets the time signature, bar lines, tempo or key wrong, you can fix them on the score.
 
-**Learn the fretboard.** Tap any string and fret to see the note, which finger to use, and hear it. Switch to *Chords* to build a chord shape, see its name and strum it. Turn on *All notes* to see the whole neck.
+**Learn the fretboard.** Tap any string and fret to see the note, which finger to use, and hear it. Switch to *Chords* for the 100 chords every guitarist should know, from open chords and barre chords to sevenths, power chords, sus and slash chords: each with its fingering. Tap one to hear it strummed and see it on the neck, or build your own shape and see its name. Turn on *All notes* to see the whole neck.
 
 **Keep time.** A metronome with beat lights, tempo names, presets and tap tempo.
 
@@ -80,7 +83,7 @@ Every push is built by GitHub Actions on macOS, so no Mac is needed to work on t
 
 - **Build IPA and publish AltStore source** archives the app for iPhone. On `main` it publishes a GitHub release with the IPA and `altstore-source.json`. On pull requests the IPA is a test artifact only.
 - **Music Practice iOS Build** compiles the app for the iOS Simulator.
-- **UI screenshots** runs on `ui/**` branches. It launches the app in an iPhone simulator with built-in demo songs and captures every screen.
+- **UI screenshots** runs on `ui/**` branches, or by hand from the Actions tab (on an Intel Mac too, when the others have a queue). It launches the app in an iPhone simulator with built-in demo songs and captures every screen.
 - **Transcription tests** runs the unit tests for note, beat, key and score detection, the guitar synth, the guitar splitter and the guitar course on Linux. Run them yourself with `swift test -c release -Xswiftc -enable-testing` from the repository root (an optimized build, since the splitter tests process whole minutes of audio).
 
 With a Mac: open `MusicPracticeApp/MusicPracticeApp.xcodeproj`, select the `MusicPracticeApp` scheme and run. The app targets iOS 16 and later.

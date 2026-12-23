@@ -14,16 +14,22 @@ struct ScoreDocument: Codable, Equatable, Sendable {
         var confidence: Double
         /// Fretting finger (1 index ... 4 little), when the music says.
         var finger: Int? = nil
+        /// How it is played, by the names `score.js` knows ("tap", "slide"...). Lessons only.
+        var technique: [String]? = nil
     }
 
     struct Beat: Codable, Equatable, Sendable {
-        /// 1 whole, 2 half, 4 quarter, 8 eighth, 16 sixteenth.
+        /// 1 whole, 2 half, 4 quarter, 8 eighth, 16 sixteenth, 32 thirty-second.
         var duration: Int
         var dots: Int
         var rest: Bool
         /// Where this beat starts in the song, in seconds.
         var time: Double
         var notes: [Note]
+        /// [3, 2] for a triplet: three notes in the time of two. Lessons only.
+        var tuplet: [Int]? = nil
+        /// "down" or "up", when the stroke is written.
+        var pick: String? = nil
     }
 
     /// Ties a position in a bar (0 = its start, 0.5 = halfway) to a time in the recording,
@@ -38,6 +44,10 @@ struct ScoreDocument: Codable, Equatable, Sendable {
         var sync: [SyncPoint]
         var start: Double
         var end: Double
+        /// Its own time signature ([7, 8]), for music that changes it. Lessons only.
+        var meter: [Int]? = nil
+        /// How odd time is felt and beamed ([2, 2, 3]).
+        var groups: [Int]? = nil
     }
 
     var title: String
@@ -53,6 +63,8 @@ struct ScoreDocument: Codable, Equatable, Sendable {
     /// Length of the recording in seconds.
     var duration: Double
     var noteCount: Int
+    /// "Drop D", when it isn't standard tuning.
+    var tuningName: String? = nil
 
     var json: String {
         let encoder = JSONEncoder()

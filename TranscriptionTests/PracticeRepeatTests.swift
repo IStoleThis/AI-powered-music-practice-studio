@@ -1,5 +1,5 @@
 import XCTest
-@testable import Transcription
+@testable import MusicPracticeCore
 
 final class PracticeRepeatTests: XCTestCase {
     /// Bars of two seconds after a one-second intro.
