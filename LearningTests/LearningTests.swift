@@ -71,7 +71,7 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(piece.bars[3].meter.groupStarts, [0, 1.5, 2.5])
         XCTAssertEqual(piece.meters.map(\.name), ["7/8", "4/4", "13/16"])
         XCTAssertEqual(piece.events.map(\.bar), [0, 0, 0, 0, 0, 0, 0, 1, 2, 2, 2, 2, 3, 3])
-        for count in 2...17 {
+        for count in 1...24 {
             for unit in [4, 8, 16] {
                 let meter = try XCTUnwrap(Meter(count: count, unit: unit))
                 XCTAssertEqual(meter.groups.reduce(0, +), count, meter.name)
