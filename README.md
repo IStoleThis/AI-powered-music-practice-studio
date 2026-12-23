@@ -16,11 +16,12 @@
 </p>
 
 <p align="center">
-  <img src="MusicPracticeApp/Docs/Screenshots/1-library.jpg" width="200" alt="Library">
-  <img src="MusicPracticeApp/Docs/Screenshots/2-practice.jpg" width="200" alt="Practice: player with waveform, transport and speed">
-  <img src="MusicPracticeApp/Docs/Screenshots/3-instruments.jpg" width="200" alt="Instrument mixer with each guitar on its own track">
-  <img src="MusicPracticeApp/Docs/Screenshots/4-fretboard.jpg" width="200" alt="Fretboard: building a chord and strumming it">
-  <img src="MusicPracticeApp/Docs/Screenshots/5-sheet-music.jpg" width="200" alt="Guitar sheet music and tab following the song">
+  <img src="MusicPracticeApp/Docs/Screenshots/0-learn.jpg" width="160" alt="Learn: your level, the next lesson and today's challenge">
+  <img src="MusicPracticeApp/Docs/Screenshots/1-library.jpg" width="160" alt="Library">
+  <img src="MusicPracticeApp/Docs/Screenshots/2-practice.jpg" width="160" alt="Practice: player with waveform, transport and speed">
+  <img src="MusicPracticeApp/Docs/Screenshots/3-instruments.jpg" width="160" alt="Instrument mixer with each guitar on its own track">
+  <img src="MusicPracticeApp/Docs/Screenshots/4-fretboard.jpg" width="160" alt="Fretboard: the chord library, and a chord on the neck">
+  <img src="MusicPracticeApp/Docs/Screenshots/5-sheet-music.jpg" width="160" alt="Guitar sheet music and tab following the song">
 </p>
 
 ## Install
