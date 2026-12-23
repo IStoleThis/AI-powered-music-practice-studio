@@ -166,11 +166,13 @@
         }));
     }
 
-    // Writes a chord's name above the staff.
+    // Writes a chord's name above the staff. Short names get some room on both sides: that way they
+    // stand above the stem of the note as well, like longer ones.
     function nameChord(beat, name, staff) {
         if (!staff.hasChord(name)) {
             var chord = new model.Chord();
-            chord.name = name;
+            var room = name.length < 3 ? '\u00a0\u00a0\u00a0' : '';
+            chord.name = room + name + room;
             chord.showDiagram = false;
             chord.showFingering = false;
             staff.addChord(name, chord);
@@ -436,6 +438,9 @@
         Object.keys(COLORS).forEach(function (name) {
             resources[name] = model.Color.fromJson(COLORS[name]);
         });
+        // Chord names are read from a distance.
+        resources.elementFonts.set(at.NotationElement.EffectChordNames,
+            new model.Font('Arial, sans-serif', 14, model.FontStyle.Plain, model.FontWeight.Bold));
 
         var elements = settings.notation.elements;
         [at.NotationElement.ScoreTitle, at.NotationElement.ScoreSubTitle, at.NotationElement.ScoreArtist,
