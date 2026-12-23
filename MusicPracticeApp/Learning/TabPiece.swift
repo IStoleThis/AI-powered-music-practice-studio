@@ -190,7 +190,7 @@ struct Meter: Equatable, Hashable, Sendable {
     let groups: [Int]
 
     init?(count: Int, unit: Int, groups: [Int]? = nil) {
-        guard (2...17).contains(count), [4, 8, 16].contains(unit) else { return nil }
+        guard (1...24).contains(count), [4, 8, 16].contains(unit) else { return nil }
         let groups = groups ?? Self.usualGroups(count: count, unit: unit)
         guard groups.allSatisfy({ $0 > 0 }), groups.reduce(0, +) == count else { return nil }
         self.count = count

@@ -224,6 +224,7 @@ struct SheetMusicView: View {
                 proxy.scrollTo("sound", anchor: .bottom)
             }
         }
+        if DemoContent.flag("screenshotGuide") { guideExpanded = true }
         if DemoContent.flag("screenshotMemory") { fromMemory = true }
         if DemoContent.flag("screenshotPeek") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { isPeeking = true }
