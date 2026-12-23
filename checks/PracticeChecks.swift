@@ -198,13 +198,13 @@ final class PracticeChecks: XCTestCase {
         tap("Keep practicing")
         wait(6)
         // The workflow takes a picture as soon as the app says that the notes show.
-        peek.press(forDuration: 5)
+        peek.press(forDuration: 30)
         wait(1)
         shot("h25-hidden-again")
         note("peeks: \(log().filter { $0.contains(" PEEK ") })")
         tap("Done")
         XCTAssertTrue(app.staticTexts[Self.question].waitForExistence(timeout: 10))
-        XCTAssertFalse(text(containing: "from memory").exists, "a peek means no crown")
+        see("At full speed: three stars.", "a peek means no crown")
         shot("h26-after-peek")
     }
 
