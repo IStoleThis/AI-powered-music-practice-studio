@@ -84,13 +84,6 @@ struct LearnView: View {
             openLevels?.insert(level)
             openTiers?.insert(store.currentUnit.tier)
         }
-        .confirmationDialog("Skip ahead to \(skippingTo?.title ?? "")?", isPresented: Binding(
-            get: { skippingTo != nil }, set: { if !$0 { skippingTo = nil } }), titleVisibility: .visible, presenting: skippingTo) { tier in
-            Button("Skip ahead") { skipAhead(to: tier) }
-            Button("Cancel", role: .cancel) {}
-        } message: { tier in
-            Text("This opens every lesson up to level \(tier.levels.lowerBound). The ones you haven't played stay open, so you can come back to them.")
-        }
         // The next challenge comes out at midnight: sleep until then instead of checking back.
         .task {
             while !Task.isCancelled {
@@ -515,9 +508,16 @@ struct LearnView: View {
 
             if !isReached, isOpen(tier) {
                 Button { skippingTo = tier } label: {
-                    Label("Skip ahead to \(tier.title)", systemImage: "forward.fill")
+                    Label("Skip ahead to this tier", systemImage: "forward.fill")
                 }
                 .buttonStyle(GlassButtonStyle(compact: true))
+                .confirmationDialog("Skip ahead to the \(tier.title) tier?", isPresented: Binding(
+                    get: { skippingTo == tier }, set: { if !$0 { skippingTo = nil } }), titleVisibility: .visible) {
+                    Button("Skip ahead") { skipAhead(to: tier) }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This opens every lesson up to level \(tier.levels.lowerBound). The ones you haven't played stay open, so you can come back to them.")
+                }
             }
         }
         .card(tint: tier.color)

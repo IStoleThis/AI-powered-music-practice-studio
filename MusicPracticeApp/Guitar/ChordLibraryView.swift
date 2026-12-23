@@ -8,6 +8,8 @@ struct ChordLibraryCard: View {
     let onSeeAll: () -> Void
 
     @State private var groupID = ChordLibrary.groups[0].id
+    /// The card's own margin. The rows scroll out to its edges, which shows that they go on.
+    private static let margin: CGFloat = 16
 
     private var group: ChordLibrary.Group { ChordLibrary.groups.first { $0.id == groupID } ?? ChordLibrary.groups[0] }
 
@@ -22,15 +24,19 @@ struct ChordLibraryCard: View {
                 HStack(spacing: 8) {
                     ForEach(ChordLibrary.groups) { group in groupChip(group) }
                 }
+                .padding(.horizontal, Self.margin)
             }
+            .padding(.horizontal, -Self.margin)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     ForEach(group.chords) { chord in
                         ChordButton(chord: chord, isSelected: chord == selected) { onSelect(chord) }
                     }
                 }
                 .padding(.vertical, 1)
+                .padding(.horizontal, Self.margin)
             }
+            .padding(.horizontal, -Self.margin)
             // Another group starts at its first chord, not where the last one was scrolled to.
             .id(groupID)
         }
@@ -122,6 +128,7 @@ struct ChordLibrarySheet: View {
                 }
                 .padding(16)
             }
+            .scrollDismissesKeyboard(.immediately)
             .background(AppBackground())
             .navigationTitle("Chords")
             .navigationBarTitleDisplayMode(.inline)

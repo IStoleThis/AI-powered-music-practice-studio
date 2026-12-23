@@ -291,6 +291,7 @@ struct PlaybackSpeedButton: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .padding(.horizontal, size * 0.09)   // "1.15×" stays clear of the ring
                 .foregroundStyle(abs(rate - 1) < 0.001 ? Color.white : Theme.accent)
                 .frame(width: size, height: size)
                 .background(Color.white.opacity(abs(rate - 1) < 0.001 ? 0.09 : 0.14), in: Circle())
