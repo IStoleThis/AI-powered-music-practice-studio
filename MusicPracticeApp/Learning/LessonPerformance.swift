@@ -84,7 +84,8 @@ enum LessonPerformance {
 
     // MARK: - One note
 
-    private static func play(_ note: FrettedNote, id: Int, at start: Double, velocity: Float, held length: Double,
+    /// The commands that sound one note. Also plays songs (`ScorePerformance`).
+    static func play(_ note: FrettedNote, id: Int, at start: Double, velocity: Float, held length: Double,
                              from previous: (note: FrettedNote, start: Double)?, beat: Double, into steps: inout [Step]) {
         let string = 6 - note.string
         let techniques = note.techniques
@@ -117,14 +118,15 @@ enum LessonPerformance {
         }
 
         var settled = start + min(0.15, 0.3 * length)
-        if techniques.contains(.bend) || techniques.contains(.halfBend) || techniques.contains(.bendRelease) {
-            let lead = min(0.05, 0.12 * length)
-            let rise = min(0.16, 0.3 * length)
-            add(start + lead, .bend(string: string, halfSteps: techniques.contains(.halfBend) ? 1 : 2, seconds: Float(rise)))
+        if let bend = techniques.lazy.compactMap(\.bend).first {
+            let lead = bend.startsBent ? 0 : min(0.05, 0.12 * length)
+            let rise = bend.startsBent ? 0.001 : min(0.16, 0.3 * length)
+            add(start + lead, .bend(string: string, halfSteps: Float(bend.halfSteps), seconds: Float(rise)))
             settled = start + lead + rise
-            if techniques.contains(.bendRelease) {
-                add(start + 0.55 * length, .bend(string: string, halfSteps: 0, seconds: Float(min(0.16, 0.25 * length))))
-                settled = start + 0.8 * length
+            if bend.comesBack {
+                let turn = bend.startsBent ? 0.35 : 0.55
+                add(start + turn * length, .bend(string: string, halfSteps: 0, seconds: Float(min(0.16, 0.25 * length))))
+                settled = start + (turn + 0.25) * length
             }
         }
         if techniques.contains(.vibrato) {

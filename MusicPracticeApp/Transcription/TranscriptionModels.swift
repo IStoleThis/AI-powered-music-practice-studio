@@ -79,6 +79,23 @@ struct MusicalKey: Codable, Equatable, Hashable, Sendable {
         return mode == .major ? majors[index] : minors[index]
     }
 
+    /// What a chord's root is called in this key: the third of a C major key that is borrowed from minor
+    /// is E♭, but the diminished chord on the same note is D♯.
+    func rootName(_ root: Int, isDiminished: Bool = false) -> String {
+        let letters = Array("CDEFGAB"), naturals = [0, 2, 4, 5, 7, 9, 11]
+        // Letters up from the home note of the major key with this signature.
+        let steps = isDiminished ? [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6] : [0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6]
+        let home = mode == .major ? self : relative
+        let letter = letters.firstIndex(of: home.tonicName.first ?? "C") ?? 0
+        let place = (letter + steps[((root - home.tonic) % 12 + 12) % 12]) % 7
+        switch ((root - naturals[place]) % 12 + 18) % 12 - 6 {
+        case -1: return "\(letters[place])♭"
+        case 0: return "\(letters[place])"
+        case 1: return "\(letters[place])♯"
+        default: return Tuning.noteName(root)
+        }
+    }
+
     /// The relative major or minor (same key signature).
     var relative: MusicalKey {
         mode == .major ? MusicalKey(tonic: tonic + 9, mode: .minor) : MusicalKey(tonic: tonic + 3, mode: .major)

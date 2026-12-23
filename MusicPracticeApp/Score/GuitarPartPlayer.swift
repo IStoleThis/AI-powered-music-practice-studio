@@ -3,70 +3,32 @@ import Foundation
 /// Plays the guitar part written in the score along with the song, with the app's guitar sound.
 ///
 /// Notes go to the synth a little ahead with exact start and stop times on the host clock, so the
-/// rhythm stays steady however busy the screen is. Each note keeps the
-/// string the tab puts it on, so a new note on a string stops the previous one, chords are
-/// strummed low to high, and notes ring for exactly as long as they are written.
+/// rhythm stays steady however busy the screen is. Each note keeps the string the tab puts it on, so
+/// a new note on a string stops the previous one, chords are strummed, bends, slides and mutes are
+/// played as written, and notes ring for exactly as long as they are written (`ScorePerformance`).
 @MainActor
 final class GuitarPartPlayer: ObservableObject {
-    private struct Note {
-        let midi: Int
-        /// 0 = low E ... 5 = high E.
-        let string: Int
-        let start: Double
-        let end: Double
-        let velocity: Float
-        /// Position in its chord, lowest string first (0 for single notes).
-        let strumOrder: Int
-    }
-
-    private var notes: [Note] = []
+    private var steps: [ScorePerformance.Step] = []
     private var next = 0
     private var lastTime: Double?
     private var lastRate: Double = 1
     private var isSounding = false
     /// Seconds. A few ticks of the playback clock, so a late one doesn't cost a note.
     private let lookahead = 0.4
-    /// Gap between the strings of a strummed chord, in seconds.
-    private let strumSpread = 0.009
+    /// Far from the numbers `NotePlayer` gives to notes that are tapped.
+    private static let firstID = 1 << 40
 
-    /// Reads the notes from the score. Tied notes become one longer note.
+    /// Reads the notes from the score.
     func load(_ document: ScoreDocument?) {
         stop()
-        notes = []
-        guard let document else { return }
-        var events: [(midi: Int, string: Int, start: Double, end: Double, confidence: Double, downbeat: Bool)] = []
-        for bar in document.bars {
-            let beats = bar.beats.sorted { $0.time < $1.time }
-            for (index, beat) in beats.enumerated() where !beat.rest {
-                let beatEnd = index + 1 < beats.count ? beats[index + 1].time : bar.end
-                guard beatEnd > beat.time else { continue }
-                for note in beat.notes {
-                    if note.tied, let previous = events.lastIndex(where: {
-                        $0.midi == note.midi && $0.string == note.string && $0.end >= beat.time - 0.08
-                    }) {
-                        events[previous].end = max(events[previous].end, beatEnd)
-                    } else {
-                        events.append((note.midi, note.string, beat.time, beatEnd, note.confidence, index == 0))
-                    }
-                }
-            }
-        }
-        events.sort { $0.start == $1.start ? $0.string < $1.string : $0.start < $1.start }
-        var order = 0
-        for (index, event) in events.enumerated() {
-            order = index > 0 && events[index - 1].start == event.start ? order + 1 : 0
-            // Surer notes and the first beat of a bar are played a little harder.
-            let velocity = 0.62 + 0.2 * Float(min(max(event.confidence, 0), 1)) + (event.downbeat ? 0.06 : 0)
-            notes.append(Note(midi: event.midi, string: max(0, event.string - 1), start: event.start,
-                              end: event.end, velocity: min(velocity, 0.95), strumOrder: order))
-        }
+        steps = document.map { ScorePerformance.steps(for: $0, firstID: Self.firstID) } ?? []
     }
 
     /// Call on every playback tick. `time` is the song position now, `heardAt` the host-clock
     /// moment that position is heard (nil when paused), and `limit` an optional point not to play
     /// past (the end of a looped bar).
     func update(time: Double, rate: Double, heardAt: TimeInterval?, limit: Double? = nil) {
-        guard let heardAt, rate > 0, !notes.isEmpty else {
+        guard let heardAt, rate > 0, !steps.isEmpty else {
             stop()
             return
         }
@@ -75,24 +37,35 @@ final class GuitarPartPlayer: ObservableObject {
         if !carryingOn {
             // Just started, jumped somewhere or changed speed: start again from here.
             if isSounding { NotePlayer.shared.stopAll() }
-            next = firstNote(startingAfter: time - 0.02)
+            next = firstStep(startingAfter: time - 0.02)
             isSounding = true
         }
         var horizon = time + lookahead * rate
         if let limit { horizon = min(horizon, limit) }
-        while next < notes.count, notes[next].start < horizon {
-            let note = notes[next]
+        while next < steps.count, steps[next].time < horizon {
+            let step = steps[next]
             next += 1
-            // A note whose moment has passed is skipped rather than played late.
-            guard note.start >= time - 0.05 else { continue }
-            let at = heardAt + (note.start - time) / rate + Double(note.strumOrder) * strumSpread
-            let length = max(0.05, (note.end - note.start) / rate)
-            let velocity = min(0.95, max(0.3, note.velocity + Float.random(in: -0.04...0.04)))
-            NotePlayer.shared.pluck(midi: note.midi, string: note.string, velocity: velocity,
-                                    at: at, duration: length)
+            // What should have happened already is skipped rather than played late.
+            guard step.time >= time - 0.05 else { continue }
+            NotePlayer.shared.perform(Self.lively(step.command, rate: rate), at: heardAt + (step.time - time) / rate)
         }
         lastTime = time
         lastRate = rate
+    }
+
+    /// No two notes are picked exactly alike, and bends take longer when the song is slowed down.
+    private static func lively(_ command: GuitarSynth.Command, rate: Double) -> GuitarSynth.Command {
+        func varied(_ velocity: Float) -> Float { min(0.95, max(0.3, velocity + Float.random(in: -0.04...0.04))) }
+        switch command {
+        case let .pluck(id, midi, string, velocity):
+            return .pluck(id: id, midi: midi, string: string, velocity: varied(velocity))
+        case let .play(id, midi, string, velocity, touch):
+            return .play(id: id, midi: midi, string: string, velocity: varied(velocity), touch: touch)
+        case let .bend(string, halfSteps, seconds):
+            return .bend(string: string, halfSteps: halfSteps, seconds: seconds / Float(rate))
+        default:
+            return command
+        }
     }
 
     /// Damps whatever is ringing and forgets the playback position.
@@ -102,11 +75,11 @@ final class GuitarPartPlayer: ObservableObject {
         lastTime = nil
     }
 
-    private func firstNote(startingAfter time: Double) -> Int {
-        var low = 0, high = notes.count
+    private func firstStep(startingAfter time: Double) -> Int {
+        var low = 0, high = steps.count
         while low < high {
             let middle = (low + high) / 2
-            if notes[middle].start < time { low = middle + 1 } else { high = middle }
+            if steps[middle].time < time { low = middle + 1 } else { high = middle }
         }
         return low
     }

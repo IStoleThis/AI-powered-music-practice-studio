@@ -65,10 +65,21 @@ struct ScoreDocument: Codable, Equatable, Sendable {
     /// Length of the recording in seconds.
     var duration: Double
     var noteCount: Int
+    /// A chord shape the hand holds somewhere in the music.
+    struct Shape: Codable, Equatable, Sendable {
+        /// What it sounds like ("F♯m7").
+        var name: String
+        /// A fret for each string, low E first. Nil for a string that isn't played.
+        var frets: [Int?]
+        var fingers: [Int?]
+    }
+
     /// "Drop D", when it isn't standard tuning.
     var tuningName: String? = nil
     /// "swing" when eighth notes are written even but played long and short.
     var feel: String? = nil
+    /// The chord shapes a song uses most, in the order they come up.
+    var shapes: [Shape]? = nil
 
     var json: String {
         let encoder = JSONEncoder()
@@ -105,8 +116,9 @@ enum ScoreBuilder {
             if events.last?.tick == tick { events[events.count - 1].add(strum) } else { events.append(Event(tick: tick, notes: strum)) }
         }
         for index in events.indices { events[index].notes.sort { ($0.start, $0.midi) < ($1.start, $1.midi) } }
+        let lengths = writtenLengths(of: events, grid: grid, isCompound: rhythm.isCompound)
         let measures = layOutBars(transcription, meter: meter, isCompound: rhythm.isCompound, isOdd: isOdd,
-                                  from: events.first?.tick ?? 0, to: events.last?.tick ?? 0)
+                                  from: events.first?.tick ?? 0, to: (events.last?.tick ?? 0) + (lengths.last ?? 1) - 1)
 
         // 2. Strings, frets and fingers.
         let chords = transcription.chords ?? []
@@ -114,8 +126,8 @@ enum ScoreBuilder {
         markStrokes(&events)
         markRinging(&events)
 
-        // 3. How long everything is written, rests included.
-        let spans = lengths(of: events, grid: grid, isCompound: rhythm.isCompound, measures: measures)
+        // 3. Rests fill what is left of the bars, and beats with something at a third are divided in three.
+        let spans = withRests(events, lengths, in: measures)
         var triple = Set<Int>()
         if !rhythm.isCompound {
             for span in spans {
@@ -167,7 +179,7 @@ enum ScoreBuilder {
             ticks.append(places)
         }
         if settings.hidesChordNames != true {
-            nameChords(chords, in: &bars, ticks: ticks, measures: measures, grid: grid, inFlats: key.fifths < 0)
+            nameChords(chords, in: &bars, ticks: ticks, measures: measures, grid: grid, key: key)
         }
 
         var used: [[Int]: Int] = [:]
@@ -177,7 +189,8 @@ enum ScoreBuilder {
             title: title, tempo: Int((60 / grid.period * (rhythm.isCompound ? 1.5 : 1)).rounded()),
             beatsPerBar: usual[0], beatUnit: usual[1], keyFifths: key.fifths, keyMinor: key.mode == .minor, keyName: key.name,
             tuning: tuning.midi.reversed(), bars: bars, duration: songDuration, noteCount: noteCount,
-            tuningName: tuning == .standard ? nil : tuning.name, feel: rhythm.swing > 0 ? "swing" : nil)
+            tuningName: tuning == .standard ? nil : tuning.name, feel: rhythm.swing > 0 ? "swing" : nil,
+            shapes: usualShapes(of: events, tuning: tuning.midi, key: key))
     }
 
     // MARK: - Notes
@@ -266,6 +279,8 @@ enum ScoreBuilder {
         var notes: [Sound]
         var positions: [GuitarFingering.Position?] = []
         var fingers: [Int?] = []
+        /// The chord shape its notes belong to.
+        var shape: ChordShape?
         /// "down" or "up".
         var stroke: String?
         /// The notes here ring into the ones after them.
@@ -353,11 +368,11 @@ enum ScoreBuilder {
 
     /// Writes the name of every chord where it begins, on the first beat of the bar that is written there.
     private static func nameChords(_ chords: [SongChord], in bars: inout [ScoreDocument.Bar], ticks: [[Int]],
-                                   measures: [Measure], grid: BeatGrid, inFlats: Bool) {
+                                   measures: [Measure], grid: BeatGrid, key: MusicalKey) {
         func tick(_ time: Double) -> Int { Int((grid.position(of: time) + 0.5).rounded(.down)) * beatTicks }
         var last: String?, bar = 0
         for chord in chords {
-            let name = chord.name(inFlats: inFlats)
+            let name = chord.name(in: key)
             guard name != last, let first = measures.first?.start, tick(chord.end) > first else { continue }
             // A chord that sounds before the score begins is written on its first beat.
             let place = max(first, tick(chord.start))
@@ -383,6 +398,7 @@ enum ScoreBuilder {
         let choices = StrumShapes.choose(heard, tuning: tuning, chords: chords, reaching: false) { _, _ in (-1.2, false) }
         for (index, choice) in zip(strums, choices) {
             guard let choice else { continue }
+            events[index].shape = choice.shape
             for note in events[index].notes {
                 guard let string = choice.strings.last(where: { choice.pitches[$0] == note.midi }),
                       let fret = choice.shape.frets[string] else { continue }
@@ -398,6 +414,7 @@ enum ScoreBuilder {
             let sound = groups[note.group][note.index]
             sound.position = GuitarFingering.Position(string: string, fret: shape.frets[string]!)
             sound.finger = shape.fingers[string]
+            events[note.group].shape = shape
         }
 
         let inputs = events.indices.map { index -> GuitarFingering.ChordInput in
@@ -427,6 +444,20 @@ enum ScoreBuilder {
         }
         let fingers = GuitarFingering.fingers(for: inputs, positions: positions, known: known)
         for index in events.indices { events[index].fingers = fingers[index] }
+    }
+
+    /// The chord shapes worth a picture: the ones used most, in the order they come up.
+    private static func usualShapes(of events: [Event], tuning: [Int], key: MusicalKey) -> [ScoreDocument.Shape]? {
+        var count: [[Int?]: Int] = [:], shapes: [ChordShape] = []
+        for case let shape? in events.map(\.shape) {
+            if count[shape.frets] == nil { shapes.append(shape) }
+            count[shape.frets, default: 0] += 1
+        }
+        let least = max(2, count.values.sorted(by: >).prefix(10).last ?? 0)
+        let usual = shapes.filter { count[$0.frets]! >= least }.prefix(10)
+        guard !usual.isEmpty else { return nil }
+        let shift = tuning[1] - GuitarFingering.standardTuning[1]
+        return usual.map { ScoreDocument.Shape(name: $0.name(shift: shift, in: key), frets: $0.frets, fingers: $0.fingers) }
     }
 
     /// Finds down and up strokes: a downstroke reaches the thick strings first. Where that can't be
@@ -492,23 +523,25 @@ enum ScoreBuilder {
         var event: Int?
     }
 
-    /// Notes last until the next ones unless they clearly stopped early. Rests fill what is left of
-    /// the bars.
-    private static func lengths(of events: [Event], grid: BeatGrid, isCompound: Bool, measures: [Measure]) -> [Span] {
-        var spans: [Span] = [], place = measures.first?.start ?? 0
+    /// Notes last until the next ones unless they clearly stopped early.
+    private static func writtenLengths(of events: [Event], grid: BeatGrid, isCompound: Bool) -> [Int] {
         let step = isCompound ? 8 : 6
-        for (index, event) in events.enumerated() {
+        return events.enumerated().map { index, event in
             let end = event.notes.map { Int((grid.position(of: $0.end) * Double(beatTicks) + 0.5).rounded(.down)) }.max()!
             let held = end - event.tick
             let rounded = max(step, Int((Double(held) / Double(step) + 0.5).rounded(.down)) * step)
-            var length = min(rounded, 96)
-            if index + 1 < events.count {
-                let gap = events[index + 1].tick - event.tick
-                length = gap <= 12 || 2 * held >= gap ? gap : min(gap, rounded)
-            }
+            guard index + 1 < events.count else { return min(rounded, 96) }
+            let gap = events[index + 1].tick - event.tick
+            return gap <= 12 || 2 * held >= gap ? gap : min(gap, rounded)
+        }
+    }
+
+    private static func withRests(_ events: [Event], _ lengths: [Int], in measures: [Measure]) -> [Span] {
+        var spans: [Span] = [], place = measures.first?.start ?? 0
+        for (index, event) in events.enumerated() {
             if event.tick > place { spans.append(Span(start: place, length: event.tick - place)) }
-            spans.append(Span(start: event.tick, length: length, event: index))
-            place = event.tick + length
+            spans.append(Span(start: event.tick, length: lengths[index], event: index))
+            place = event.tick + lengths[index]
         }
         if let end = measures.last?.end, place < end { spans.append(Span(start: place, length: end - place)) }
         return spans

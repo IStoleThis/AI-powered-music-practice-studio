@@ -50,10 +50,12 @@ struct SongChord: Codable, Equatable, Hashable, Sendable {
 
         var isMinor: Bool {
             switch self {
-            case .minor, .minorSixth, .minorSeventh, .minorMajorSeventh, .diminished, .diminishedSeventh, .halfDiminished: return true
-            default: return false
+            case .minor, .minorSixth, .minorSeventh, .minorMajorSeventh: return true
+            default: return isDiminished
             }
         }
+
+        var isDiminished: Bool { self == .diminished || self == .diminishedSeventh || self == .halfDiminished }
     }
 
     /// Seconds into the song.
@@ -63,11 +65,10 @@ struct SongChord: Codable, Equatable, Hashable, Sendable {
     var root: Int
     var quality: Quality
 
-    private static let sharps = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
-    private static let flats = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"]
-
-    /// "F♯m7", spelled the way the key signature is.
-    func name(inFlats: Bool) -> String { (inFlats ? Self.flats : Self.sharps)[root] + quality.suffix }
+    /// "F♯m7", spelled the way it is in a key.
+    func name(in key: MusicalKey) -> String {
+        key.rootName(root, isDiminished: quality.isDiminished) + quality.suffix
+    }
 
     /// The chord at a moment. A chord counts from a little before it starts: strums are rarely late.
     static func at(_ time: Double, in chords: [SongChord]) -> SongChord? {
@@ -103,12 +104,26 @@ struct ChordShape: Equatable, Sendable {
         self.frets = frets
         self.fingers = fingers
         self.kind = kind
-        let letters: [Character: Int] = ["C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11]
-        let sign = name.dropFirst().first
-        root = ((letters[name.first ?? "C"] ?? 0) + (sign == "♯" ? 1 : sign == "♭" ? 11 : 0)) % 12
+        root = Self.pitchClass(of: name)
         let open = GuitarFingering.standardTuning
         classes = Set(frets.indices.compactMap { index in frets[index].map { (open[index] + $0) % 12 } })
         lowestFret = frets.compactMap { $0 }.min() ?? 0
+    }
+
+    /// The pitch class of the note a name starts with.
+    private static func pitchClass(of name: some StringProtocol) -> Int {
+        let letters: [Character: Int] = ["C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11]
+        let sign = name.dropFirst().first
+        return ((letters[name.first ?? "C"] ?? 0) + (sign == "♯" ? 1 : sign == "♭" ? 11 : 0)) % 12
+    }
+
+    /// What the shape sounds like on a guitar tuned `shift` half steps from standard ("F♯m7"),
+    /// spelled the way it is in a key.
+    func name(shift: Int, in key: MusicalKey) -> String {
+        name.split(separator: "/").map { part in
+            let rest = part.dropFirst(part.dropFirst().first.map { $0 == "♯" || $0 == "♭" } == true ? 2 : 1)
+            return key.rootName((Self.pitchClass(of: part) + shift + 24) % 12, isDiminished: rest.hasPrefix("dim") || rest == "m7♭5") + rest
+        }.joined(separator: "/")
     }
 
     /// Every shape worth trying: the chord library, its movable shapes on every fret, and power chords.
