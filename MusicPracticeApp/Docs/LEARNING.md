@@ -71,6 +71,7 @@ lesson adds:
   *On your own* (only the click).
 - **Done**: playing to the end, or tapping Done, asks whether you played it all the way through.
   **Keep practicing** repeats the lesson without asking again, and nothing asks while anything repeats.
+  Done then counts the last full round.
   The question at the end can be turned off in the score settings.
 
 Stars come from the speed: one at any speed, two from 0.75×, three at full speed. Finishing a level
