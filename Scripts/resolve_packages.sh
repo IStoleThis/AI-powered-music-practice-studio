@@ -11,10 +11,11 @@ for ((try = 1; try <= tries; try++)); do
     exit 0
   fi
   [ "$try" -lt "$tries" ] || break
-  echo "::warning::The Swift packages couldn't be downloaded (try $try of $tries). Trying again in $((try * 15)) seconds."
+  # On a line of its own: xcodebuild doesn't end its last one, and GitHub wouldn't see the warning.
+  printf '\n%s\n' "::warning::The Swift packages couldn't be downloaded (try $try of $tries). Trying again in $((try * 15)) seconds."
   # Nothing half-finished may be left behind.
   [ -z "${CI:-}" ] || rm -rf ~/Library/Caches/org.swift.swiftpm/repositories
   sleep $((try * 15))
 done
-echo "::error::The Swift packages couldn't be downloaded in $tries tries."
+printf '\n%s\n' "::error::The Swift packages couldn't be downloaded in $tries tries."
 exit 1
