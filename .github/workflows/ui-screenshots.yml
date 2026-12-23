@@ -56,6 +56,9 @@ jobs:
                   print(pick[-1]["udid"]); print(pick[-1]["name"], runtime, file=sys.stderr); break
           ')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
+      - name: Resolve Swift packages
+        run: Scripts/resolve_packages.sh -derivedDataPath build/dd
+
       - name: Build for the simulator
         run: |
           set -euo pipefail
