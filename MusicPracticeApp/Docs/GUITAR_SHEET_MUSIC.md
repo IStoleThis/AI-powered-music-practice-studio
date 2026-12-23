@@ -173,10 +173,12 @@ the first bar again just before the music gets there.
 
 - `swift test` (from the repository root) runs the unit tests in `TranscriptionTests/` on Linux or macOS.
   CI runs them in the **Transcription tests** workflow. Among them is a whole piece, from what the models
-  hear to the finished score, and random music in random time signatures whose bars have to add up.
+  hear to the finished score; random music in random time signatures, whose bars have to add up; and
+  silence, scraps of sound and models that answer nonsense.
 - The Swift code was compared with the Python version it was developed in on six songs: the same notes,
-  techniques, bars, strings and frets (a few confidence values differ in the last digit). Reading a song of
-  20 seconds takes less than 0.1 seconds on a desktop, after the models have run.
+  techniques, bars, strings and frets (a few confidence values differ in the last digit). Apart from the
+  models, a five-minute song takes about 1.5 seconds on a server, and 0.07 to write out again when a
+  setting changes.
 - The note model was checked against Spotify's Python package on a 153-second guitar recording. The
   activations matched to within 2 × 10⁻⁷.
 - The cursor was checked on 19 song scores: of 957 beats, 954 light up at the right moment. The other
