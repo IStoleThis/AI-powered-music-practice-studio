@@ -103,9 +103,8 @@ enum ScoreBuilder {
         let settings = transcription.settings, key = transcription.key, tuning = transcription.tuning
         let strums = StrumShapes.struckTogether(playable(transcription))
         let meter = transcription.fixedMeter
-        // 7/8 and the like: bars are counted in eighth notes.
-        let isOdd = meter.map { $0.unit != 4 && !Measure.isCompound($0) }
-            ?? (transcription.beatUnit == 8 && settings.tempoMultiplier <= 1)
+        // 7/8 and the like: bars are counted in even eighth notes.
+        let isOdd = meter.map { $0.unit != 4 && $0.count % 3 != 0 } ?? (transcription.beatUnit == 8 && settings.tempoMultiplier <= 1)
 
         // 1. The written place of everything that is played.
         let feel: RhythmReader.Feel = isOdd ? .straight : meter.map { $0.unit == 4 ? .twos : .threes } ?? .unknown
@@ -160,7 +159,7 @@ enum ScoreBuilder {
                 next += 1
                 let from = max(span.start, measure.start), to = min(span.start + span.length, measure.end)
                 guard from < to else { continue }
-                for piece in pieces(from: from - measure.start, length: to - from, in: measure.meter, isRest: span.event == nil,
+                for piece in pieces(from: from - measure.start, length: to - from, in: measure, isRest: span.event == nil,
                                     isTriple: { triple.contains(measure.start / beatTicks + $0) }) {
                     let tick = measure.start + piece.start, isFirst = tick == span.start
                     var beat = ScoreDocument.Beat(duration: piece.duration, dots: piece.dots, rest: true, time: time(tick), notes: [])
@@ -315,21 +314,17 @@ enum ScoreBuilder {
         /// Ticks from the first beat of the song.
         var start: Int
         var meter: Meter
+        /// Its beats go in threes, as in 6/8: a beat of the grid is three eighth notes long.
+        var isCompound = false
 
-        /// Ticks from count to count. Where beats go in threes, a beat is three eighths long.
-        private var countTicks: Int { Measure.isCompound(meter) ? 8 : 4 * RhythmReader.ticksPerBeat / meter.unit }
+        private var countTicks: Int { isCompound ? 8 : 4 * RhythmReader.ticksPerBeat / meter.unit }
         var length: Int { meter.count * countTicks }
         var end: Int { start + length }
         /// Where its beats are, in ticks from its start.
-        var pulses: [Int] { Measure.pulses(of: meter) }
-
-        static func isCompound(_ meter: Meter) -> Bool { meter.unit == 8 && meter.count % 3 == 0 }
-
-        static func pulses(of meter: Meter) -> [Int] {
-            let count = isCompound(meter) ? 8 : 4 * RhythmReader.ticksPerBeat / meter.unit
+        var pulses: [Int] {
             var place = 0
             return meter.groups.map { group in
-                defer { place += group * count }
+                defer { place += group * countTicks }
                 return place
             }
         }
@@ -355,11 +350,15 @@ enum ScoreBuilder {
         let usual = count.max { ($0.value, -abs($0.key - 4)) < ($1.value, -abs($1.key - 4)) }?.key ?? 4
         var lines = transcription.barLines.map { Int(($0 * Double(beatTicks)).rounded()) + shift }
 
+        func measure(_ start: Int, _ meter: Meter) -> Measure {
+            Measure(start: start, meter: meter, isCompound: meter.unit != 4 && !isOdd)
+        }
+
         if meter != nil || settings.tempoMultiplier != 1 || lines.isEmpty {
-            let meter = meter ?? sign(usual), anchor = lines.first ?? shift, length = Measure(start: 0, meter: meter).length
+            let meter = meter ?? sign(usual), anchor = lines.first ?? shift, length = measure(0, meter).length
             var measures: [Measure] = [], number = RhythmReader.floorDivide(first - anchor, length)
             repeat {
-                measures.append(Measure(start: anchor + number * length, meter: meter))
+                measures.append(measure(anchor + number * length, meter))
                 number += 1
             } while measures[measures.count - 1].end <= last
             return measures
@@ -368,7 +367,7 @@ enum ScoreBuilder {
         while lines[0] > first { lines.insert(lines[0] - usual * step, at: 0) }
         while lines[lines.count - 1] <= last { lines.append(lines[lines.count - 1] + usual * step) }
         return zip(lines, lines.dropFirst()).compactMap { start, end in
-            end > first && start <= last ? Measure(start: start, meter: sign((end - start) / step)) : nil
+            end > first && start <= last ? measure(start, sign((end - start) / step)) : nil
         }
     }
 
@@ -538,21 +537,28 @@ enum ScoreBuilder {
             let held = end - start
             if let next, next - start <= 12 || 2 * held >= next - start { return next - start }
 
-            let place = floorMod(start, beatTicks)
-            let isTripleBeat = isCompound || place % 3 != 0 || next.map { next in
+            let inBeat = floorMod(start, beatTicks)
+            let isTripleBeat = isCompound || inBeat % 3 != 0 || next.map { next in
                 next % 3 != 0 && RhythmReader.floorDivide(next, beatTicks) == RhythmReader.floorDivide(start, beatTicks)
             } == true
             let step: Int
-            if isTripleBeat {
-                step = place % 8 == 0 ? 8 : 4
-            } else if place % 12 == 0 && held >= 10 {
-                step = place == 0 && held >= 36 ? 24 : 12
+            if isCompound && inBeat % 4 != 0 {
+                step = inBeat % 6 == 0 ? 6 : 3        // four in the time of three
+            } else if isTripleBeat {
+                step = inBeat % 8 == 0 ? 8 : 4
+            } else if inBeat % 12 == 0 && held >= 10 {
+                step = inBeat == 0 && held >= 36 ? 24 : 12
             } else {
-                step = place % 6 == 0 ? 6 : 3
+                step = inBeat % 6 == 0 ? 6 : 3
             }
-            let nearest = Int((Double(end) / Double(step) + 0.5).rounded(.down)) * step
-            let first = (RhythmReader.floorDivide(start, step) + 1) * step
-            return min(max(nearest, first) - start, next.map { $0 - start } ?? 96)
+            func nearest(_ tick: Int, _ step: Int) -> Int { Int((Double(tick) / Double(step) + 0.5).rounded(.down)) * step }
+            var place = max(nearest(end, step), (RhythmReader.floorDivide(start, step) + 1) * step)
+            // Where the next notes divide a beat in three, this one can only end on a third of it.
+            if !isCompound, let next, next % 3 != 0, RhythmReader.floorDivide(next, beatTicks) == RhythmReader.floorDivide(place, beatTicks),
+               RhythmReader.floorDivide(start, beatTicks) != RhythmReader.floorDivide(place, beatTicks) {
+                place = nearest(place, 8)
+            }
+            return min(place - start, next.map { $0 - start } ?? 96)
         }
     }
 
@@ -581,15 +587,16 @@ enum ScoreBuilder {
     /// than a beat stay inside their beat, longer ones start on a beat, plus the common syncopations
     /// (an off-beat quarter or dotted quarter that doesn't hide the middle of a 4/4 bar). `isTriple`
     /// says which beats of the bar are divided in three.
-    static func pieces(from start: Int, length: Int, in meter: Meter, isRest: Bool, isTriple: (Int) -> Bool = { _ in false }) -> [Piece] {
+    static func pieces(from start: Int, length: Int, in measure: Measure, isRest: Bool, isTriple: (Int) -> Bool = { _ in false }) -> [Piece] {
         typealias Value = (ticks: Int, duration: Int, dots: Int)
         let plain: [Value] = [(96, 1, 0), (72, 2, 1), (48, 2, 0), (36, 4, 1), (24, 4, 0), (18, 8, 1), (12, 8, 0), (6, 16, 0), (3, 32, 0)]
         let triplet: [Value] = [(16, 4, 0), (8, 8, 0), (4, 16, 0), (2, 32, 0)]
         // In 6/8 a beat is a dotted quarter.
-        let compound: [Value] = [(96, 1, 1), (48, 2, 1), (24, 4, 1), (16, 4, 0), (12, 8, 1), (8, 8, 0), (4, 16, 0), (2, 32, 0)]
+        let compound: [Value] = [(96, 1, 1), (48, 2, 1), (24, 4, 1), (16, 4, 0), (12, 8, 1), (8, 8, 0), (6, 16, 1), (4, 16, 0),
+                                 (3, 32, 1), (2, 32, 0)]
 
-        let isCompound = Measure.isCompound(meter), barLength = Measure(start: 0, meter: meter).length
-        let marks = Measure.pulses(of: meter) + [barLength], count = meter.count
+        let meter = measure.meter, count = meter.count, isCompound = measure.isCompound
+        let barLength = measure.length, marks = measure.pulses + [barLength], last = start + length
 
         func fits(_ length: Int, at place: Int) -> Bool {
             let end = place + length
@@ -613,12 +620,14 @@ enum ScoreBuilder {
                     return length == 24 || (length == 48 && beat % 2 == 0 && count != 9) || (length == 96 && place == 0)
                 }
                 guard rest + length <= 24 else { return false }
+                if rest % 4 != 0 || (last / beatTicks == beat && last % 4 != 0) {
+                    return length % 3 == 0 && rest % length == 0        // four in the time of three
+                }
                 switch length {
                 case 16: return rest == 0 || rest == 8
                 case 12: return rest == 0 || rest == 12
                 case 8: return rest % 4 == 0
-                case 4: return rest % 2 == 0
-                default: return length == 2
+                default: return length % 2 == 0 && length != 6 && rest % 2 == 0
                 }
             }
             if isTriple(beat) {
