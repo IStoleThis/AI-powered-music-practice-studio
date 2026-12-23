@@ -95,6 +95,8 @@
     // Space left and right of the music, and what stays free above the line being played.
     var PADDING = 10;
     var HEADROOM = 24;
+
+    // How much height the tempo takes above the first line, at scale 1.
     var TEMPO_MARK = 26;
 
     // How long the page waits before it scrolls again after the reader scrolled by hand (ms).
