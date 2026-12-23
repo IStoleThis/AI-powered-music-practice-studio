@@ -788,3 +788,57 @@ final class SongFixtureTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(mutes.filter { $0.technique == ["palmMute"] }.count, 6)
     }
 }
+
+/// The odd recording: silence, a scrap of sound, or models that say anything at all.
+final class OddRecordingTests: XCTestCase {
+    /// The way a recording goes through the app, with models that answer `answer()` everywhere.
+    private func score(of samples: [Float], answer: () -> Float, vote: () -> Float) throws -> (GuitarTranscription, ScoreDocument) {
+        let activations = try TranscriptionPipeline.activations(for: samples, runWindow: { _, notes, onsets, contour in
+            for buffer in [notes, onsets, contour] { for k in buffer.indices { buffer[k] = answer() } }
+        })
+        let beats = try BeatReader.listen(to: samples, run: { _, _, beats, bars in
+            for buffer in [beats, bars] { for k in buffer.indices { buffer[k] = vote() } }
+        })
+        let chords = try ChordReader.listen(to: samples, run: { _, votes in
+            for k in votes.indices { votes[k] = vote() }
+        })
+        let song = TranscriptionPipeline.transcribe(activations: activations, guitar: samples, song: samples, beats: beats, chords: chords,
+                                                    sourceFileName: "guitar.wav")
+        return (song, ScoreBuilder.build(song, title: "Odd", songDuration: Double(samples.count) / 22_050))
+    }
+
+    func testSilenceAndScraps() throws {
+        for seconds in [0, 0.01, 0.1, 1, 12] {
+            let silence = [Float](repeating: 0, count: Int(seconds * 22_050))
+            let (song, document) = try score(of: silence, answer: { 0 }, vote: { -10 })
+            XCTAssertTrue(song.notes.isEmpty, "\(seconds) s")
+            XCTAssertEqual(document.noteCount, 0)
+            XCTAssertEqual(document.bars.count, 1)
+            XCTAssertFalse(ScorePerformance.steps(for: document).contains { $0.command != .stopAll }, "nothing to play")
+        }
+    }
+
+    /// Nothing sensible can come out, but bars still add up and time goes forward.
+    func testNonsense() throws {
+        var random = SeededRandom(seed: 5)
+        for seconds in [0.4, 2, 5, 9] {
+            let noise = (0..<Int(seconds * 22_050)).map { _ in Float(random.double() - 0.5) * 0.4 }
+            let (song, document) = try score(of: noise, answer: { Float(pow(random.double(), 30)) }, vote: { Float(random.double() * 12 - 9) })
+            XCTAssertTrue(zip(song.beats, song.beats.dropFirst()).allSatisfy { $0 < $1 })
+            XCTAssertTrue(song.notes.allSatisfy { $0.end > $0.start && $0.midi >= 28 })
+            var last = -Double.infinity
+            for bar in document.bars {
+                let total = bar.beats.reduce(0.0) { sum, beat in
+                    let length = 4 / Double(beat.duration) * (beat.dots == 1 ? 1.5 : 1)
+                    return sum + (beat.tuplet == nil ? length : length * 2 / 3)
+                }
+                let meter = bar.meter ?? [4, 4]
+                XCTAssertEqual(total, Double(meter[0] * 4) / Double(meter[1]), accuracy: 1e-9, "\(seconds) s")
+                for beat in bar.beats {
+                    XCTAssertGreaterThan(beat.time, last, "\(seconds) s")
+                    last = beat.time
+                }
+            }
+        }
+    }
+}
