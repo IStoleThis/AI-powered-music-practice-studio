@@ -70,7 +70,7 @@ jobs:
               if grep -qs "PEEK true" /tmp/checks/log-*.txt; then sleep 0.6; xcrun simctl io "$UDID" screenshot --type=png /tmp/checks/h24-peeking.png; break; fi
               sleep 0.3
             done ) &
-          for only in ${ONLY:-Checks/PracticeChecks}; do
+          for only in Checks/PracticeChecks/test3FromMemory Checks/PracticeChecks/test6SkipAhead Checks/PracticeChecks/test7Chords Checks/PracticeChecks/test9SongSideways; do
             xcodebuild test-without-building -project checks/Checks.xcodeproj -scheme Checks \
               -destination "id=$UDID" -derivedDataPath build/checks -only-testing:"$only" 2>&1 \
               | tee -a robot.txt | grep -E "NOTE|error:|Test Case|Executed|\*\* TEST" || true

@@ -243,6 +243,9 @@
         });
 
         score.finish(settings);
+        // Another tuning is written string by string. Its name would run into the first line, and the
+        // app shows it anyway.
+        if (doc.tuningName) staff.stringTuning.name = '';
         score.applyFlatSyncPoints(syncPoints(doc));
         state.moments = moments(doc, staff);
         return score;

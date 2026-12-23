@@ -73,7 +73,7 @@ struct ChordDiagram: View {
         }
         .frame(maxWidth: fillsWidth ? .infinity : nil)
         .padding(.vertical, 10)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 4)
         .background(isSelected ? Theme.accent.opacity(0.22) : Color.white.opacity(0.05),
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -122,7 +122,7 @@ struct ChordDiagram: View {
             }
         }
 
-        let radius: CGFloat = 8
+        let radius: CGFloat = 7   // neighbors on the same fret just touch
         func number(_ finger: Int?, at center: CGPoint) {
             guard let finger else { return }
             context.draw(Text("\(finger)").font(.system(size: 10, weight: .heavy, design: .rounded)).foregroundColor(.white), at: center)

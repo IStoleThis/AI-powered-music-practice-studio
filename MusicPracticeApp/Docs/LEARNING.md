@@ -63,7 +63,8 @@ where each note goes **with the finger to use**, and the transport repeats bars 
 lesson adds:
 
 - **How to play it**: short steps, a tip, and chord boxes or the notes on the neck, numbered with fingers.
-- **What the marks mean**: the hammer-ons, slides, taps, bends, harmonics and so on that this lesson uses.
+- **Signs in the tab**: what the marks for hammer-ons, slides, taps, bends, harmonics and so on mean, for the
+  ones this lesson uses.
 - **A tuning card** when the lesson needs another tuning than the one before: which strings to turn, to
   which note, with a button to hear each one.
 - **A click with a one-bar count-in**, and a choice between *Play along* (hear the part) and
@@ -96,8 +97,9 @@ Library, and the song that was open before comes back as it was when the lesson 
 ## Daily challenge
 
 Every day at midnight a new riff appears, made for the level you're at when you first open the Learn
-tab that day; it doesn't change during the day. From level 14 some of them are math rock. The first run through earns 20 points, plus 5 more for
-every day your streak has already run (up to 30 extra), and better stars earn a little more.
+tab that day; it doesn't change during the day. From level 14 some of them are math rock. The first run
+through earns 20 points, plus 5 more for every day your streak has already run (up to 30 extra), and
+better stars earn a little more.
 
 ## Riff generator
 
@@ -135,5 +137,6 @@ come from `ChordLibrary`, which the Fretboard tab shows as well.
 
 The code lives in `MusicPracticeApp/Learning/` (plain Swift) and is unit-tested on Linux by
 `LearningTests/`: every lesson must parse, every bar must add up, pieces must start and end on the
-right notes, lessons may only use what they've taught, every note must sound at its pitch, and
-thousands of generated riffs are checked against their level's rules.
+right notes, lessons may only use what they've taught, and thousands of generated riffs are checked
+against their level's rules. `SynthTests/` checks that bends, hammer-ons, harmonics and the rest reach
+the right pitch.

@@ -181,8 +181,8 @@ final class PracticeChecks: XCTestCase {
     func test3FromMemory() {
         launchLesson("14-4")
         shot("h20-before")
-        let title = app.staticTexts["Make it harder"].firstMatch
-        scroll(to: title)
+        let memory = app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "From memory")).firstMatch
+        scroll(to: memory)
         shot("h21-card")
         flip("From memory")
         XCTAssertFalse(app.staticTexts["Play now"].exists || app.staticTexts["Get ready"].exists, "the fretboard goes away too")
@@ -270,7 +270,7 @@ final class PracticeChecks: XCTestCase {
         sleep(2)
         god.tap()
         sleep(1)
-        let skip = app.buttons["Skip ahead to God"].firstMatch
+        let skip = app.buttons["Skip ahead to this tier"].firstMatch
         scroll(to: skip)
         shot("h50-locked-tier")
         skip.tap()
@@ -311,6 +311,9 @@ final class PracticeChecks: XCTestCase {
         shot("h63-search")
         button(startingWith: "F♯ minor:").tap()
         sleep(1)
+        shot("h63b-searched-and-tapped")
+        note("buttons while searching: \(app.buttons.allElementsBoundByIndex.prefix(40).map(\.label).filter { !$0.contains("string") && $0.count > 1 })")
+        for name in ["Cancel", "Close", "close", "cancel"] where !app.buttons["Done"].exists && app.buttons[name].firstMatch.exists { app.buttons[name].firstMatch.tap(); sleep(1) }
         tap("Done")
         sleep(1)
         see("F♯ minor", "shows it on the neck")
@@ -325,6 +328,29 @@ final class PracticeChecks: XCTestCase {
         sleep(1)
         shot("h65-built")
         see("C5", "names a shape of your own")
+    }
+
+    func test9SongSideways() {
+        launch(["-screenshotTab", "practice", "-screenshotSheet", "YES", "-sheetMusicLayout", "tab"])
+        XCTAssertTrue(app.buttons["Repeat"].waitForExistence(timeout: 120))
+        sleep(4)
+        let memory = app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "From memory")).firstMatch
+        scroll(to: memory)
+        shot("h80-song-harder")
+        XCTAssertFalse(app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "Click drops out")).firstMatch.exists, "songs have no click")
+        flip("Get faster")
+        flip("From memory")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(3)
+        for _ in 0..<5 { drag(from: CGVector(dx: 0.045, dy: 0.25), to: CGVector(dx: 0.045, dy: 0.7)) }
+        shot("h81-song-sideways-hidden")
+        tap("Play")
+        wait(5)
+        shot("h82-song-sideways-playing")
+        tap("Pause")
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        shot("h83-song-upright-hidden")
     }
 
     func test8MathRiff() {
