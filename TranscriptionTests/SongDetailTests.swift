@@ -25,8 +25,8 @@ final class BeatReaderTests: XCTestCase {
         XCTAssertEqual(picture.count, 51 * 128, "50 frames a second")
         let row = Array(picture[(25 * 128)..<(26 * 128)])
         let loudest = row.indices.max { row[$0] < row[$1] }!
-        // 440 Hz is 6.6 on the mel scale, 128 bands go from 0.45 (30 Hz) to 60.0 (11 kHz).
-        XCTAssertEqual(Double(loudest), (6.6 - 0.45) / (60.0 - 0.45) * 129 - 1, accuracy: 1.5)
+        // On the mel scale 440 Hz is 6.6, and 128 bands go from 0.45 (30 Hz) to 49.9 (11 kHz).
+        XCTAssertEqual(Double(loudest), (6.6 - 0.45) / (49.9 - 0.45) * 129 - 1, accuracy: 1)
     }
 
     func testAListenJoinsItsStretches() throws {
