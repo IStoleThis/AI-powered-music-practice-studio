@@ -556,8 +556,8 @@ extension Lesson {
 
 /// The player's own guitar.
 @MainActor enum GuitarInHand {
-    /// What the player last tuned it to for a lesson. Nil when the app can't know: until then a lesson
-    /// goes by the one before it.
+    /// What the player last tuned it to for a lesson or a song. Nil when the app can't know: until then a
+    /// lesson goes by the one before it, and a song by standard tuning.
     static var tuning: Tuning?
 }
 
