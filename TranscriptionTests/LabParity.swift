@@ -67,4 +67,36 @@ final class LabParity: XCTestCase {
             }
         }
     }
+
+    /// Five minutes of music, to see how the time grows.
+    func testALongSong() throws {
+        guard let folder = ProcessInfo.processInfo.environment["LAB_DATA"] else { return }
+        let songs = try FileManager.default.contentsOfDirectory(atPath: folder).sorted().filter { $0.hasSuffix(".bin") }
+            .map { try read(URL(fileURLWithPath: folder).appendingPathComponent($0)) }
+        for times in [1, 3, 6] {
+            var all = Song()
+            for _ in 0..<times {
+                for song in songs {
+                    all.guitar += song.guitar; all.notes += song.notes; all.onsets += song.onsets; all.contour += song.contour
+                    all.beats += song.beats; all.bars += song.bars; all.chords += song.chords
+                }
+            }
+            var clock = Date()
+            func lap() -> String { defer { clock = Date() }; return String(format: "%.2f", Date().timeIntervalSince(clock)) }
+            let mel = BeatReader.spectrogram(all.guitar).count, melTime = lap()
+            let cqt = ChordReader.spectrogram(all.guitar).count, cqtTime = lap()
+            let activations = TranscriptionPipeline.Activations(notes: all.notes, onsets: all.onsets, contour: all.contour, frameCount: all.notes.count / 88)
+            let hearing = NoteReader.Hearing(activations)
+            let (read, proposals) = NoteReader.read(hearing, samples: all.guitar), readTime = lap()
+            let answers = BeatReader.Answers(beats: all.beats, bars: all.bars), votes = ChordReader.Answers(votes: all.chords)
+            let outline = BeatReader.outline(answers) { ChordReader.change(at: $0, votes) }, outlineTime = lap()
+            let chords = ChordReader.chords(beats: outline.beats, barStarts: outline.barStarts, votes), chordTime = lap()
+            let tuning = TuningFinder.find(read, chords: chords), tuningTime = lap()
+            let whole = StrumShapes.complete(read, proposals: proposals, hearing: hearing, tuning: tuning.midi, chords: chords), wholeTime = lap()
+            let result = TranscriptionPipeline.transcribe(activations: activations, guitar: all.guitar, song: nil, beats: answers, chords: votes, sourceFileName: "g")
+            let resultTime = lap()
+            let document = ScoreBuilder.build(result, title: "Long", songDuration: 300), scoreTime = lap()
+            print("LAB long \(all.guitar.count / 22_050) s: \(proposals.count) proposals, \(read.count) notes, \(whole.count) whole, \(document.bars.count) bars; mel \(melTime) cqt \(cqtTime) read \(readTime) outline \(outlineTime) chords \(chordTime) tuning \(tuningTime) complete \(wholeTime) all \(resultTime) score \(scoreTime) (\(mel + cqt))")
+        }
+    }
 }
