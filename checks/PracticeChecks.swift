@@ -107,6 +107,13 @@ final class PracticeChecks: XCTestCase {
 
     private func turns(since moment: Date) -> [String] { log(since: moment).filter { $0.contains(" TURN ") } }
 
+    /// Until the repeat has gone back to the start.
+    private func waitForTurn(since moment: Date) {
+        for _ in 0..<120 where turns(since: moment).isEmpty { wait(0.5) }
+        XCTAssertFalse(turns(since: moment).isEmpty, "starts over")
+        note("bar \(ticks(since: moment).last?.bar ?? 0) after the turn")
+    }
+
     private func tap(_ button: String) {
         let element = app.buttons[button].firstMatch
         XCTAssertTrue(element.waitForExistence(timeout: 10), "there is a “\(button)” button")
@@ -196,16 +203,26 @@ final class PracticeChecks: XCTestCase {
         see("Crowned!", "gives the crown")
         // Peeking spoils it.
         tap("Keep practicing")
-        wait(6)
+        var start = Date()
+        wait(4)
         // The workflow takes a picture as soon as the app says that the notes show.
-        peek.press(forDuration: 30)
+        peek.press(forDuration: 4)
         wait(1)
         shot("h25-hidden-again")
         note("peeks: \(log().filter { $0.contains(" PEEK ") })")
+        XCTAssertEqual(turns(since: start).count, 0, "still the round with the peek")
+        waitForTurn(since: start)
         tap("Done")
         XCTAssertTrue(app.staticTexts[Self.question].waitForExistence(timeout: 10))
-        see("At full speed: three stars.", "a peek means no crown")
+        see("At full speed: three stars.", "the round before had a peek, so no crown")
         shot("h26-after-peek")
+        // A full round without one.
+        tap("Keep practicing")
+        start = Date()
+        waitForTurn(since: start)
+        tap("Done")
+        see("At full speed, from memory: three stars and the crown!", "the round before was from memory")
+        shot("h26b-after-hidden-round")
     }
 
     func test4Boss() {
