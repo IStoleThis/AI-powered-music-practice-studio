@@ -101,6 +101,13 @@ struct SheetMusicCard: View {
                     .foregroundStyle(Theme.accent)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if transcription.isBasic, !library.isGuitarTranscriptionOutdated {
+                Label("The app hears much more now: chord names, bends, slides, triplets, bar by bar time signatures. Find the notes again to add them.",
+                      systemImage: "sparkles")
+                    .font(.caption)
+                    .foregroundStyle(Self.tint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Button(action: onOpen) {
                 Label("Open sheet music", systemImage: "music.note")
             }
@@ -152,7 +159,8 @@ struct SheetMusicCard: View {
             stat(title: transcription.keyConfidence < 0.25 && transcription.settings.keyOverride == nil ? "Key (guess)" : "Key",
                  value: transcription.key.shortName)
             stat(title: "Tempo", value: "\(Int(transcription.tempoBPM.rounded()))")
-            stat(title: "Time", value: "\(transcription.settings.beatsPerBar)/4")
+            stat(title: "Time", value: transcription.meterName)
+            if transcription.tuning != .standard { stat(title: "Tuning", value: transcription.tuning.name) }
         }
     }
 

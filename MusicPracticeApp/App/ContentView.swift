@@ -250,7 +250,7 @@ private struct SettingsView: View {
                 } header: {
                     Text("About")
                 } footer: {
-                    Text("Songs are split and transcribed privately on this iPhone. Notes found with Spotify's Basic Pitch; scores drawn with alphaTab and the Bravura font.")
+                    Text("Songs are split and transcribed privately on this iPhone. Notes found with Spotify's Basic Pitch, beats with Beat This! (JKU Linz) and chords with ChordMini; scores drawn with alphaTab and the Bravura font.")
                 }
             }
             .scrollContentBackground(.hidden)

@@ -2,9 +2,10 @@ import AVFoundation
 import Foundation
 import UIKit
 
-/// Writes down what the isolated guitar track plays: the notes come from Spotify's Basic Pitch
-/// model (bundled with the app, run on this iPhone by ONNX Runtime); the beat, key and bar
-/// lines come from `TranscriptionPipeline`.
+/// Writes down what the isolated guitar track plays. Three small models listen, all bundled with the
+/// app and run on this iPhone by ONNX Runtime: Spotify's Basic Pitch hears notes in the guitar track,
+/// Beat This! hears beats and bars in the whole song, and ChordNet hears its chords.
+/// `TranscriptionPipeline` makes sense of their answers.
 @MainActor
 final class GuitarTranscriber: ObservableObject {
     @Published private(set) var isBusy = false
@@ -12,6 +13,8 @@ final class GuitarTranscriber: ObservableObject {
     @Published private(set) var status = ""
 
     private let cancelFlag = CancelFlag()
+    /// The song heard last. Its other guitars have the same beat and chords.
+    private var lastBand: Band?
 
     /// Stops after the current model window.
     func cancel() {
@@ -34,12 +37,14 @@ final class GuitarTranscriber: ObservableObject {
 
         let cancel = cancelFlag
         let service = self
+        let known = lastBand?.songURL == songURL ? lastBand : nil
         do {
-            let result = try await Task.detached(priority: .userInitiated) {
-                try Self.run(guitarURL: guitarURL, songURL: songURL, cancel: cancel) { fraction, message in
+            let (result, band) = try await Task.detached(priority: .userInitiated) {
+                try Self.run(guitarURL: guitarURL, songURL: songURL, known: known, cancel: cancel) { fraction, message in
                     Task { @MainActor in service.show(fraction, message) }
                 }
             }.value
+            lastBand = band
             progress = 1
             status = "Found \(result.notes.count) notes"
             return result
@@ -58,11 +63,16 @@ final class GuitarTranscriber: ObservableObject {
 
     // MARK: - Work
 
-    private nonisolated static func run(guitarURL: URL, songURL: URL?, cancel: CancelFlag,
-                                        progress: @escaping @Sendable (Double, String) -> Void) throws -> GuitarTranscription {
-        guard let modelURL = Bundle.main.url(forResource: "nmp", withExtension: "onnx", subdirectory: "BasicPitch") else {
-            throw TranscriberError.modelMissing
-        }
+    /// What the beat and chord models hear in a whole song. Nil where a model couldn't run: the beat
+    /// and the key are worked out without it then.
+    private struct Band: Sendable {
+        var songURL: URL?
+        var beats: BeatReader.Answers?
+        var chords: ChordReader.Answers?
+    }
+
+    private nonisolated static func run(guitarURL: URL, songURL: URL?, known: Band?, cancel: CancelFlag,
+                                        progress: @escaping @Sendable (Double, String) -> Void) throws -> (GuitarTranscription, Band) {
         let sampleRate = Double(BasicPitch.sampleRate)
         progress(0.01, "Reading the guitar track…")
         let guitar = try decodeMono(url: guitarURL, sampleRate: sampleRate)
@@ -70,34 +80,61 @@ final class GuitarTranscriber: ObservableObject {
         if cancel.isCancelled { throw CancellationError() }
 
         progress(0.04, "Loading the note model…")
-        var errorBuffer = [CChar](repeating: 0, count: 1024)
-        let threads = Int32(min(2, max(1, ProcessInfo.processInfo.activeProcessorCount)))
-        let session = modelURL.path.withCString { path in
-            errorBuffer.withUnsafeMutableBufferPointer { buffer in
-                bp_create_session(path, threads, buffer.baseAddress, buffer.count)
-            }
+        let activations = try listenForNotes(in: guitar, cancel: cancel) { done in
+            progress(0.05 + 0.50 * done, "Listening for notes… \(Int(100 * done))%")
         }
-        guard let session else {
-            throw TranscriberError.runtime(String(cString: errorBuffer))
+
+        var band = known ?? Band(songURL: songURL)
+        var song: [Float]?
+        if band.beats == nil || band.chords == nil {
+            progress(0.56, "Listening for the beat…")
+            // The full song carries the drums and the bass, which make the beat and the chords far
+            // easier to follow.
+            song = songURL.flatMap { try? decodeMono(url: $0, sampleRate: sampleRate) }
+            if cancel.isCancelled { throw CancellationError() }
+            try listen(to: song ?? guitar, into: &band, cancel: cancel, progress: progress)
         }
-        defer { bp_destroy_session(session) }
 
-        let activations = try TranscriptionPipeline.activations(for: guitar, runWindow: { input, notes, onsets in
-            let ok = errorBuffer.withUnsafeMutableBufferPointer { error in
-                bp_run(session, input.baseAddress, input.count, notes.baseAddress, onsets.baseAddress, notes.count,
-                       error.baseAddress, error.count)
+        progress(0.92, "Working out how it's played…")
+        let result = TranscriptionPipeline.transcribe(activations: activations, guitar: guitar, song: song,
+                                                      beats: band.beats, chords: band.chords,
+                                                      sourceFileName: guitarURL.lastPathComponent)
+        return (result, band)
+    }
+
+    private nonisolated static func listenForNotes(in guitar: [Float], cancel: CancelFlag,
+                                                   progress: (Double) -> Void) throws -> TranscriptionPipeline.Activations {
+        let model = try OpenModel(named: "nmp", in: "BasicPitch")
+        return try TranscriptionPipeline.activations(for: guitar, runWindow: { input, notes, onsets, contour in
+            try model.run {
+                note_model_run($0, input.baseAddress, input.count, notes.baseAddress, onsets.baseAddress, contour.baseAddress, $1, $2)
             }
-            guard ok == 1 else { throw TranscriberError.runtime(String(cString: errorBuffer)) }
-        }, progress: { done, total in
-            progress(0.05 + 0.80 * Double(done) / Double(total), "Listening for notes… \(Int(100 * Double(done) / Double(total)))%")
-        }, isCancelled: { cancel.isCancelled })
+        }, progress: { progress(Double($0) / Double($1)) }, isCancelled: { cancel.isCancelled })
+    }
 
-        progress(0.87, "Finding the beat and the key…")
-        // The full song carries the drums, which make the beat far easier to follow.
-        let song = songURL.flatMap { try? decodeMono(url: $0, sampleRate: sampleRate) }
-        if cancel.isCancelled { throw CancellationError() }
-        return TranscriptionPipeline.transcribe(activations: activations, guitar: guitar, song: song,
-                                                sourceFileName: guitarURL.lastPathComponent)
+    private nonisolated static func listen(to song: [Float], into band: inout Band, cancel: CancelFlag,
+                                           progress: (Double, String) -> Void) throws {
+        do {
+            let model = try OpenModel(named: "beat_this_small", in: "MusicModels")
+            band.beats = try BeatReader.listen(to: song, run: { input, frames, beats, bars in
+                try model.run { beat_model_run($0, input.baseAddress, frames, beats.baseAddress, bars.baseAddress, $1, $2) }
+            }, progress: { done, total in
+                progress(0.58 + 0.20 * Double(done) / Double(total), "Listening for the beat…")
+            }, isCancelled: { cancel.isCancelled })
+        } catch let error where !(error is CancellationError) {
+            band.beats = nil
+        }
+        progress(0.78, "Listening for the chords…")
+        do {
+            let model = try OpenModel(named: "chordnet", in: "MusicModels")
+            band.chords = try ChordReader.listen(to: song, run: { input, votes in
+                try model.run { chord_model_run($0, input.baseAddress, votes.baseAddress, $1, $2) }
+            }, progress: { done, total in
+                progress(0.84 + 0.07 * Double(done) / Double(total), "Listening for the chords…")
+            }, isCancelled: { cancel.isCancelled })
+        } catch let error where !(error is CancellationError) {
+            band.chords = nil
+        }
     }
 
     /// Decodes a whole audio file to mono 32-bit samples at `sampleRate`.
@@ -153,6 +190,33 @@ final class GuitarTranscriber: ObservableObject {
             if result == .endOfStream || outputBuffer.frameLength == 0 { break }
         }
         return samples
+    }
+}
+
+/// One of the bundled models, loaded and ready to run.
+private final class OpenModel {
+    private let model: OpaquePointer
+    private var message = [CChar](repeating: 0, count: 1024)
+
+    init(named name: String, in folder: String) throws {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "onnx", subdirectory: folder) else {
+            throw TranscriberError.modelMissing
+        }
+        let threads = Int32(min(2, max(1, ProcessInfo.processInfo.activeProcessorCount)))
+        var message = [CChar](repeating: 0, count: 1024)
+        let opened = url.path.withCString { path in
+            message.withUnsafeMutableBufferPointer { listening_model_open(path, threads, $0.baseAddress, $0.count) }
+        }
+        guard let opened else { throw TranscriberError.runtime(String(cString: message)) }
+        model = opened
+    }
+
+    deinit { listening_model_close(model) }
+
+    /// `body` gets the model and room for an error message, and returns 1 when it went well.
+    func run(_ body: (_ model: OpaquePointer, _ message: UnsafeMutablePointer<CChar>?, _ capacity: Int) -> Int32) throws {
+        let result = message.withUnsafeMutableBufferPointer { body(model, $0.baseAddress, $0.count) }
+        guard result == 1 else { throw TranscriberError.runtime(String(cString: message)) }
     }
 }
 

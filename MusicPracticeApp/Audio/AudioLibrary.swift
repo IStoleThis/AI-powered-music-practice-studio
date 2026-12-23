@@ -755,19 +755,14 @@ final class AudioLibrary: ObservableObject {
         let part = tabPart
         let songURL = songsDirectory.appendingPathComponent(song.fileName)
         var result = try await transcriber.transcribe(guitarURL: guitarURL, songURL: songURL)
-        // Detecting again keeps the reader's key, tempo and time signature choices; a guitar
+        // Detecting again keeps the reader's choices (key, tempo, time signature, tuning...); a guitar
         // without notes yet starts from the choices made for the song's other guitars.
         var previous = readTranscription(for: song.id, part: part)
+        let isSameGuitar = previous != nil
         for other in [InstrumentStem.guitar] + InstrumentStem.guitarParts where previous == nil && other != part {
             previous = readTranscription(for: song.id, part: other)
         }
-        if let previous {
-            result.settings.keyOverride = previous.settings.keyOverride
-            result.settings.tempoMultiplier = previous.settings.tempoMultiplier
-            if previous.settings.beatsPerBar != previous.detectedBeatsPerBar {
-                result.settings.beatsPerBar = previous.settings.beatsPerBar
-            }
-        }
+        if let previous { result.adoptSettings(of: previous, isSameGuitar: isSameGuitar) }
         writeTranscription(result, for: song.id, part: part)
         if currentSong?.id == song.id && tabPart == part { guitarTranscription = result }
     }
@@ -794,7 +789,7 @@ final class AudioLibrary: ObservableObject {
     private func readTranscription(for songID: UUID, part: InstrumentStem) -> GuitarTranscription? {
         guard let data = try? Data(contentsOf: transcriptionURL(for: songID, part: part)),
               let decoded = try? JSONDecoder().decode(GuitarTranscription.self, from: data),
-              decoded.format == GuitarTranscription.currentFormat else { return nil }
+              decoded.format <= GuitarTranscription.currentFormat else { return nil }
         return decoded
     }
 

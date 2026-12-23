@@ -85,6 +85,9 @@ final class NotePlayer {
         return id
     }
 
+    /// Hands a command straight to the synth, for now or for a host-clock time.
+    func perform(_ command: GuitarSynth.Command, at time: TimeInterval) { send(command, at: time) }
+
     /// Damps a note the way lifting the fretting finger does.
     func release(_ id: Int, at time: TimeInterval? = nil) {
         send(.release(id: id), at: time)

@@ -1,6 +1,7 @@
 import Foundation
 
-/// Finds the key of a set of notes with the Krumhansl–Schmuckler method: the time each pitch
+/// Finds the key of a song. Its chords say most: the key in which they are most at home wins.
+/// Without chords, the notes are compared with the Krumhansl–Schmuckler method: the time each pitch
 /// class sounds is correlated with Krumhansl and Kessler's major and minor key profiles in
 /// all 24 keys, and the best match wins.
 enum KeyDetector {
@@ -28,6 +29,38 @@ enum KeyDetector {
 
     static func estimate(_ notes: [DetectedNote]) -> Estimate? {
         estimate(histogram: pitchClassHistogram(notes))
+    }
+
+    /// The key a song's chords belong to, and 0...1: how far it is ahead of every key with other notes.
+    static func estimate(chords: [SongChord]) -> (key: MusicalKey, confidence: Double)? {
+        let total = chords.reduce(0) { $0 + $1.end - $1.start }
+        guard let first = chords.first, let last = chords.last, total > 0 else { return nil }
+        // How much a chord belongs in a key, by its distance from the home note.
+        func fit(_ chord: SongChord, tonic: Int, isMinorKey: Bool) -> Double {
+            let step = (chord.root - tonic + 12) % 12
+            if isMinorKey {
+                let isOwn = chord.quality.isMinor ? [0, 5, 7].contains(step) : [3, 8, 10].contains(step)
+                let value = isOwn ? 1 : chord.quality.isMinor ? -0.3 : step == 7 ? 0.7 : step == 5 ? 0.3 : -0.3
+                return value + (step == 0 && chord.quality.isMinor ? 0.45 : step == 7 ? 0.12 : 0)
+            }
+            let isOwn = chord.quality.isMinor ? [2, 4, 9].contains(step) : [0, 5, 7].contains(step)
+            let isBorrowed = chord.quality.isMinor ? step == 5 : [2, 4, 10].contains(step)
+            let value = isOwn ? 1 : isBorrowed ? 0.35 : -0.3
+            return value + (chord.quality.isMinor ? 0 : step == 0 ? 0.45 : step == 7 ? 0.12 : 0)
+        }
+        // Songs like to start at home, and to end there.
+        func home(_ chord: SongChord) -> MusicalKey { MusicalKey(tonic: chord.root, mode: chord.quality.isMinor ? .minor : .major) }
+        let scores = MusicalKey.all.map { key -> Double in
+            let sum = chords.reduce(0) {
+                $0 + ($1.end - $1.start) * fit($1, tonic: key.tonic, isMinorKey: key.mode == .minor)
+            }
+            return sum / total + (home(first) == key ? 0.12 : 0) + (home(last) == key ? 0.15 : 0)
+        }
+        var best = 0
+        for index in scores.indices where scores[index] > scores[best] { best = index }
+        let winner = MusicalKey.all[best]
+        let rival = zip(MusicalKey.all, scores).filter { $0.0 != winner && $0.0 != winner.relative }.map(\.1).max() ?? 0
+        return (winner, min(1, max(0, (scores[best] - rival) / 0.35)))
     }
 
     static func estimate(histogram: [Double]) -> Estimate? {

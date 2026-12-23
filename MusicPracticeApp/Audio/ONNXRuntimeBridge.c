@@ -172,20 +172,16 @@ void htd6_destroy_session(HTD6Session *session) {
     free(session);
 }
 
-// MARK: - Basic Pitch
+// MARK: - Small models
 
-#define BP_SAMPLES 43844
-#define BP_FRAMES 172
-#define BP_PITCHES 88
-
-struct BPSession {
+struct ListeningModel {
     const OrtApi *api;
     OrtSession *session;
     OrtMemoryInfo *memory_info;
 };
 
-BPSession *bp_create_session(const char *model_path, int intra_op_threads,
-                             char *error, size_t error_capacity) {
+ListeningModel *listening_model_open(const char *model_path, int intra_op_threads,
+                                     char *error, size_t error_capacity) {
     pthread_once(&g_env_once, create_env_once);
     if (!g_env || !g_api) {
         set_error(error, error_capacity, g_env_error[0] ? g_env_error : "ONNX Runtime could not start");
@@ -193,17 +189,19 @@ BPSession *bp_create_session(const char *model_path, int intra_op_threads,
     }
     const OrtApi *api = g_api;
 
-    BPSession *result = (BPSession *)calloc(1, sizeof(BPSession));
+    ListeningModel *result = (ListeningModel *)calloc(1, sizeof(ListeningModel));
     if (!result) { set_error(error, error_capacity, "Unable to allocate ONNX session"); return NULL; }
     result->api = api;
 
-    // The model is small (230 KB, a few MB of activations per window), so ONNX Runtime's
-    // normal graph optimizations and memory arena are fine here.
+    // These models are small (at most 10 MB), so ONNX Runtime's normal graph optimizations are fine.
     OrtSessionOptions *options = NULL;
     if (!check_status(api, api->CreateSessionOptions(&options), error, error_capacity)) goto fail;
     if (!check_status(api, api->SetIntraOpNumThreads(options, intra_op_threads > 0 ? intra_op_threads : 2), error, error_capacity)) goto fail;
     if (!check_status(api, api->SetInterOpNumThreads(options, 1), error, error_capacity)) goto fail;
     if (!check_status(api, api->SetSessionExecutionMode(options, ORT_SEQUENTIAL), error, error_capacity)) goto fail;
+    // The beat model needs a few hundred MB for a moment. Give them back right away.
+    if (!check_status(api, api->DisableCpuMemArena(options), error, error_capacity)) goto fail;
+    if (!check_status(api, api->DisableMemPattern(options), error, error_capacity)) goto fail;
     if (!check_status(api, api->AddSessionConfigEntry(options, "session.intra_op.allow_spinning", "0"), error, error_capacity)) goto fail;
     if (!check_status(api, api->CreateSession(g_env, model_path, options, &result->session), error, error_capacity)) goto fail;
     api->ReleaseSessionOptions(options);
@@ -214,12 +212,26 @@ BPSession *bp_create_session(const char *model_path, int intra_op_threads,
 
 fail:
     if (options) api->ReleaseSessionOptions(options);
-    bp_destroy_session(result);
+    listening_model_close(result);
     return NULL;
 }
 
-static int bp_copy_output(const OrtApi *api, OrtValue *value, float *destination,
-                          char *error, size_t error_capacity) {
+void listening_model_close(ListeningModel *model) {
+    if (!model) return;
+    if (model->api) {
+        if (model->memory_info) model->api->ReleaseMemoryInfo(model->memory_info);
+        if (model->session) model->api->ReleaseSession(model->session);
+    }
+    free(model);
+}
+
+typedef struct {
+    const char *name;
+    float *values;
+    size_t count;
+} ModelOutput;
+
+static int copy_output(const OrtApi *api, OrtValue *value, ModelOutput output, char *error, size_t error_capacity) {
     OrtTensorTypeAndShapeInfo *info = NULL;
     ONNXTensorElementDataType type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
     size_t count = 0;
@@ -228,63 +240,88 @@ static int bp_copy_output(const OrtApi *api, OrtValue *value, float *destination
     if (!check_status(api, api->GetTensorTypeAndShape(value, &info), error, error_capacity)) goto done;
     if (!check_status(api, api->GetTensorElementType(info, &type), error, error_capacity)) goto done;
     if (!check_status(api, api->GetTensorShapeElementCount(info, &count), error, error_capacity)) goto done;
-    if (type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || count != (size_t)BP_FRAMES * BP_PITCHES) {
-        set_error(error, error_capacity, "Basic Pitch output was not a float32 [1, 172, 88] tensor");
+    if (type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || count != output.count) {
+        set_error(error, error_capacity, "The model's answer has an unexpected size");
         goto done;
     }
     if (!check_status(api, api->GetTensorMutableData(value, (void **)&data), error, error_capacity)) goto done;
-    if (!data) { set_error(error, error_capacity, "Basic Pitch returned no output data"); goto done; }
-    memcpy(destination, data, count * sizeof(float));
+    if (!data) { set_error(error, error_capacity, "The model returned no answer"); goto done; }
+    memcpy(output.values, data, count * sizeof(float));
     ok = 1;
 done:
     if (info) api->ReleaseTensorTypeAndShapeInfo(info);
     return ok;
 }
 
-int bp_run(BPSession *session, const float *input, size_t input_count,
-           float *notes, float *onsets, size_t output_count, char *error, size_t error_capacity) {
-    if (!session || !session->session || !input || !notes || !onsets ||
-        input_count != BP_SAMPLES || output_count != (size_t)BP_FRAMES * BP_PITCHES) {
-        set_error(error, error_capacity, "Invalid Basic Pitch buffer dimensions");
+#define MAX_OUTPUTS 3
+
+static int run_model(ListeningModel *model, const char *input_name, const float *input, const int64_t *shape,
+                     size_t rank, const ModelOutput *outputs, size_t output_count, char *error, size_t error_capacity) {
+    size_t input_count = 1;
+    for (size_t i = 0; i < rank; i++) input_count *= (size_t)shape[i];
+    int is_complete = model && model->session && input && input_count > 0 && output_count <= MAX_OUTPUTS;
+    for (size_t i = 0; is_complete && i < output_count; i++) is_complete = outputs[i].values != NULL;
+    if (!is_complete) {
+        set_error(error, error_capacity, "Something is missing to run the model");
         return 0;
     }
 
-    const OrtApi *api = session->api;
-    const int64_t input_shape[] = {1, BP_SAMPLES, 1};
-    const char *input_names[] = {"serving_default_input_2:0"};
-    // Output :1 is the note activation and :2 the onset activation, as in basic_pitch/inference.py.
-    // The pitch contour (:0) is not needed for notes and is not requested.
-    const char *output_names[] = {"StatefulPartitionedCall:1", "StatefulPartitionedCall:2"};
+    const OrtApi *api = model->api;
+    const char *output_names[MAX_OUTPUTS] = {NULL};
     OrtValue *input_value = NULL;
-    OrtValue *outputs[2] = {NULL, NULL};
+    OrtValue *values[MAX_OUTPUTS] = {NULL};
     int ok = 0;
+    for (size_t i = 0; i < output_count; i++) output_names[i] = outputs[i].name;
 
     if (!check_status(api, api->CreateTensorWithDataAsOrtValue(
-            session->memory_info, (void *)input, input_count * sizeof(float),
-            input_shape, 3, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &input_value),
+            model->memory_info, (void *)input, input_count * sizeof(float),
+            shape, rank, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &input_value),
             error, error_capacity)) return 0;
 
-    if (!check_status(api, api->Run(session->session, NULL, input_names,
+    if (!check_status(api, api->Run(model->session, NULL, &input_name,
                                     (const OrtValue * const *)&input_value, 1,
-                                    output_names, 2, outputs),
+                                    output_names, output_count, values),
                       error, error_capacity)) goto done;
 
-    if (!bp_copy_output(api, outputs[0], notes, error, error_capacity)) goto done;
-    if (!bp_copy_output(api, outputs[1], onsets, error, error_capacity)) goto done;
+    for (size_t i = 0; i < output_count; i++) {
+        if (!copy_output(api, values[i], outputs[i], error, error_capacity)) goto done;
+    }
     ok = 1;
 
 done:
-    if (outputs[0]) api->ReleaseValue(outputs[0]);
-    if (outputs[1]) api->ReleaseValue(outputs[1]);
+    for (size_t i = 0; i < output_count; i++) {
+        if (values[i]) api->ReleaseValue(values[i]);
+    }
     if (input_value) api->ReleaseValue(input_value);
     return ok;
 }
 
-void bp_destroy_session(BPSession *session) {
-    if (!session) return;
-    if (session->api) {
-        if (session->memory_info) session->api->ReleaseMemoryInfo(session->memory_info);
-        if (session->session) session->api->ReleaseSession(session->session);
+int note_model_run(ListeningModel *model, const float *samples, size_t sample_count,
+                   float *notes, float *onsets, float *contour, char *error, size_t error_capacity) {
+    if (sample_count != 43844) {
+        set_error(error, error_capacity, "The note model listens to 43,844 samples at a time");
+        return 0;
     }
-    free(session);
+    const int64_t shape[] = {1, (int64_t)sample_count, 1};
+    // Which output is which: basic_pitch/inference.py.
+    const ModelOutput outputs[] = {
+        {"StatefulPartitionedCall:1", notes, 172 * 88},
+        {"StatefulPartitionedCall:2", onsets, 172 * 88},
+        {"StatefulPartitionedCall:0", contour, 172 * 264},
+    };
+    return run_model(model, "serving_default_input_2:0", samples, shape, 3, outputs, 3, error, error_capacity);
+}
+
+int beat_model_run(ListeningModel *model, const float *spectrogram, size_t frames,
+                   float *beats, float *bars, char *error, size_t error_capacity) {
+    const int64_t shape[] = {1, (int64_t)frames, 128};
+    const ModelOutput outputs[] = {{"beat", beats, frames}, {"downbeat", bars, frames}};
+    return run_model(model, "spectrogram", spectrogram, shape, 3, outputs, 2, error, error_capacity);
+}
+
+int chord_model_run(ListeningModel *model, const float *spectrogram,
+                    float *votes, char *error, size_t error_capacity) {
+    const int64_t shape[] = {1, 108, 144};
+    const ModelOutput outputs[] = {{"logits", votes, 108 * 170}};
+    return run_model(model, "features", spectrogram, shape, 3, outputs, 1, error, error_capacity);
 }
