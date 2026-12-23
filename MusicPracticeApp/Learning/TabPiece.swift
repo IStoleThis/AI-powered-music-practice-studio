@@ -18,6 +18,16 @@ enum Technique: String, CaseIterable, Codable, Hashable, Sendable {
     case halfBend
     /// Pushed up a whole step and let back down.
     case bendRelease
+    /// Pushed up a half step and let back down.
+    case halfBendRelease
+    /// Pushed up a whole step before picking, then let down.
+    case preBendRelease
+    /// Pushed up a half step before picking, then let down.
+    case halfPreBendRelease
+    /// Pushed up a step and a half after picking.
+    case wideBend
+    /// Pushed up a step and a half and let back down.
+    case wideBendRelease
     case vibrato
     case palmMute
     /// Fully muted: a percussive click.
@@ -36,6 +46,11 @@ enum Technique: String, CaseIterable, Codable, Hashable, Sendable {
         case .bend: return "Full bend"
         case .halfBend: return "Half bend"
         case .bendRelease: return "Bend and release"
+        case .halfBendRelease: return "Half bend and release"
+        case .preBendRelease: return "Pre-bend and release"
+        case .halfPreBendRelease: return "Half pre-bend and release"
+        case .wideBend: return "Wide bend"
+        case .wideBendRelease: return "Wide bend and release"
         case .vibrato: return "Vibrato"
         case .palmMute: return "Palm mute"
         case .dead: return "Dead note"
@@ -55,6 +70,11 @@ enum Technique: String, CaseIterable, Codable, Hashable, Sendable {
         case .bend: return "full"
         case .halfBend: return "½"
         case .bendRelease: return "full ↓"
+        case .halfBendRelease: return "½ ↓"
+        case .preBendRelease: return "↑full ↓"
+        case .halfPreBendRelease: return "↑½ ↓"
+        case .wideBend: return "1½"
+        case .wideBendRelease: return "1½ ↓"
         case .vibrato: return "∿∿"
         case .palmMute: return "P.M."
         case .dead: return "x"
@@ -74,12 +94,42 @@ enum Technique: String, CaseIterable, Codable, Hashable, Sendable {
         case .bend: return "Push the string sideways until it sounds two frets higher."
         case .halfBend: return "Push the string sideways until it sounds one fret higher."
         case .bendRelease: return "Push the string up two frets' worth, then ease it back down."
+        case .halfBendRelease: return "Push the string up one fret's worth, then ease it back down."
+        case .preBendRelease: return "Push the string up two frets' worth first, then pick it and ease it back down."
+        case .halfPreBendRelease: return "Push the string up one fret's worth first, then pick it and ease it back down."
+        case .wideBend: return "Push the string sideways until it sounds three frets higher."
+        case .wideBendRelease: return "Push the string up three frets' worth, then ease it back down."
         case .vibrato: return "Rock the string gently up and down while the note rings."
         case .palmMute: return "Rest the edge of your picking hand on the strings, right at the bridge."
         case .dead: return "Touch the string without pressing, and pick it: a click with no note."
         case .harmonic: return "Touch the string lightly, right above the metal fret, and pick. Then let go."
         case .accent: return "Pick this one harder than the rest."
         case .letRing: return "Keep the finger down so the note rings into the next ones."
+        }
+    }
+}
+
+extension Technique {
+    /// How far the string is pushed sideways, and when.
+    struct Bend: Equatable, Sendable {
+        var halfSteps: Int
+        /// It is already pushed up when it is picked.
+        var startsBent = false
+        /// It is let back down.
+        var comesBack = false
+    }
+
+    var bend: Bend? {
+        switch self {
+        case .bend: return Bend(halfSteps: 2)
+        case .halfBend: return Bend(halfSteps: 1)
+        case .bendRelease: return Bend(halfSteps: 2, comesBack: true)
+        case .halfBendRelease: return Bend(halfSteps: 1, comesBack: true)
+        case .preBendRelease: return Bend(halfSteps: 2, startsBent: true, comesBack: true)
+        case .halfPreBendRelease: return Bend(halfSteps: 1, startsBent: true, comesBack: true)
+        case .wideBend: return Bend(halfSteps: 3)
+        case .wideBendRelease: return Bend(halfSteps: 3, comesBack: true)
+        default: return nil
         }
     }
 }
@@ -94,7 +144,16 @@ struct Tuning: Equatable, Hashable, Sendable {
     /// The open tuning math rock and Midwest emo are known for.
     static let facgce = Tuning(name: "FACGCE", midi: [41, 45, 48, 55, 60, 64])
 
+    static let halfStepDown = Tuning(name: "Half step down", midi: [39, 44, 49, 54, 58, 63])
+    static let wholeStepDown = Tuning(name: "Whole step down", midi: [38, 43, 48, 53, 57, 62])
+    static let dropCSharp = Tuning(name: "Drop C♯", midi: [37, 44, 49, 54, 58, 63])
+    static let dropC = Tuning(name: "Drop C", midi: [36, 43, 48, 53, 57, 62])
+    static let dropB = Tuning(name: "Drop B", midi: [35, 42, 47, 52, 56, 61])
+
+    /// The tunings lessons are written for.
     static let all = [standard, dropD, facgce]
+    /// The tunings songs are commonly played in.
+    static let common = [standard, halfStepDown, dropD, wholeStepDown, dropCSharp, dropC, dropB]
 
     /// The open note of a string, 1 = high E ... 6 = low E.
     func open(_ string: Int) -> Int { midi[6 - string] }
@@ -131,7 +190,7 @@ struct Meter: Equatable, Hashable, Sendable {
     let groups: [Int]
 
     init?(count: Int, unit: Int, groups: [Int]? = nil) {
-        guard (2...17).contains(count), [4, 8, 16].contains(unit) else { return nil }
+        guard (1...24).contains(count), [4, 8, 16].contains(unit) else { return nil }
         let groups = groups ?? Self.usualGroups(count: count, unit: unit)
         guard groups.allSatisfy({ $0 > 0 }), groups.reduce(0, +) == count else { return nil }
         self.count = count

@@ -38,16 +38,25 @@ struct LessonDiagrams: View {
         let chords = piece.chordNames.compactMap(ChordLibrary.chord(named:))
         let spots = Set(piece.positions.map { $0.string * 100 + $0.fret }).count
         if !chords.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(chords) { ChordDiagram(chord: $0) }
-                }
-                .padding(.horizontal, 2)
-            }
+            ChordRow(chords: chords)
         } else if spots <= 32 {
             // Pieces that use the whole neck would only show a wall of dots.
             NeckDiagram(notes: piece.positions)
                 .frame(height: 156)
+        }
+    }
+}
+
+/// Chord boxes side by side.
+struct ChordRow: View {
+    let chords: [GuitarChord]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(chords) { ChordDiagram(chord: $0) }
+            }
+            .padding(.horizontal, 2)
         }
     }
 }
@@ -310,10 +319,10 @@ struct TabPreview: View {
 
 // MARK: - Guide
 
-/// The lesson's steps and tip, above the score while practising.
-struct LessonGuideCard: View {
-    let lesson: Lesson
+/// "How to play it", above the score while practising. Closed until it is needed.
+struct GuideCard<Content: View>: View {
     @Binding var isExpanded: Bool
+    @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -330,15 +339,25 @@ struct LessonGuideCard: View {
             .buttonStyle(.plain)
             .accessibilityHint(isExpanded ? "Hides the steps" : "Shows the steps")
 
-            if isExpanded {
-                LessonSteps(lesson: lesson)
-                if let piece = try? lesson.piece() {
-                    TechniqueLegend(techniques: piece.techniques)
-                    LessonDiagrams(piece: piece)
-                }
-            }
+            if isExpanded { content }
         }
         .card()
+    }
+}
+
+/// The lesson's steps and tip, the signs in its tab and what the hand does.
+struct LessonGuideCard: View {
+    let lesson: Lesson
+    @Binding var isExpanded: Bool
+
+    var body: some View {
+        GuideCard(isExpanded: $isExpanded) {
+            LessonSteps(lesson: lesson)
+            if let piece = try? lesson.piece() {
+                TechniqueLegend(techniques: piece.techniques)
+                LessonDiagrams(piece: piece)
+            }
+        }
     }
 }
 
@@ -537,8 +556,8 @@ extension Lesson {
 
 /// The player's own guitar.
 @MainActor enum GuitarInHand {
-    /// What the player last tuned it to for a lesson. Nil when the app can't know: until then a lesson
-    /// goes by the one before it.
+    /// What the player last tuned it to for a lesson or a song. Nil when the app can't know: until then a
+    /// lesson goes by the one before it, and a song by standard tuning.
     static var tuning: Tuning?
 }
 

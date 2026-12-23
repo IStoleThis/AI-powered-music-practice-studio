@@ -73,12 +73,32 @@ enum BasicPitch {
         var highestMIDI = 88
 
         static let guitar = DecodingOptions()
+        /// A little further on both ends, for guitars tuned down and bends high up the neck.
+        static let wide = DecodingOptions(lowestMIDI: 33, highestMIDI: 90)
+    }
+
+    /// A note as the model's activations propose it.
+    struct Proposal: Equatable, Sendable {
+        var midi: Int
+        /// Frames, the last one not included.
+        var start: Int
+        var end: Int
+        /// Mean activation, 0...1.
+        var amplitude: Double
+    }
+
+    /// The notes the activations propose, with the semitones of a bend or vibrato joined into one.
+    static func decodeNotes(frames: [Float], onsets: [Float], frameCount: Int,
+                            options: DecodingOptions = .guitar) -> [DetectedNote] {
+        let decoded = proposals(frames: frames, onsets: onsets, frameCount: frameCount, options: options)
+            .map { DetectedNote(midi: $0.midi, start: frameTime($0.start), end: frameTime($0.end), amplitude: $0.amplitude) }
+        return mergePitchBendArtifacts(decoded)
     }
 
     /// Port of `output_to_notes_polyphonic`. `frames` and `onsets` are frame-major
     /// (`frameCount` rows of 88 values). Returns notes sorted by start time, then pitch.
-    static func decodeNotes(frames inputFrames: [Float], onsets inputOnsets: [Float],
-                            frameCount: Int, options: DecodingOptions = .guitar) -> [DetectedNote] {
+    static func proposals(frames inputFrames: [Float], onsets inputOnsets: [Float],
+                          frameCount: Int, options: DecodingOptions = .guitar) -> [Proposal] {
         let p = pitchCount
         let n = frameCount
         guard n > 2, inputFrames.count >= n * p, inputOnsets.count >= n * p else { return [] }
@@ -181,11 +201,13 @@ enum BasicPitch {
             }
         }
 
-        let decoded = notes
-            .map { DetectedNote(midi: $0.key + lowestMIDI, start: frameTime($0.start),
-                                end: frameTime($0.end), amplitude: Double($0.amplitude)) }
-            .sorted { $0.start != $1.start ? $0.start < $1.start : $0.midi < $1.midi }
-        return mergePitchBendArtifacts(decoded)
+        return notes
+            .map { Proposal(midi: $0.key + lowestMIDI, start: $0.start, end: $0.end, amplitude: Double($0.amplitude)) }
+            .sorted {
+                // By time: frames step back a little where two windows meet.
+                let first = frameTime($0.start), second = frameTime($1.start)
+                return first != second ? first < second : $0.midi < $1.midi
+            }
     }
 
     /// Basic Pitch can report each semitone crossed by a whammy-bar bend or vibrato as a

@@ -79,7 +79,8 @@ enum DemoContent {
     /// Writes the sample songs before the library loads. Call once at launch.
     static func prepareIfRequested() {
         #if DEBUG
-        guard isActive else { return }
+        // The screen after a note detection keeps its songs, to open what was found.
+        guard isActive, !flag("screenshotKeepSongs") else { return }
         let songs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Songs", isDirectory: true)
         try? FileManager.default.removeItem(at: songs)
@@ -92,7 +93,13 @@ enum DemoContent {
 
         let main = SongProject(title: "Morning Riff Study", fileName: "demo-morning-riff.wav",
                                importedAt: now.addingTimeInterval(-2 * 3600))
-        writeTone(to: songs.appendingPathComponent(main.fileName), seconds: 24, base: 110, shape: .song)
+        // The note detection gets something to listen to: the demo piece, played on the app's guitar.
+        let detects = flag("screenshotDetect")
+        if detects {
+            writePerformance(to: songs.appendingPathComponent(main.fileName), seconds: 24, withDrums: true)
+        } else {
+            writeTone(to: songs.appendingPathComponent(main.fileName), seconds: 24, base: 110, shape: .song)
+        }
         var mainWithStems = main
         let stems: [(InstrumentStem, Double, ToneShape)] = [
             (.vocals, 330, .phrases), (.guitar, 220, .strums), (.bass, 55, .pulse),
@@ -102,6 +109,8 @@ enum DemoContent {
             let name = "demo-morning-riff-\(instrument.rawValue).wav"
             if instrument == .guitar && flag("screenshotGuitars") {
                 writeTwoGuitars(to: songs.appendingPathComponent(name), seconds: 24)
+            } else if instrument == .guitar && detects {
+                writePerformance(to: songs.appendingPathComponent(name), seconds: 24, withDrums: false)
             } else {
                 writeTone(to: songs.appendingPathComponent(name), seconds: 24, base: frequency, shape: shape)
             }
@@ -109,7 +118,7 @@ enum DemoContent {
         }
         projects.append(mainWithStems)
         // Notes for the sheet music screens. Left out when the screenshot run detects them itself.
-        if !flag("screenshotDetect"),
+        if !detects,
            let data = try? JSONEncoder().encode(demoTranscription(guitarFile: "demo-morning-riff-guitar.wav")) {
             try? data.write(to: songs.appendingPathComponent(AudioLibrary.transcriptionFileName(for: main.id)))
         }
@@ -138,43 +147,105 @@ enum DemoContent {
         #endif
     }
 
-    /// A short riff in E minor at 96 BPM: two bass-string riffs, power chords and a fast lick.
+    /// A short piece in E minor at 96 BPM: two muted riffs, strummed chords and a lick with triplets, a
+    /// bend and vibrato. With `screenshotOldNotes` it is saved the way earlier versions did.
     private static func demoTranscription(guitarFile: String) -> GuitarTranscription {
         let beat = 0.625
         let start = 0.5
         let beats = (0..<38).map { start + Double($0) * beat }
-        var notes: [DetectedNote] = []
-        func add(_ pitches: [Int], at position: Double, beats length: Double, amplitude: Double = 0.75) {
+        var notes: [DetectedNote] = [], chords: [SongChord] = []
+        func add(_ pitches: [Int], at position: Double, beats length: Double, _ technique: [String]? = nil) {
             let time = start + position * beat
-            for pitch in pitches {
-                notes.append(DetectedNote(midi: pitch, start: time, end: time + length * beat * 0.92, amplitude: amplitude))
+            for (order, pitch) in pitches.enumerated() {
+                notes.append(DetectedNote(midi: pitch, start: time + Double(order) * 0.012, end: time + length * beat * 0.92,
+                                          amplitude: 0.8, technique: technique))
             }
         }
-        let riffA = [40, 40, 43, 40, 45, 40, 47, 45]
-        let riffB = [40, 40, 43, 40, 50, 47, 45, 43]
-        let lick = [64, 62, 59, 57, 59, 57, 55, 52]
+        func harmony(_ root: Int, _ quality: SongChord.Quality, from first: Double, beats length: Double) {
+            chords.append(SongChord(start: start + first * beat, end: start + (first + length) * beat, root: root, quality: quality))
+        }
+        let mute = ["palmMute"], slur = ["legato"]
+        let riffA: [(Int, [String]?)] = [(40, mute), (40, mute), (43, nil), (40, mute), (45, nil), (40, mute), (47, nil), (45, slur)]
+        let riffB: [(Int, [String]?)] = [(40, mute), (40, mute), (40, nil), (43, slur), (50, nil), (47, nil), (45, slur), (43, nil)]
         for bar in 0..<9 {
             let first = Double(bar * 4)
             switch bar % 4 {
-            case 0:
-                for (index, pitch) in riffA.enumerated() { add([pitch], at: first + Double(index) * 0.5, beats: 0.5) }
-            case 1:
-                for (index, pitch) in riffB.enumerated() { add([pitch], at: first + Double(index) * 0.5, beats: 0.5) }
+            case 0, 1:
+                for (index, note) in (bar % 4 == 0 ? riffA : riffB).enumerated() {
+                    add([note.0], at: first + Double(index) * 0.5, beats: 0.5, note.1)
+                }
+                if bar % 4 == 0 { harmony(4, .minor, from: first, beats: 8) }
             case 2:
-                add([40, 47, 52], at: first, beats: 2, amplitude: 0.85)
-                add([43, 50, 55], at: first + 2, beats: 1, amplitude: 0.8)
-                add([45, 52, 57], at: first + 3, beats: 1, amplitude: 0.8)
+                add([48, 52, 55, 60, 64], at: first, beats: 2)
+                add([43, 47, 50, 55, 59, 67], at: first + 2, beats: 1)
+                add([50, 57, 62, 66], at: first + 3, beats: 1)
+                harmony(0, .major, from: first, beats: 2)
+                harmony(7, .major, from: first + 2, beats: 1)
+                harmony(2, .major, from: first + 3, beats: 1)
             default:
-                for (index, pitch) in lick.enumerated() { add([pitch], at: first + Double(index) * 0.25, beats: 0.25) }
-                add([55], at: first + 2, beats: 1)
-                add([52], at: first + 3, beats: 1)
+                let lick: [(Int, [String]?)] = [(64, nil), (67, slur), (64, slur), (62, nil), (59, nil), (62, nil)]
+                for (index, note) in lick.enumerated() { add([note.0], at: first + Double(index) / 3, beats: 1 / 3, note.1) }
+                add([62], at: first + 2, beats: 1, ["bendRelease"])
+                add([59], at: first + 3, beats: 1, ["vibrato"])
+                harmony(4, .minor, from: first, beats: 4)
             }
         }
-        let key = KeyDetector.estimate(notes)
-        return GuitarTranscription(sourceFileName: guitarFile, notes: notes, beats: beats,
-                                   detectedKey: key?.key ?? MusicalKey(tonic: 4, mode: .minor),
-                                   keyConfidence: key?.confidence ?? 0.5,
-                                   detectedBeatsPerBar: 4, detectedBarOffset: 0)
+        let key = KeyDetector.estimate(chords: chords)
+        var result = GuitarTranscription(sourceFileName: guitarFile, notes: notes, beats: beats,
+                                         detectedKey: key?.key ?? MusicalKey(tonic: 4, mode: .minor),
+                                         keyConfidence: key?.confidence ?? 0.5,
+                                         detectedBeatsPerBar: 4, detectedBarOffset: 0)
+        if flag("screenshotOldNotes") {
+            result.format = 1
+            return result
+        }
+        result.barStarts = Array(stride(from: 0, to: beats.count, by: 4))
+        result.chords = chords
+        result.detectedTuning = (flag("screenshotDropD") ? Tuning.dropD : .standard).midi
+        result.detectedMeter = [4, 4]
+        return result
+    }
+
+    /// The demo piece as the app's guitar plays its score, with the hammer-ons, mutes and bends. The whole
+    /// song has drums as well.
+    private static func writePerformance(to url: URL, seconds: Double, withDrums: Bool) {
+        let rate = 44_100.0, frames = Int(seconds * rate)
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+              let file = try? AVAudioFile(forWriting: url, settings: format.settings,
+                                          commonFormat: .pcmFormatFloat32, interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let output = buffer.floatChannelData?[0] else { return }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        let score = ScoreBuilder.build(demoTranscription(guitarFile: ""), title: "", songDuration: seconds)
+        let synth = GuitarSynth(sampleRate: rate, seed: 3)
+        var done = 0
+        for step in ScorePerformance.steps(for: score) {
+            let next = min(max(Int(step.time * rate), done), frames)
+            synth.render(into: output + done, count: next - done)
+            done = next
+            synth.schedule(step.command)
+        }
+        synth.render(into: output + done, count: frames - done)
+        if withDrums {
+            var noise: UInt32 = 1
+            // Eighth notes: bass drum, hi-hat, snare drum, hi-hat.
+            for eighth in 0..<72 {
+                let first = Int((0.5 + Double(eighth) * 0.3125) * rate)
+                for frame in 0..<Int(0.15 * rate) where first + frame < frames {
+                    let t = Double(frame) / rate
+                    noise = noise &* 1_664_525 &+ 1_013_904_223
+                    let hiss = Double(noise >> 16) / 32_768 - 1
+                    let hit: Double
+                    switch eighth % 4 {
+                    case 0: hit = 0.5 * exp(-t * 25) * sin(2 * .pi * (55 * t + 2 * (1 - exp(-t * 40))))
+                    case 2: hit = 0.25 * exp(-t * 30) * (hiss + sin(2 * .pi * 190 * t))
+                    default: hit = 0.06 * exp(-t * 90) * hiss
+                    }
+                    output[first + frame] += Float(hit)
+                }
+            }
+        }
+        try? file.write(from: buffer)
     }
 
     /// The demo song's guitar track as two guitars, one on each side: the demo tab's riff on the

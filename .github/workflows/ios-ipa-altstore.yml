@@ -57,10 +57,7 @@ jobs:
           python3 -m pip install --disable-pip-version-check --no-deps --target MusicPracticeApp/app/site-packages "certifi==2025.11.12"
 
       - name: Resolve Swift packages
-        run: |
-          xcodebuild -resolvePackageDependencies \
-            -project MusicPracticeApp/MusicPracticeApp.xcodeproj \
-            -scheme MusicPracticeApp
+        run: Scripts/resolve_packages.sh
 
       - name: Archive for physical iOS devices
         env:

@@ -2,8 +2,9 @@
 
 `nmp.onnx` is Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch) model (ICASSP 2022),
 bundled with the app so note detection works offline. The app runs it with ONNX Runtime through
-`Audio/ONNXRuntimeBridge.c` (`bp_*` functions) and decodes its output in
-`Transcription/BasicPitchDecoder.swift`.
+`Audio/ONNXRuntimeBridge.c` (`note_model_run`), decodes its output in
+`Transcription/BasicPitchDecoder.swift` and judges it in `Transcription/NoteReader.swift`. The models for beats
+and chords are in `MusicModels/`.
 
 | | |
 |---|---|
@@ -18,7 +19,8 @@ bundled with the app so note detection works offline. The app runs it with ONNX 
   43,844 samples. Windows step by 36,164 samples, and the first one starts with 3,840 samples of silence.
 - Output `StatefulPartitionedCall:1`, float32 `[1, 172, 88]`: note activations (frames × MIDI 21–108).
 - Output `StatefulPartitionedCall:2`, float32 `[1, 172, 88]`: onset activations.
-- Output `StatefulPartitionedCall:0` (pitch contour, `[1, 172, 264]`) is not used.
+- Output `StatefulPartitionedCall:0`, float32 `[1, 172, 264]`: the pitch contour, three bins per semitone. It
+  shows bends, slides and vibrato.
 - Frames are 256 samples apart (about 86 per second). Frames 15–156 of each window are kept.
 
 ## Check

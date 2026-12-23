@@ -11,6 +11,7 @@ on:
       - main
     paths:
       - "MusicPracticeApp/**"
+      - "Scripts/resolve_packages.sh"
       - ".github/workflows/music-practice-ios.yml"
 
 jobs:
@@ -32,6 +33,9 @@ jobs:
           FRAMEWORK="$(find "$RUNNER_TEMP/python-support" -type d -name Python.xcframework -print -quit)"
           test -n "$FRAMEWORK"
           cp -R "$FRAMEWORK" MusicPracticeApp/Python.xcframework
+
+      - name: Resolve Swift packages
+        run: Scripts/resolve_packages.sh
 
       - name: Build iOS simulator app
         run: |

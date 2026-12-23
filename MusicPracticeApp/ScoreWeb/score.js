@@ -73,6 +73,7 @@
         closeUp: false,    // it is drawn large right now
         sizeTimer: 0,
         lineHeight: 0,     // how tall a line of this score is at scale 1; 0 until it has been drawn
+        tallest: 0,        // the same for its tallest lines
         barWidth: 0,       // how wide its busiest bar has to be at scale 1
         before: null,      // the bar being played as it was, while the score is drawn at another size
         page: null,        // {top, height}: where the score starts and how long the page is
@@ -94,6 +95,9 @@
     // Space left and right of the music, and what stays free above the line being played.
     var PADDING = 10;
     var HEADROOM = 24;
+
+    // How much height the tempo takes above the first line, at scale 1.
+    var TEMPO_MARK = 26;
 
     // How long the page waits before it scrolls again after the reader scrolled by hand (ms).
     var HANDS_ON = 3000;
@@ -136,6 +140,11 @@
         bend: function (note) { bend(note, [[0, 0], [20, 4], [60, 4]]); },
         halfBend: function (note) { bend(note, [[0, 0], [20, 2], [60, 2]]); },
         bendRelease: function (note) { bend(note, [[0, 0], [15, 4], [35, 4], [50, 0], [60, 0]]); },
+        halfBendRelease: function (note) { bend(note, [[0, 0], [15, 2], [35, 2], [50, 0], [60, 0]]); },
+        preBendRelease: function (note) { bend(note, [[0, 4], [20, 4], [50, 0], [60, 0]]); },
+        halfPreBendRelease: function (note) { bend(note, [[0, 2], [20, 2], [50, 0], [60, 0]]); },
+        wideBend: function (note) { bend(note, [[0, 0], [20, 6], [60, 6]]); },
+        wideBendRelease: function (note) { bend(note, [[0, 0], [15, 6], [35, 6], [50, 0], [60, 0]]); },
         vibrato: function (note) { note.vibrato = model.VibratoType.Slight; },
         palmMute: function (note) { note.isPalmMute = true; },
         dead: function (note) { note.isDead = true; },
@@ -159,6 +168,20 @@
         return model.BeamingRules.createSimple(meter[0], meter[1], unit, groups.map(function (count) {
             return count * unit / meter[1];
         }));
+    }
+
+    // Writes a chord's name above the staff. Short names get some room on both sides: that way they
+    // stand above the stem of the note as well, like longer ones.
+    function nameChord(beat, name, staff) {
+        if (!staff.hasChord(name)) {
+            var chord = new model.Chord();
+            var room = name.length < 3 ? '\u00a0\u00a0\u00a0' : '';
+            chord.name = room + name + room;
+            chord.showDiagram = false;
+            chord.showFingering = false;
+            staff.addChord(name, chord);
+        }
+        beat.chordId = name;
     }
 
     // Points of a bend: where in the note (0 to 60) and how far, in quarter tones.
@@ -195,6 +218,8 @@
                 var beats = Array(master.timeSignatureNumerator).fill(1);
                 master.beamingRules = beaming(barDoc.meter, barDoc.meter[1] === 4 ? beats : barDoc.groups || beats);
             }
+            // Swung eighth notes are written even, with a sign at the start that says so.
+            if (doc.feel === 'swing') master.tripletFeel = model.TripletFeel.Triplet8th;
             if (index === 0) {
                 master.tempoAutomations.push(model.Automation.buildTempoAutomation(false, 0, doc.tempo, 2));
             }
@@ -218,6 +243,7 @@
                     beat.tupletNumerator = beatDoc.tuplet[0];
                     beat.tupletDenominator = beatDoc.tuplet[1];
                 }
+                if (beatDoc.chord) nameChord(beat, beatDoc.chord, staff);
                 if (beatDoc.pick) beat.pickStroke = beatDoc.pick === 'up' ? model.PickStroke.Up : model.PickStroke.Down;
                 if (!beatDoc.rest) {
                     beatDoc.notes.forEach(function (noteDoc) {
@@ -352,7 +378,12 @@
     };
 
     // The tab-only view draws note stems and beams under the tab so the rhythm stays readable.
+    // Chord names get some air between them and the signs below.
     function applyView(settings) {
+        var named = !!state.doc && state.doc.bars.some(function (bar) {
+            return bar.beats.some(function (beat) { return beat.chord; });
+        });
+        settings.display.effectBandPaddingBottom = named ? 9 : 5;
         settings.display.staveProfile = PROFILES[state.view];
         settings.notation.rhythmMode = state.view === 'tab' ? at.TabRhythmMode.ShowWithBars : at.TabRhythmMode.Hidden;
     }
@@ -368,17 +399,18 @@
 
     // As large as CLOSE_UP allows while the busiest bar still fits the width, and what comes next
     // stays in view: half of the next line, or on a low screen (a phone on its side) at least the
-    // whole line being played.
+    // whole line being played. There the music may even have to get a little smaller.
     function closeUpScale(normal, width) {
-        var scale = normal * CLOSE_UP;
+        var scale = normal * CLOSE_UP, whole = Infinity;
         if (state.barWidth) scale = Math.min(scale, (width - 2 * PADDING) / state.barWidth);
         if (state.lineHeight) {
             var height = window.innerHeight;
             var withNext = (height - HEADROOM) / (state.lineHeight * 1.5 + 18);
-            scale = Math.min(scale, withNext > normal * 1.2 ? withNext : (height - 12) / state.lineHeight);
+            whole = (height - 4) / state.tallest;
+            scale = Math.min(scale, withNext > normal * 1.2 ? withNext : whole);
         }
         // A hair larger isn't worth drawing everything again.
-        return scale > normal * 1.08 ? scale : normal;
+        return scale > normal * 1.08 ? scale : Math.min(normal, Math.max(whole, normal * 0.75));
     }
 
     // Learns from the score as drawn at its normal size how large it can get.
@@ -387,9 +419,12 @@
         if (!lookup || lookup.staffSystems.length === 0) return;
         var scale = state.api.settings.display.scale;
         var heights = lookup.staffSystems.map(function (line) { return line.visualBounds.h / scale; });
+        // The tempo above the first line may disappear for once.
+        if (heights.length > 1) heights[0] -= TEMPO_MARK;
         heights.sort(function (a, b) { return a - b; });
-        // Most lines have to fit, not the odd one with very high or low notes.
+        // What most lines need, not the odd one with very high or low notes.
         state.lineHeight = heights[Math.floor((heights.length - 1) * 0.8)];
+        state.tallest = Math.min(heights[heights.length - 1], state.lineHeight * 1.3);
         // Clef and key signature come on top of what the notes need. The first line has the time
         // signature as well, so the second is more typical.
         var line = lookup.staffSystems[Math.min(1, lookup.staffSystems.length - 1)];
@@ -416,6 +451,9 @@
         Object.keys(COLORS).forEach(function (name) {
             resources[name] = model.Color.fromJson(COLORS[name]);
         });
+        // Chord names are read from a distance.
+        resources.elementFonts.set(at.NotationElement.EffectChordNames,
+            new model.Font('Arial, sans-serif', 14, model.FontStyle.Plain, model.FontWeight.Bold));
 
         var elements = settings.notation.elements;
         [at.NotationElement.ScoreTitle, at.NotationElement.ScoreSubTitle, at.NotationElement.ScoreArtist,
@@ -546,8 +584,10 @@
     // Where the page has to be to show `line` at the top.
     function topFor(line) {
         var box = line.visualBounds;
-        // A line that fills the screen sits in the middle of it.
-        var above = Math.max(0, Math.min(HEADROOM, (window.innerHeight - box.h) / 2));
+        // A line that fills the screen sits in the middle of it. If one doesn't fit after all, its lower
+        // end counts: that is where the tab is.
+        var room = window.innerHeight - box.h;
+        var above = room >= 0 ? Math.min(HEADROOM, room / 2) : room;
         var top = Math.max(0, page().top + box.y - above);
         return Math.round(Math.min(top, page().height - window.innerHeight));
     }

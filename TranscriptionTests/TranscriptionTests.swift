@@ -44,13 +44,14 @@ final class BasicPitchWindowTests: XCTestCase {
     func testActivationsKeepTheMiddleFramesOfEachWindow() throws {
         let samples = [Float](repeating: 0, count: 80_000)
         var calls = 0
-        let activations = try TranscriptionPipeline.activations(for: samples, runWindow: { _, notes, onsets in
+        let activations = try TranscriptionPipeline.activations(for: samples, runWindow: { _, notes, onsets, contour in
             // Encode the window and frame number in every value.
             for frame in 0..<BasicPitch.framesPerWindow {
                 for pitch in 0..<BasicPitch.pitchCount {
                     notes[frame * 88 + pitch] = Float(calls * 1_000 + frame)
                     onsets[frame * 88 + pitch] = -Float(calls * 1_000 + frame)
                 }
+                for bin in 0..<264 { contour[frame * 264 + bin] = Float(calls * 1_000 + frame) }
             }
             calls += 1
         })
@@ -60,12 +61,14 @@ final class BasicPitchWindowTests: XCTestCase {
         XCTAssertEqual(activations.notes[141 * 88], 156)               // window 0, frame 156
         XCTAssertEqual(activations.notes[142 * 88 + 5], 1_015)         // window 1, frame 15
         XCTAssertEqual(activations.onsets[142 * 88], -1_015)
+        XCTAssertEqual(activations.contour.count, activations.frameCount * 264)
+        XCTAssertEqual(activations.contour[142 * 264 + 263], 1_015)
     }
 
     func testActivationsStopWhenCancelled() {
         let samples = [Float](repeating: 0, count: 200_000)
         var calls = 0
-        XCTAssertThrowsError(try TranscriptionPipeline.activations(for: samples, runWindow: { _, _, _ in calls += 1 },
+        XCTAssertThrowsError(try TranscriptionPipeline.activations(for: samples, runWindow: { _, _, _, _ in calls += 1 },
                                                                    isCancelled: { calls >= 2 })) { error in
             XCTAssertTrue(error is CancellationError)
         }
@@ -326,13 +329,17 @@ final class ScoreBuilderTests: XCTestCase {
     }
 
     func testOvertonesAreDropped() {
-        // A weak octave above a strong note starting together is treated as an overtone.
+        // Earlier versions also saved overtones: a weak octave above a strong note starting with it.
         let notes = [
             DetectedNote(midi: 45, start: 1, end: 1.48, amplitude: 0.9),
             DetectedNote(midi: 57, start: 1, end: 1.48, amplitude: 0.3)
         ]
+        var old = transcription(notes)
+        old.format = 1
+        XCTAssertEqual(ScoreBuilder.build(old, title: "Test", songDuration: 20).bars[0].beats[0].notes.map(\.midi), [45])
+        // Now every note has been judged already.
         let document = ScoreBuilder.build(transcription(notes), title: "Test", songDuration: 20)
-        XCTAssertEqual(document.bars[0].beats[0].notes.map(\.midi), [45])
+        XCTAssertEqual(document.bars[0].beats[0].notes.map(\.midi), [45, 57])
     }
 
     func testBarOffsetMovesTheBarLines() {

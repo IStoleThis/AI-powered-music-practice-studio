@@ -65,7 +65,7 @@ AltStore signs the app with your Apple ID when it installs it. With a free Apple
 - Slow down to 0.5× or speed up to 1.5×, and the pitch stays the same
 - Scrub on the song's real waveform and skip back or forward 5 seconds
 
-**Read the guitar part.** One tap isolates the guitar and writes out what it plays as sheet music, tab, or both, with the song's key and tempo. When the song has several guitars, choose which one the tab follows. Press play and the score zooms in on the music and follows along, lighting up the notes as they're played, while a fretboard shows where to put your fingers. Tap any note to jump there, step through the song bar by bar, and repeat one bar, a few bars you tap on the score, or the whole song. Turn the phone on its side and the controls shrink to one slim row to make room for the music. For the guitar you can hear the original recording, the notes from the tab played with a realistic plucked-guitar sound, or nothing at all so you can play the part yourself. If the detector gets the time signature, bar lines, tempo or key wrong, you can fix them on the score.
+**Read the guitar part.** One tap isolates the guitar and writes out what it plays as sheet music, tab, or both, with the detail you know from the lessons: chord names and shapes, bends, slides, hammer-ons, vibrato, palm mutes and strumming directions, triplets and swing, odd time signatures, and drop tunings. A *How to play it* card explains how to count it and what the signs mean. When the song has several guitars, choose which one the tab follows. Press play and the score zooms in on the music and follows along, lighting up the notes as they're played, while a fretboard shows where to put your fingers. Tap any note to jump there, step through the song bar by bar, and repeat one bar, a few bars you tap on the score, or the whole song. Turn the phone on its side and the controls shrink to one slim row to make room for the music. For the guitar you can hear the original recording, the notes from the tab played with a realistic plucked-guitar sound, or nothing at all so you can play the part yourself. It's a careful guess, not the official tab: if the time signature, bar lines, tuning, tempo or key come out wrong, you can fix them on the score.
 
 **Learn the fretboard.** Tap any string and fret to see the note, which finger to use, and hear it. Switch to *Chords* for the 100 chords every guitarist should know, from open chords and barre chords to sevenths, power chords, sus and slash chords: each with its fingering. Tap one to hear it strummed and see it on the neck, or build your own shape and see its name. Turn on *All notes* to see the whole neck.
 
@@ -93,9 +93,9 @@ With a Mac: open `MusicPracticeApp/MusicPracticeApp.xcodeproj`, select the `Musi
 - `MusicPracticeApp/App/` – app entry, design system (`Theme.swift`), Learn, Library, Practice and Metronome screens
 - `MusicPracticeApp/Learning/` – the guitar course: lessons, tab notation, riff generator, daily challenge and progress (plain Swift, unit-tested by `LearningTests/`)
 - `MusicPracticeApp/Audio/` – import, playback, stem separation (Core ML and ONNX), note detection, lesson audio, waveform, metronome
-- `MusicPracticeApp/Transcription/` – turns detected notes into beats, key, bars and tab (plain Swift, unit-tested by `TranscriptionTests/`)
+- `MusicPracticeApp/Transcription/` – works out notes, techniques, beats, bars, chords, tuning and tab from what the models hear (plain Swift, unit-tested by `TranscriptionTests/`)
 - `MusicPracticeApp/Score/`, `MusicPracticeApp/ScoreWeb/` – the sheet music screen and the alphaTab page that draws it
-- `MusicPracticeApp/BasicPitch/` – the bundled note detection model
+- `MusicPracticeApp/BasicPitch/`, `MusicPracticeApp/MusicModels/` – the bundled models that hear notes, beats and chords
 - `MusicPracticeApp/Guitar/` – interactive fretboard with notes and chords
 - `MusicPracticeApp/Synth/` – the plucked-guitar sound every played note uses (plain Swift, unit-tested by `SynthTests/`)
 - `MusicPracticeApp/Separation/` – finds the separate guitars in a guitar track and splits it into one track per guitar (plain Swift, unit-tested by `SeparationTests/`)
@@ -106,7 +106,7 @@ With a Mac: open `MusicPracticeApp/MusicPracticeApp.xcodeproj`, select the `Musi
 
 ## Credits
 
-- Note detection uses Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch) model (Apache License 2.0).
+- Note detection uses Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch) model (Apache License 2.0). Beats come from [Beat This!](https://github.com/CPJKU/beat_this) (JKU Linz, MIT License) and chords from [ChordMini](https://github.com/ptnghia-j/ChordMini) (MIT License).
 - Scores are drawn with [alphaTab](https://alphatab.net) (Mozilla Public License 2.0) and the [Bravura](https://github.com/steinbergmedia/bravura) music font (SIL Open Font License 1.1). alphaTab's licence requires its "♪ alphaTab.net" mark to stay visible on rendered scores.
 
 How the sheet music is made, and its limits: [`MusicPracticeApp/Docs/GUITAR_SHEET_MUSIC.md`](MusicPracticeApp/Docs/GUITAR_SHEET_MUSIC.md).
