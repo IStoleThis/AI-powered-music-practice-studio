@@ -33,6 +33,18 @@ struct SheetMusicCard: View {
         }
     }
 
+    /// Selects whether the score follows the isolated guitar or the full recording.
+    private var sourcePicker: some View {
+        Picker("Sheet music source", selection: $library.sheetMusicSource) {
+            ForEach(SheetMusicSource.allCases) { source in
+                Text(source.title).tag(source)
+            }
+        }
+        .pickerStyle(.segmented)
+        .disabled(transcriber.isBusy)
+        .accessibilityLabel("Sheet music source")
+    }
+
     /// Which guitar the tab is for, when the guitar track holds several.
     private var partPicker: some View {
         Menu {
