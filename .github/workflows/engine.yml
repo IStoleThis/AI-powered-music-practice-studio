@@ -13,7 +13,7 @@ jobs:
       - name: Run
         run: |
           mkdir work && cp MusicPracticeApp/Audio/StemPlaybackEngine.swift MusicPracticeApp/Audio/TrackFeeder.swift MusicPracticeApp/Audio/PlaybackClock.swift MusicPracticeApp/Models/SongProject.swift MusicPracticeApp/Audio/TrackMixer/TrackMixer.* enginelab/main.swift work/ && cd work
-          sed -i '' 's/try? AVAudioSession.sharedInstance().setCategory.*//; s/hardwareBuffer = AVAudioSession.sharedInstance().ioBufferDuration/hardwareBuffer = 1024 \/ 44100/; s/private let engine = /let engine = /' StemPlaybackEngine.swift
+          sed -i '' 's/try? AVAudioSession.sharedInstance().setCategory.*//; s/hardwareBuffer = AVAudioSession.sharedInstance().ioBufferDuration/hardwareBuffer = 1024 \/ 44100/; s/private let engine = /let engine = /; s/private var playbackAnchor/var playbackAnchor/; s/private var uptimeAnchor/var uptimeAnchor/' StemPlaybackEngine.swift
           clang -O2 -Wall -Wextra -c TrackMixer.c -o TrackMixer.o
           swiftc -O -swift-version 5 -import-objc-header TrackMixer.h *.swift TrackMixer.o -o lab 2>&1 | grep -E "error|warning" | sort -u | head -40 || true
           ./lab || echo "LAB ended with $?"
