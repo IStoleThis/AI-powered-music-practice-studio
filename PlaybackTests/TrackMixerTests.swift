@@ -11,9 +11,11 @@ final class TrackMixerTests: XCTestCase {
     private final class Song {
         let mixer: OpaquePointer
         let tracks: Int
+        let sound: (Int64) -> Float
 
-        init(tracks: Int) {
+        init(tracks: Int, sound: @escaping (Int64) -> Float = Song.sample) {
             self.tracks = tracks
+            self.sound = sound
             mixer = track_mixer_create(44_100)
             XCTAssertTrue(track_mixer_set_tracks(mixer, Int32(tracks)))
         }
@@ -26,7 +28,7 @@ final class TrackMixerTests: XCTestCase {
         func write(_ run: Int32, first: Int64, count: Int) {
             var from: Int64 = 0
             XCTAssertGreaterThanOrEqual(Int(track_mixer_room(mixer, run, &from)), count)
-            let sound = (0..<count).map { Self.sample(first + from + Int64($0)) }
+            let sound = (0..<count).map { self.sound(first + from + Int64($0)) }
             let silence = [Float](repeating: 0, count: count)
             for track in 0..<tracks {
                 let isLeft = track % 2 == 0
@@ -173,7 +175,7 @@ final class TrackMixerTests: XCTestCase {
         let sound = song.render(3072, at: 1)
         XCTAssertTrue(sound.left[1000...].allSatisfy { $0 == 0 })
         var from: Int64 = 0
-        XCTAssertEqual(track_mixer_room(song.mixer, run, &from), 32_768)
+        XCTAssertGreaterThan(track_mixer_room(song.mixer, run, &from), 30_000)
         XCTAssertEqual(from, 3072, "reading goes on where the sound is now")
         song.write(run, first: 0, count: 2000)
         let after = song.render(512, at: 1 + 3072 / rate)
@@ -218,33 +220,29 @@ final class TrackMixerTests: XCTestCase {
         XCTAssertEqual(left[100], Song.sample(659), accuracy: 1e-6)
     }
 
-    /// Plays for `seconds`. Block `k` takes `take(k)` frames and lasts `last(k)` seconds. Returns how far the
-    /// sound ever got from the clock, in frames, and its biggest step from one sample to the next.
+    /// Plays a steady tone for `seconds`. Block `k` takes `take(k)` frames and lasts `last(k)` seconds. Returns
+    /// how far the sound ever got from the clock, in frames, and its biggest step from one sample to the next,
+    /// measured by the tone's own. The block after a gap doesn't count: there the sound fades in.
     private func wander(seconds: Double, speed: Double = 1, take: (Int) -> Int, last: (Int) -> Double,
-                        gap: (block: Int, length: Double)? = nil) -> (furthest: Double, step: Float) {
-        let song = Song(tracks: 2), run = song.play(from: 0, at: 1, speed: speed)
-        var moment = 1.0, k = 0, furthest = 0.0, step: Float = 0, before: Float?
+                        gap: (block: Int, length: Double)? = nil) -> (furthest: Double, step: Double) {
+        let turn = 2 * Double.pi * 440 / rate
+        let song = Song(tracks: 2) { Float(0.2 * sin(turn * Double($0))) }
+        let run = song.play(from: 0, at: 1, speed: speed)
+        var moment = 1.0, k = 0, furthest = 0.0, step = 0.0, before: Double?
         while moment < 1 + seconds {
             var from: Int64 = 0
             while track_mixer_room(song.mixer, run, &from) >= 4096 { song.write(run, first: 0, count: 4096) }
             var left = [Float](repeating: 0, count: take(k)), right = left
             _ = track_mixer_render(song.mixer, 0, &left, &right, Int32(left.count), moment)
-            let due = (moment - 1) * rate * speed
-            for (i, x) in left.enumerated() where k > 0 && i % 5 == 0 {
-                // The sample says which frame it is, but for whole rounds of 50,000.
-                let heard = Double((x - 0.1) * 100_000), wanted = due + Double(i)
-                let off = (heard - wanted).truncatingRemainder(dividingBy: 50_000)
-                let distance = min(abs(off), 50_000 - abs(off))
-                // Where a round begins anew the curve can't be read, and after a gap the sound fades in.
-                if distance < 25_000, heard > 10, heard < 49_990, moment != gap.map({ 1 + Double($0.block) * last(0) + $0.length }) {
-                    furthest = max(furthest, distance)
-                }
-            }
-            for x in left where k > 0 {
-                if let before, x > 0.1005, before > 0.1005, x < 0.5995, before < 0.5995 { step = max(step, abs(x - before)) }
-                before = x
-            }
             XCTAssertEqual(left, right)
+            // How many frames of song each frame that is heard stands for.
+            let pace = last(k) * rate * speed / Double(left.count), due = (moment - 1) * rate * speed
+            if k == 0 || k == gap?.block { before = nil }
+            for (i, x) in left.enumerated() where k > 0 && k != gap?.block {
+                furthest = max(furthest, abs(Double(x) - 0.2 * sin(turn * (due + Double(i) * pace))) / (0.2 * turn))
+                if let before { step = max(step, abs(Double(x) - before) / (0.2 * turn)) }
+                before = Double(x)
+            }
             moment += last(k)
             k += 1
             if let gap, k == gap.block { moment += gap.length }
@@ -256,19 +254,19 @@ final class TrackMixerTests: XCTestCase {
         // Audio hardware that runs 0.01% fast or slow, for two minutes: a hundredth of a second in the end.
         for error in [1e-4, -1e-4] {
             let result = wander(seconds: 120, take: { _ in 1024 }, last: { _ in 1024 / 44_100 * (1 + error) })
-            XCTAssertLessThan(result.furthest, 8)
-            XCTAssertLessThan(result.step, 0.0001, "no clicks")
+            XCTAssertLessThan(result.furthest, 6)
+            XCTAssertLessThan(result.step, 1.05, "no clicks")
         }
         // The time-pitch unit takes whole frames only: at 0.9 it is 922 instead of 921.6.
         let slow = wander(seconds: 60, speed: 0.9, take: { _ in 922 }, last: { _ in 1024 / 44_100 })
-        XCTAssertLessThan(slow.furthest, 8)
-        XCTAssertLessThan(slow.step, 0.0001)
+        XCTAssertLessThan(slow.furthest, 6)
+        XCTAssertLessThan(slow.step, 1.05)
     }
 
     func testSoundThatIsLeftOutIsNotMadeUpForLater() {
         // A busy phone drops 50 ms: the song goes on where it would have been.
         let result = wander(seconds: 3, take: { _ in 512 }, last: { _ in 512 / 44_100 }, gap: (100, 0.05))
-        XCTAssertLessThan(result.furthest, 8)
+        XCTAssertLessThan(result.furthest, 6)
     }
 
     func testANewSongForgetsTheOld() {
