@@ -77,7 +77,7 @@ enum GuitarPartSplitter {
         var sampleCount: Int
         fileprivate var realShare: [Float]
         /// For every panned region and frame, whether that guitar is playing: 0...1. Empty for the sides.
-        fileprivate var presence: [[Float]] = []
+        var presence: [[Float]] = []
 
         /// True when the track holds more than one guitar.
         var hasSeveralGuitars: Bool { parts.count >= 2 }
