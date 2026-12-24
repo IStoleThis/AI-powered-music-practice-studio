@@ -57,7 +57,7 @@ def _match_details(track: dict[str, Any], result: dict[str, Any]) -> tuple[float
     wanted_artists = [_normalise(a) for a in track.get("artists", []) if _normalise(a)]
     raw_candidate_title = str(result.get("title") or "")
     candidate_title = _candidate_title(raw_candidate_title, [str(a) for a in track.get("artists", [])])
-    candidate_title_all_words = re.sub(r"[^a-z0-9]+", " ", raw_candidate_title.casefold()).strip()
+    candidate_title_all_words = _normalise(raw_candidate_title)
     candidate_artist = _normalise(str(result.get("channel") or result.get("uploader") or ""))
 
     title_score = difflib.SequenceMatcher(None, wanted_title, candidate_title).ratio()
@@ -74,8 +74,9 @@ def _match_details(track: dict[str, Any], result: dict[str, Any]) -> tuple[float
     duration_tolerance = max(12, int(expected_duration * 0.06))
     duration_match = duration_delta <= duration_tolerance
 
+    candidate_words = " " + candidate_title_all_words + " "
     forbidden_match = any(
-        re.search(r"(?<!\\w)" + re.escape(word) + r"(?!\\w)", candidate_title_all_words)
+        " " + _normalise(word) + " " in candidate_words
         for word in _FORBIDDEN
     )
     valid = (
