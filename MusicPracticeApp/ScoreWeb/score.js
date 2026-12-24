@@ -83,6 +83,7 @@
         page: null,        // {top, height}: where the score starts and how long the page is
         lineTop: NaN,      // the line the page last scrolled to
         scrollTimer: 0,
+        turnTimer: 0,      // for a jump that has been announced
         handsOff: 0,       // the page doesn't scroll by itself before this moment (performance.now())
         picking: false,
         marks: null,       // {first, last}
@@ -1164,6 +1165,7 @@
             }
             if (options.view && PROFILES[options.view] !== undefined) state.view = options.view;
             if (options.zoom > 0) state.zoom = options.zoom;
+            window.clearTimeout(state.turnTimer);
             state.doc = doc;
             state.startMs = doc.bars[0].start * 1000;
             state.endMs = doc.bars[doc.bars.length - 1].end * 1000;
@@ -1214,6 +1216,13 @@
             // or just ahead (the tracks start a moment after play is pressed).
             var now = performance.now();
             var age = info.at > 0 ? Math.max(-1000, Math.min(1000, Date.now() - info.at)) : 0;
+            window.clearTimeout(state.turnTimer);
+            var ahead = -age - LEAD * 1000, repeat = state.repeat;
+            if (playing && state.playing && ahead > 5 && repeat && Math.abs(time - repeat.from) < 0.05) {
+                // What repeats starts over in a moment. Until then the music goes on to its end.
+                state.turnTimer = window.setTimeout(function () { window.ScoreBridge.sync(info); }, ahead);
+                return;
+            }
             var reported = time + Math.max(0, age) / 1000 * rate;
             var predicted = currentTime();
             if (playing && state.playing && rate === state.rate && Math.abs(predicted - reported) < 0.05) {

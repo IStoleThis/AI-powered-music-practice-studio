@@ -164,6 +164,20 @@ final class GuitarSynthTests: XCTestCase {
         XCTAssertTrue(synth.isSilent)
     }
 
+    func testAHandOnTheStringsLeavesWhatComesLater() {
+        // How a loop turns around: the last notes ring until then, and the first ones are waiting already.
+        let synth = GuitarSynth(sampleRate: rate, seed: 7)
+        for (string, midi) in [40, 47, 52].enumerated() {
+            synth.schedule(.pluck(id: string, midi: midi, string: string, velocity: 0.8), at: 0)
+        }
+        synth.schedule(.dampAll, at: Int64(0.5 * rate))
+        synth.schedule(.pluck(id: 9, midi: 64, string: 5, velocity: 0.8), at: Int64(0.8 * rate))
+        let sound = render(synth, seconds: 1)
+        XCTAssertGreaterThan(rms(sound, from: 0.45, to: 0.5), 0.02)
+        XCTAssertLessThan(rms(sound, from: 0.7, to: 0.8), 0.02 * rms(sound, from: 0.45, to: 0.5))
+        XCTAssertGreaterThan(rms(sound, from: 0.81, to: 0.9), 0.02)
+    }
+
     func testBigChordsStayWithinFullScale() {
         let synth = GuitarSynth(sampleRate: rate, voiceCount: 16)
         for (index, midi) in [40, 47, 52, 56, 59, 64, 40, 47, 52, 56, 59, 64].enumerated() {

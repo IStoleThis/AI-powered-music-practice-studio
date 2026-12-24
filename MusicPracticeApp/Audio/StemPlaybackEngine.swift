@@ -134,7 +134,9 @@ final class StemPlaybackEngine {
         if !found.isEmpty { engine.prepare() }
     }
 
-    func play() {
+    func play() { play(at: nil) }
+
+    private func play(at wanted: TimeInterval?) {
         guard !availableStems.isEmpty else { return }
         restAlarm.cancel()
         if !engine.isRunning {
@@ -144,8 +146,10 @@ final class StemPlaybackEngine {
         }
         // What the stretchers still hold from before would sound first, and make them later than they should be.
         if !isPlaying, !Self.isPlain(rate) { stretchers.forEach { $0.reset() } }
-        begin(Line(place: currentTime, moment: ProcessInfo.processInfo.systemUptime + startDelay, speed: Double(rate)),
-              after: nil)
+        // The delay is a little longer than it has to be, so whoever comes a bit late is still in time.
+        let soon = ProcessInfo.processInfo.systemUptime + startDelay
+        let moment = wanted.map { min(max($0, soon - 0.02), soon + 0.5) } ?? soon
+        begin(Line(place: currentTime, moment: moment, speed: Double(rate)), after: nil)
         isPlaying = true
     }
 
@@ -176,10 +180,12 @@ final class StemPlaybackEngine {
         restAlarm.set(in: Self.restDelay) { [weak self] in self?.rest() }
     }
 
-    /// While playing, what is heard goes on until the new place takes over, so a loop has no gap.
-    func seek(to time: TimeInterval) {
+    /// While playing, what is heard goes on until the new place takes over, so a loop has no gap. With `end`,
+    /// that is the moment when `end` would have been heard, if there is time for it.
+    func seek(to time: TimeInterval, after end: TimeInterval? = nil) {
+        let turn = end.flatMap(uptime(atPosition:))
         currentTime = min(max(0, time), duration)
-        if isPlaying { play() }
+        if isPlaying { play(at: turn) }
     }
 
     /// Playback speed for the stem mix (0.5x-1.5x in the UI); pitch is preserved. While playing, the song goes

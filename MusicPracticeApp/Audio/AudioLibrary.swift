@@ -520,11 +520,13 @@ final class AudioLibrary: ObservableObject {
         progressTimer?.invalidate()
     }
 
-    func seek(to time: TimeInterval) {
+    /// Jumps to `time`. Going round in circles, `end` is where the song turns back: if this is called
+    /// `jumpDelay` before that, the new place is heard at exactly the moment `end` would have been.
+    func seek(to time: TimeInterval, after end: TimeInterval? = nil) {
         let activeDuration = isStemMixPlaying ? stemEngine.duration : (player?.duration ?? duration)
         let bounded = min(max(0, time), activeDuration)
         if isStemMixPlaying {
-            stemEngine.seek(to: bounded)
+            stemEngine.seek(to: bounded, after: end)
         } else if let player {
             player.currentTime = bounded
         }

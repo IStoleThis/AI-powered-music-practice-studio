@@ -60,9 +60,9 @@ AltStore signs the app with your Apple ID when it installs it. With a free Apple
 **Hear each guitar on its own.** Many songs have more than one guitar: a rhythm part recorded twice and panned left and right, a lead in the middle, an acoustic off to one side. Right after the guitar is isolated, the app looks for the separate guitars by where each one sits between the speakers and gives each its own track (*Left guitar*, *Middle guitar*, *Right guitar*, or *Wide guitar* for one that fills both sides), each with its own level, mute and solo, and its own tab. **All guitars** plays them together exactly as they were isolated, which is the most natural sound. It takes a few seconds. Guitars stacked in exactly the same spot can't be told apart this way and stay together, and **Put the guitars back together** in the instruments menu undoes it.
 
 **Practice the part you're learning.**
-- Play the original song or your own mix of the separated tracks
+- Play the original song or your own mix of the separated tracks, all exactly in step
 - Mute or solo any instrument and set its level
-- Slow down to 0.5× or speed up to 1.5×, and the pitch stays the same
+- Slow down to 0.5× or speed up to 1.5×; the pitch stays the same and the notes stay crisp
 - Scrub on the song's real waveform and skip back or forward 5 seconds
 
 **Read the guitar part.** One tap isolates the guitar and writes out what it plays as sheet music, tab, or both, with the detail you know from the lessons: chord names and shapes, bends, slides, hammer-ons, vibrato, palm mutes and strumming directions, triplets and swing, odd time signatures, and drop tunings. A *How to play it* card explains how to count it and what the signs mean. When the song has several guitars, choose which one the tab follows. Press play and the score zooms in on the music and follows along, lighting up the notes as they're played, while a fretboard shows where to put your fingers. Tap any note to jump there, step through the song bar by bar, and repeat one bar, a few bars you tap on the score, or the whole song. Turn the phone on its side and the controls shrink to one slim row to make room for the music. For the guitar you can hear the original recording, the notes from the tab played with a realistic plucked-guitar sound, or nothing at all so you can play the part yourself. The written rhythm keeps an even pulse even where the recording is crowded, and the line over the score moves at an even pace. It's a careful guess, not the official tab: if the time signature, bar lines, tuning, tempo or key come out wrong, you can fix them on the score.
@@ -84,7 +84,7 @@ Every push is built by GitHub Actions on macOS, so no Mac is needed to work on t
 - **Build IPA and publish AltStore source** archives the app for iPhone. On `main` it publishes a GitHub release with the IPA and `altstore-source.json`. On pull requests the IPA is a test artifact only.
 - **Music Practice iOS Build** compiles the app for the iOS Simulator.
 - **UI screenshots** runs on `ui/**` branches, or by hand from the Actions tab (on an Intel Mac too, when the others have a queue). It launches the app in an iPhone simulator with built-in demo songs and captures every screen.
-- **Transcription tests** runs the unit tests for note, beat, key and score detection, the guitar synth, the guitar splitter and the guitar course on Linux. Run them yourself with `swift test -c release -Xswiftc -enable-testing` from the repository root (an optimized build, since the splitter tests process whole minutes of audio).
+- **Transcription tests** runs the unit tests for note, beat, key and score detection, the guitar synth, the guitar splitter, the track mixer and the guitar course on Linux. Run them yourself with `swift test -c release -Xswiftc -enable-testing` from the repository root (an optimized build, since the splitter tests process whole minutes of audio).
 
 With a Mac: open `MusicPracticeApp/MusicPracticeApp.xcodeproj`, select the `MusicPracticeApp` scheme and run. The app targets iOS 16 and later.
 
@@ -92,7 +92,7 @@ With a Mac: open `MusicPracticeApp/MusicPracticeApp.xcodeproj`, select the `Musi
 
 - `MusicPracticeApp/App/` – app entry, design system (`Theme.swift`), Learn, Library, Practice and Metronome screens
 - `MusicPracticeApp/Learning/` – the guitar course: lessons, tab notation, riff generator, daily challenge and progress (plain Swift, unit-tested by `LearningTests/`)
-- `MusicPracticeApp/Audio/` – import, playback, stem separation (Core ML and ONNX), note detection, lesson audio, waveform, metronome
+- `MusicPracticeApp/Audio/` – import, playback, stem separation (Core ML and ONNX), note detection, lesson audio, waveform, metronome; the mixer that keeps all tracks in step is in `TrackMixer/` (C, unit-tested by `PlaybackTests/`)
 - `MusicPracticeApp/Transcription/` – works out notes, techniques, beats, bars, chords, tuning and tab from what the models hear (plain Swift, unit-tested by `TranscriptionTests/`)
 - `MusicPracticeApp/Score/`, `MusicPracticeApp/ScoreWeb/` – the sheet music screen and the alphaTab page that draws it
 - `MusicPracticeApp/BasicPitch/`, `MusicPracticeApp/MusicModels/` – the bundled models that hear notes, beats and chords
