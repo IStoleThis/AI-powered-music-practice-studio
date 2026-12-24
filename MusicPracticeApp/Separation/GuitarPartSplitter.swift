@@ -31,7 +31,7 @@ protocol StereoSampleSource: AnyObject {
 /// Masks leave marks: a bin that flickers between two guitars sounds watery, and the sound that lines
 /// up by chance would play on in the middle like an echo of the guitars at the sides. So a mask moves
 /// with the sound over a few frames, a panned guitar only gets what is in its place in both channels,
-/// and it gets nothing while no more lines up there than chance has it: then it isn't playing.
+/// and it gets nothing while no more lines up there than chance can explain: then it isn't playing.
 ///
 /// Guitars stacked at the same position can't be told apart this way and stay together.
 ///
@@ -158,6 +158,8 @@ enum GuitarPartSplitter {
     fileprivate static let lookupSteps = 2048
     /// Share of unrelated sound that lines up in phase by chance (measured on noise).
     fileprivate static let chanceAlignment = 0.194
+    /// How much that share varies from bin to bin (standard deviation).
+    fileprivate static let chanceSpread = 0.345
     /// How far from its place a panned guitar's sound is counted when asking whether it plays.
     fileprivate static let placeWidth = 0.15
     /// A mask is averaged over this many frames before and after (23 ms each).
@@ -293,6 +295,47 @@ enum GuitarPartSplitter {
             return Float(min(max(value, 0), 1))
         }
         return (regions, realShare)
+    }
+
+    // MARK: - When a guitar plays
+
+    /// The sound near one place in one frame.
+    fileprivate struct Nearby {
+        var total: Float = 0
+        /// The part of it that lines up in both channels.
+        var aligned: Float = 0
+        /// Few loud tones make this large next to `total` squared, many soft ones small.
+        var squares: Float = 0
+
+        mutating func add(_ energy: Float, alignment: Float) {
+            total += energy
+            aligned += energy * alignment
+            squares += energy * energy
+        }
+    }
+
+    /// Whether a panned guitar plays, for every frame: 0...1.
+    ///
+    /// Guitars at the sides line up in part by chance, and two takes of the same chord can do so for
+    /// half a second at a time. That is no guitar in the middle, but giving it to the one that rests
+    /// makes it sound like an echo. So it takes clearly more than chance, looking at the second around
+    /// the frame; how much more depends on how many tones there are, as chance evens out over many.
+    fileprivate static func presence(_ sound: [Nearby]) -> [Float] {
+        let spread = 16.0, reach = 64
+        let kernel = (-reach...reach).map { Float(exp(-0.5 * pow(Double($0) / spread, 2))) }
+        return sound.indices.map { frame in
+            var total: Float = 0, aligned: Float = 0, squares: Float = 0, loudness: Float = 0
+            for tap in max(-reach, -frame)...min(reach, sound.count - 1 - frame) {
+                let weight = kernel[tap + reach], near = sound[frame + tap]
+                total += weight * near.total
+                aligned += weight * near.aligned
+                squares += weight * near.squares
+                loudness += weight * near.total * near.total
+            }
+            guard total > 0, loudness > 0 else { return 0 }
+            let chance = Float(chanceAlignment) + 1.5 * Float(chanceSpread) * (squares / loudness).squareRoot()
+            return min(1, max(0, (aligned / total - chance) / 0.08))
+        }
     }
 
     // MARK: - Which places are one guitar
@@ -735,8 +778,9 @@ private final class SplitEngine {
             maskLeft.deallocate()
             maskRight.deallocate()
         }
-        // Around the place of each panned guitar, frame by frame: what lines up in both channels, and
-        // how much would by chance.
+        // Around the place of each panned guitar, frame by frame: how much sound there is, how much of
+        // it lines up in both channels, and the squares of its loudness, which tell how many tones it
+        // is spread over.
         let steps = GuitarPartSplitter.lookupSteps, positionBand = GuitarPartSplitter.positionBand
         let places = regions.map { region -> [Float] in
             guard region.side == 0 else { return [] }
@@ -746,17 +790,13 @@ private final class SplitEngine {
             }
         }
         let panned = regions.indices.filter { regions[$0].side == 0 }
-        let excess = Float(GuitarPartSplitter.chanceAlignment / (1 - GuitarPartSplitter.chanceAlignment))
-        var aligned = [[Float]](repeating: [], count: count), byChance = aligned
+        var near = [[GuitarPartSplitter.Nearby]](repeating: [], count: count)
         let reader = FrameReader(source: source)
         while try reader.advance() {
             transform(reader)
             let first = reader.index == 0
             for r in 0..<count { frameOnset[r] = 0 }
-            for r in panned {
-                aligned[r].append(0)
-                byChance[r].append(0)
-            }
+            for r in panned { near[r].append(GuitarPartSplitter.Nearby()) }
             identity.withUnsafeBufferPointer { groupOf in
                 for k in band {
                     let bin = GuitarPartSplitter.describe(leftReal[k], leftImag[k], rightReal[k], rightImag[k])
@@ -766,11 +806,7 @@ private final class SplitEngine {
                     if positionBand.contains(k) {
                         let energy = bin.left * bin.left + bin.right * bin.right
                         let step = GuitarPartSplitter.lookupIndex(bin.position)
-                        for r in panned {
-                            let near = energy * places[r][step]
-                            aligned[r][reader.index] += near * bin.alignment
-                            byChance[r][reader.index] += near * (1 - bin.alignment) * excess
-                        }
+                        for r in panned { near[r][reader.index].add(energy * places[r][step], alignment: bin.alignment) }
                     }
                     let semitone = semitoneOfBin[k]
                     for r in 0..<count {
@@ -819,25 +855,8 @@ private final class SplitEngine {
                 }
                 return sum
             }
-            return GuitarPartSplitter.Features(windows: windows[r], presence: Self.presence(aligned[r], byChance[r]),
+            return GuitarPartSplitter.Features(windows: windows[r], presence: GuitarPartSplitter.presence(near[r]),
                                                onsets: smoothed)
-        }
-    }
-
-    /// Whether a panned guitar plays, for every frame: 0 while no more sound lines up in its place than
-    /// chance has it, looking at about half a second.
-    private static func presence(_ aligned: [Float], _ byChance: [Float]) -> [Float] {
-        let reach = 40, spread = 10.0
-        let kernel = (-reach...reach).map { Float(exp(-0.5 * pow(Double($0) / spread, 2))) }
-        func smooth(_ values: [Float], _ frame: Int) -> Float {
-            var sum: Float = 0
-            for tap in max(-reach, -frame)...min(reach, values.count - 1 - frame) { sum += kernel[tap + reach] * values[frame + tap] }
-            return sum
-        }
-        return aligned.indices.map { frame in
-            let real = smooth(aligned, frame), chance = smooth(byChance, frame)
-            // Chance has good and bad moments, so there has to be clearly more.
-            return min(1, max(0, (real - 1.8 * chance) / (real + 1e-20)) / 0.35)
         }
     }
 
