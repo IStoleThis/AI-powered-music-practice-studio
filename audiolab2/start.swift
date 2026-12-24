@@ -34,8 +34,14 @@ final class Rig {
     var heard: [(Double, [Float], [Float])] = []
     let source: AVAudioSourceNode, rate: Double
     init(rate S: Double = 44_100, through: Bool = true, buffer: UInt32 = 1024) throws {
+#if os(macOS)
         var size = buffer
         AudioUnitSetProperty(engine.outputNode.audioUnit!, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0, &size, 4)
+#else
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(Double(buffer) / 44_100)
+        try? AVAudioSession.sharedInstance().setActive(true)
+#endif
         rate = engine.mainMixerNode.outputFormat(forBus: 0).sampleRate
         source = band.node(S, stretched: through)
         let format = AVAudioFormat(standardFormatWithSampleRate: S, channels: 2)!, reference = ideal.node(rate, stretched: false)
@@ -75,20 +81,28 @@ final class Rig {
     }
 }
 func run(_ name: String, _ body: () throws -> Void) { do { try body() } catch { print("LAB \(name) \(error)") } }
-run("direct") { let r = try Rig(through: false); try r.engine.start(); Thread.sleep(forTimeInterval: 0.3); print("LAB straight into the mixer: later by", r.measure(1), "ms;", r.pulls(3)) }
-run("bypass") { let r = try Rig(); r.set(1, bypass: true); try r.engine.start(); Thread.sleep(forTimeInterval: 0.3); print("LAB through the unit, bypassed: later by", r.measure(1), "ms;", r.pulls(14)) }
-run("one") { let r = try Rig(); r.set(1); try r.engine.start(); Thread.sleep(forTimeInterval: 0.3); print("LAB through the unit at 1.0: later by", r.measure(1), "ms;", r.pulls(14)) }
-for speed in [Float(0.5), 0.6, 0.7, 0.8, 0.9, 0.95, 1.05, 1.1, 1.25, 1.5] {
-    run("fresh") { let r = try Rig(); r.set(speed); try r.engine.start(); Thread.sleep(forTimeInterval: 0.3); print("LAB fresh at \(speed): later by", r.measure(Double(speed)), "ms;", r.pulls(5)) }
+func says(_ r: Rig) -> String {
+    "unit latency \(f(r.pitch.latency)) / \(f(r.pitch.auAudioUnit.latency)), source to ear \(f(r.source.outputPresentationLatency)), unit to ear \(f(r.pitch.outputPresentationLatency)), hardware \(f(r.engine.outputNode.presentationLatency)) ms, \(Int(r.rate)) Hz"
 }
-run("48") { let r = try Rig(rate: 48_000); r.set(0.75); try r.engine.start(); Thread.sleep(forTimeInterval: 0.3); print("LAB fresh at 0.75, 48 kHz: later by", r.measure(0.75), "ms") }
-run("512") { let r = try Rig(buffer: 512); r.set(0.75); try r.engine.start(); Thread.sleep(forTimeInterval: 0.3); print("LAB fresh at 0.75, buffer 512: later by", r.measure(0.75), "ms") }
+run("direct") { let r = try Rig(through: false); try r.engine.start(); Thread.sleep(forTimeInterval: 0.3); print("LAB straight into the mixer: later by", r.measure(1), "ms;", r.pulls(3), says(r)) }
+run("bypass") { let r = try Rig(); r.set(1, bypass: true); try r.engine.start(); Thread.sleep(forTimeInterval: 0.3); print("LAB through the unit, bypassed: later by", r.measure(1), "ms;", r.pulls(4), says(r)) }
+for speed in [Float(0.5), 0.6, 0.75, 0.9, 1, 1.25, 1.5] {
+    run("fresh") { let r = try Rig(); r.set(speed); try r.engine.start(); Thread.sleep(forTimeInterval: 0.5); print("LAB fresh at \(speed): later by", r.measure(Double(speed)), "ms;", says(r)) }
+}
+run("overlap") { let r = try Rig(); r.set(0.75, overlap: 8); try r.engine.start(); Thread.sleep(forTimeInterval: 0.5); print("LAB fresh at 0.75, overlap 8: later by", r.measure(0.75), "ms;", says(r)) }
 run("changes") {
     let r = try Rig(); r.set(1, bypass: true); try r.engine.start(); Thread.sleep(forTimeInterval: 0.3)
-    for (speed, bypass, reset) in [(Float(0.75), false, false), (0.5, false, false), (0.75, false, false), (1, true, false), (0.75, false, true), (0.5, false, true), (0.75, false, true), (1.25, false, true), (0.75, false, true), (1, true, true)] {
-        if reset { r.pitch.reset() }
-        r.set(speed, bypass: bypass)
-        Thread.sleep(forTimeInterval: 0.3)
-        print("LAB then \(speed)\(bypass ? " bypassed" : "")\(reset ? " after a reset" : ""): later by", r.measure(Double(speed)), "ms")
+    for speed in [Float(0.75), 0.5, 0.75, 1.25, 1, 0.75] {
+        r.pitch.reset()
+        r.set(speed)
+        Thread.sleep(forTimeInterval: 0.6)
+        print("LAB then \(speed) after a reset: later by", r.measure(Double(speed)), "ms")
     }
+}
+// No news for a while, then sound again: does the unit fall asleep?
+run("silence") {
+    let r = try Rig(); r.set(0.75); try r.engine.start(); Thread.sleep(forTimeInterval: 3)
+    print("LAB 0.75 after three seconds of silence: later by", r.measure(0.75), "ms")
+    r.engine.pause(); Thread.sleep(forTimeInterval: 1); try r.engine.start(); Thread.sleep(forTimeInterval: 0.3)
+    print("LAB 0.75 after the engine paused: later by", r.measure(0.75), "ms")
 }
