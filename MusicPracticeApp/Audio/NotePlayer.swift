@@ -156,6 +156,8 @@ private final class SynthBridge: @unchecked Sendable {
     private var count = 0
     /// The synth had nothing sounding or waiting when it last picked up commands.
     private var wasSilent = true
+    /// Audio thread only: when the synth's first sample was heard, going by the last buffers.
+    private var origin: TimeInterval?
 
     init(sampleRate: Double) {
         self.sampleRate = sampleRate
@@ -195,6 +197,7 @@ private final class SynthBridge: @unchecked Sendable {
     var isSilent: Bool { synth.isSilent }
 
     func render(into output: UnsafeMutablePointer<Float>, frames: Int, hostTime: UInt64?) {
+        keepTime(hostTime)
         if os_unfair_lock_trylock(lock) {
             if count > 0 {
                 let bufferStart: TimeInterval
@@ -218,5 +221,21 @@ private final class SynthBridge: @unchecked Sendable {
             os_unfair_lock_unlock(lock)
         }
         synth.render(into: output, count: frames)
+    }
+
+    /// A phone that is too busy for a moment leaves out a stretch of sound. The notes already lined up
+    /// would then all come late by it while the ones after them come on time, which sounds like a rush.
+    /// So they move up by what was left out.
+    private func keepTime(_ hostTime: UInt64?) {
+        guard let hostTime else { return }
+        let now = HostClock.seconds(hostTime) - Double(synth.sampleTime) / sampleRate
+        if let origin {
+            let leftOut = now - origin
+            // More than a second is a new start of the engine, not a hiccup.
+            if leftOut > 0.002, leftOut < 1 { synth.catchUp(Int64((leftOut * sampleRate).rounded())) }
+            // Buffers can come in twos and threes with the same time; the latest is the real one.
+            if leftOut < 0, leftOut > -1 { return }
+        }
+        origin = now
     }
 }

@@ -141,6 +141,13 @@ final class GuitarSynth {
         pendingCount += 1
     }
 
+    /// The device left out this many samples, so `sampleTime` fell behind the clock by as much.
+    /// Everything that waits moves up by it, and is still played when it was meant to be.
+    func catchUp(_ samples: Int64) {
+        guard samples > 0 else { return }
+        for index in 0..<pendingCount { pending[index].at = max(pending[index].at - samples, sampleTime) }
+    }
+
     /// Renders `count` mono samples, running scheduled commands on the exact sample they are due.
     func render(into output: UnsafeMutablePointer<Float>, count: Int) {
         var done = 0

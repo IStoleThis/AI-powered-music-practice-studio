@@ -61,14 +61,14 @@ final class GuitarPartSplitterTests: XCTestCase {
         let rhythm = pan(Self.rhythmA, -1), lead = pan(Self.lead, 1)
         let result = try split(mix(rhythm, lead))
         XCTAssertEqual(result.analysis.parts.map(\.title), ["Left guitar", "Right guitar"])
-        try assertParts(result, match: [rhythm, lead], atLeast: [20, 20])
+        try assertParts(result, match: [rhythm, lead], atLeast: [30, 30])
     }
 
     func testPartiallyPannedGuitars() throws {
         let rhythm = pan(Self.rhythmA, -0.6), lead = pan(Self.lead, 0.5)
         let result = try split(mix(rhythm, lead))
         XCTAssertEqual(result.analysis.parts.map(\.title), ["Left guitar", "Right guitar"])
-        try assertParts(result, match: [rhythm, lead], atLeast: [14, 14])
+        try assertParts(result, match: [rhythm, lead], atLeast: [20, 20])
     }
 
     func testDoubledRhythmWithALeadInTheMiddle() throws {
@@ -76,7 +76,7 @@ final class GuitarPartSplitterTests: XCTestCase {
         let result = try split(mix(rhythm, lead))
         XCTAssertEqual(result.analysis.parts.map(\.title), ["Wide guitar", "Middle guitar"])
         XCTAssertEqual(result.analysis.parts.map(\.isWide), [true, false])
-        try assertParts(result, match: [rhythm, lead], atLeast: [7, 5])
+        try assertParts(result, match: [rhythm, lead], atLeast: [10, 7.5])
     }
 
     func testTheMiddleIsQuietWhileItsGuitarRests() throws {
@@ -99,7 +99,7 @@ final class GuitarPartSplitterTests: XCTestCase {
         let rhythm = pan(Self.rhythmA, -1), lead = pan(Self.lead, -0.3), acoustic = pan(Self.acoustic, 1)
         let result = try split(mix(rhythm, mix(lead, acoustic)))
         XCTAssertEqual(result.analysis.parts.map(\.title), ["Left guitar", "Middle guitar", "Right guitar"])
-        try assertParts(result, match: [rhythm, lead, acoustic], atLeast: [8, 6, 11])
+        try assertParts(result, match: [rhythm, lead, acoustic], atLeast: [9.5, 8, 13.5])
     }
 
     func testTwoDifferentGuitarsThatOverlap() throws {
@@ -108,19 +108,19 @@ final class GuitarPartSplitterTests: XCTestCase {
         let riff = pan(Self.riff, -1), chords = pan(Self.chords, 1)
         let result = try split(mix(riff, chords))
         XCTAssertEqual(result.analysis.parts.map(\.title), ["Left guitar", "Right guitar"])
-        try assertParts(result, match: [riff, chords], atLeast: [14, 11])
+        try assertParts(result, match: [riff, chords], atLeast: [30, 30])
 
         let rhythm = pan(Self.rhythmA, -1), acoustic = pan(Self.acoustic, 1)
         let strummed = try split(mix(rhythm, acoustic))
         XCTAssertEqual(strummed.analysis.parts.map(\.title), ["Left guitar", "Right guitar"])
-        try assertParts(strummed, match: [rhythm, acoustic], atLeast: [22, 22])
+        try assertParts(strummed, match: [rhythm, acoustic], atLeast: [30, 30])
     }
 
     func testTwoDifferentGuitarsPannedPartway() throws {
         let riff = pan(Self.riff, -0.8), chords = pan(Self.chords, 0.8)
         let result = try split(mix(riff, chords))
         XCTAssertEqual(result.analysis.parts.map(\.title), ["Left guitar", "Right guitar"])
-        try assertParts(result, match: [riff, chords], atLeast: [11, 8])
+        try assertParts(result, match: [riff, chords], atLeast: [15, 12])
     }
 
     func testGuitarsInAReverberantMix() throws {
@@ -128,12 +128,12 @@ final class GuitarPartSplitterTests: XCTestCase {
         let lead = reverb(pan(Self.lead, 0))
         let result = try split(mix(rhythm, lead))
         XCTAssertEqual(result.analysis.parts.map(\.title), ["Wide guitar", "Middle guitar"])
-        try assertParts(result, match: [rhythm, lead], atLeast: [6, 4])
+        try assertParts(result, match: [rhythm, lead], atLeast: [8.5, 6])
 
         let left = reverb(pan(Self.rhythmA, -0.4)), right = reverb(pan(Self.lead, 0.4))
         let second = try split(mix(left, right))
         XCTAssertEqual(second.analysis.parts.map(\.title), ["Left guitar", "Right guitar"])
-        try assertParts(second, match: [left, right], atLeast: [10, 10])
+        try assertParts(second, match: [left, right], atLeast: [12.5, 12.5])
     }
 
     func testOnePartRecordedTwiceIsOneGuitar() throws {

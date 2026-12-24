@@ -57,6 +57,9 @@ final class StemPlaybackEngine {
         }
         rate = bounded
         timePitch.rate = bounded
+        // Slowed down, sound is stretched from short pieces. Few of them smear every note into an echo of
+        // itself; many keep it crisp. Faster than the song, few are enough and easier on the battery.
+        timePitch.overlap = bounded < 1 ? 32 : 8
         timePitch.bypass = abs(bounded - 1) < 0.001
     }
 
@@ -164,10 +167,13 @@ final class StemPlaybackEngine {
         if wasPlaying { play() }
     }
 
+    /// While the separate guitars play instead of the guitar track, `.guitar` is the level of all of
+    /// them together, on top of each one's own.
     func setVolume(_ volume: Float, for instrument: InstrumentStem) {
-        let bounded = min(max(volume, 0), 1)
-        volumes[instrument] = bounded
-        players[instrument]?.volume = audibleVolume(of: instrument)
+        volumes[instrument] = min(max(volume, 0), 1)
+        for (stem, player) in players where stem == instrument || (instrument == .guitar && stem.isGuitarPart) {
+            player.volume = audibleVolume(of: stem)
+        }
     }
 
     func setMuted(_ muted: Bool, for instrument: InstrumentStem) {
@@ -182,7 +188,8 @@ final class StemPlaybackEngine {
     }
 
     private func audibleVolume(of instrument: InstrumentStem) -> Float {
-        mutedStems.contains(instrument) || duckedStems.contains(instrument) ? 0 : volumes[instrument] ?? 1
+        if mutedStems.contains(instrument) || duckedStems.contains(instrument) { return 0 }
+        return volume(for: instrument) * (instrument.isGuitarPart ? volume(for: .guitar) : 1)
     }
 
     func volume(for instrument: InstrumentStem) -> Float {

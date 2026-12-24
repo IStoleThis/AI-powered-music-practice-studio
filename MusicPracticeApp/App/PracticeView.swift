@@ -195,7 +195,7 @@ struct PracticeView: View {
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
                           spacing: 12) {
-                    ForEach(library.availableStems) { stem in
+                    ForEach(library.mixerStems) { stem in
                         StemTile(
                             stem: stem,
                             title: library.title(for: stem),
@@ -213,8 +213,8 @@ struct PracticeView: View {
                 }
                 .opacity(library.playbackSource == .original ? 0.7 : 1)
 
-                if library.playbackSource == .original {
-                    Label("Playing the original song. Change any track to hear your mix.", systemImage: "info.circle")
+                if let hint = mixerHint {
+                    Label(hint, systemImage: "info.circle")
                         .font(.caption)
                         .foregroundStyle(Theme.tertiaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -222,6 +222,14 @@ struct PracticeView: View {
             }
         }
         .card()
+    }
+
+    private var mixerHint: String? {
+        if library.playbackSource == .original { return "Playing the original song. Change any track to hear your mix." }
+        if soloStem?.isGuitarPart == true {
+            return "One guitar lifted out of several can sound a little hollow. Solo All guitars for the most natural sound."
+        }
+        return nil
     }
 
     /// Offered when the song has a guitar track that hasn't been searched for separate guitars.
@@ -435,13 +443,8 @@ struct PracticeView: View {
 
     private func toggleSolo(_ stem: InstrumentStem) {
         Haptics.selection()
-        if soloStem == stem {
-            soloStem = nil
-            for other in library.availableStems { library.setStemMuted(false, for: other) }
-        } else {
-            soloStem = stem
-            for other in library.availableStems { library.setStemMuted(other != stem, for: other) }
-        }
+        soloStem = soloStem == stem ? nil : stem
+        library.soloStem(soloStem)
         useMix()
     }
 
