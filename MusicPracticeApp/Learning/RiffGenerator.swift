@@ -347,7 +347,7 @@ enum RiffGenerator {
         let motif = walk(motifRhythm, contour: motifContour)
 
         let answerRhythm = rhythm(beats: barLength, cells: cells, random: &random)
-        let answerContour = (0..<8).map { _ in random.pick(contourSteps.shuffled(using: &random)) }
+        let answerContour = (0..<8).map { _ in random.pick(contourSteps) }
         index = min(max(roots[0] + random.pick([-3, -1, 1, 3]), 0), pool.count - 1)
         let answer = walk(answerRhythm, contour: answerContour)
 
