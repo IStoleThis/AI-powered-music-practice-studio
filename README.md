@@ -85,6 +85,7 @@ Every push is built by GitHub Actions on macOS, so no Mac is needed to work on t
 - **Music Practice iOS Build** compiles the app for the iOS Simulator.
 - **UI screenshots** runs on `ui/**` branches, or by hand from the Actions tab (on an Intel Mac too, when the others have a queue). It launches the app in an iPhone simulator with built-in demo songs and captures every screen.
 - **Transcription tests** runs the unit tests for note, beat, key and score detection, the guitar synth, the guitar splitter, the track mixer and the guitar course on Linux. Run them yourself with `swift test -c release -Xswiftc -enable-testing` from the repository root (an optimized build, since the splitter tests process whole minutes of audio).
+- **Playback tests** checks on a Mac that songs keep time at every speed, because Apple's time-pitch unit does part of that work.
 
 With a Mac: open `MusicPracticeApp/MusicPracticeApp.xcodeproj`, select the `MusicPracticeApp` scheme and run. The app targets iOS 16 and later.
 
@@ -92,7 +93,7 @@ With a Mac: open `MusicPracticeApp/MusicPracticeApp.xcodeproj`, select the `Musi
 
 - `MusicPracticeApp/App/` – app entry, design system (`Theme.swift`), Learn, Library, Practice and Metronome screens
 - `MusicPracticeApp/Learning/` – the guitar course: lessons, tab notation, riff generator, daily challenge and progress (plain Swift, unit-tested by `LearningTests/`)
-- `MusicPracticeApp/Audio/` – import, playback, stem separation (Core ML and ONNX), note detection, lesson audio, waveform, metronome; the mixer that keeps all tracks in step is in `TrackMixer/` (C, unit-tested by `PlaybackTests/`)
+- `MusicPracticeApp/Audio/` – import, playback, stem separation (Core ML and ONNX), note detection, lesson audio, waveform, metronome; what keeps all tracks in step, at any speed, is in `TrackMixer/` (C, unit-tested by `PlaybackTests/`)
 - `MusicPracticeApp/Transcription/` – works out notes, techniques, beats, bars, chords, tuning and tab from what the models hear (plain Swift, unit-tested by `TranscriptionTests/`)
 - `MusicPracticeApp/Score/`, `MusicPracticeApp/ScoreWeb/` – the sheet music screen and the alphaTab page that draws it
 - `MusicPracticeApp/BasicPitch/`, `MusicPracticeApp/MusicModels/` – the bundled models that hear notes, beats and chords
