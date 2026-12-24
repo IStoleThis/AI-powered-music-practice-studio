@@ -25,7 +25,13 @@ protocol StereoSampleSource: AnyObject {
 ///    the same notes on both sides, and a guitar's reverb or echo shares its notes and timing,
 ///    while a lead and a rhythm part differ in both.
 /// 3. **Split.** Soft masks around each guitar's position and side cut the track into one track
-///    per guitar. In every bin the masks add up to one, so the parts add back up to the track.
+///    per guitar. Whatever a mask gives to one guitar it takes from another, so the parts add back
+///    up to the track.
+///
+/// Masks leave marks: a bin that flickers between two guitars sounds watery, and the sound that lines
+/// up by chance would play on in the middle like an echo of the guitars at the sides. So a mask moves
+/// with the sound over a few frames, a panned guitar only gets what is in its place in both channels,
+/// and it gets nothing while no more lines up there than chance has it: then it isn't playing.
 ///
 /// Guitars stacked at the same position can't be told apart this way and stay together.
 ///
@@ -70,6 +76,8 @@ enum GuitarPartSplitter {
         /// Samples per channel that were read.
         var sampleCount: Int
         fileprivate var realShare: [Float]
+        /// For every panned region and frame, whether that guitar is playing: 0...1. Empty for the sides.
+        fileprivate var presence: [[Float]] = []
 
         /// True when the track holds more than one guitar.
         var hasSeveralGuitars: Bool { parts.count >= 2 }
@@ -99,6 +107,7 @@ enum GuitarPartSplitter {
                                                   progress: { progress?(0.5 + 0.5 * $0) }, isCancelled: isCancelled)
         let groups = group(regions: found.regions, features: features)
         analysis.parts = makeParts(groups: groups, regions: found.regions)
+        analysis.presence = features.map(\.presence)
         progress?(1)
         return analysis
     }
@@ -117,7 +126,8 @@ enum GuitarPartSplitter {
             for region in part.regionIndices { groupOf[region] = index }
         }
         let engine = SplitEngine()
-        try engine.synthesize(source: source, model: model, groupOf: groupOf, groups: analysis.parts.count,
+        try engine.synthesize(source: source, model: model, presence: analysis.presence, groupOf: groupOf,
+                              groups: analysis.parts.count,
                               expectedSamples: expectedSamples > 0 ? expectedSamples : analysis.sampleCount,
                               write: write, progress: progress, isCancelled: isCancelled)
     }
@@ -148,6 +158,10 @@ enum GuitarPartSplitter {
     fileprivate static let lookupSteps = 2048
     /// Share of unrelated sound that lines up in phase by chance (measured on noise).
     fileprivate static let chanceAlignment = 0.194
+    /// How far from its place a panned guitar's sound is counted when asking whether it plays.
+    fileprivate static let placeWidth = 0.15
+    /// A mask is averaged over this many frames before and after (23 ms each).
+    fileprivate static let maskReach = 2
     /// Frames per note-comparison stretch (about 2 seconds).
     fileprivate static let featureWindow = 86
     /// Semitones compared: E2 ... E7.
@@ -286,6 +300,8 @@ enum GuitarPartSplitter {
     fileprivate struct Features {
         /// Per ~2-second stretch: energy in each semitone.
         var windows: [[Double]]
+        /// Per frame, for a panned region: whether it is playing (see `Analysis.presence`).
+        var presence: [Float] = []
         /// Per frame: how strongly new notes start, smoothed over a few frames.
         var onsets: [Double]
     }
@@ -462,6 +478,9 @@ enum GuitarPartSplitter {
 private struct MaskModel {
     /// The region that each row of `weights` belongs to.
     let anchors: [Int]
+    /// For every row the share of each channel in a guitar panned there, or nil for a side, where sound
+    /// isn't in one place.
+    let gains: [(left: Float, right: Float)?]
     /// `anchors.count` rows of `lookupSteps + 1` weights.
     let weights: [Float]
     let realShare: [Float]
@@ -507,12 +526,24 @@ private struct MaskModel {
         let leftmost = panned.min { regions[$0].position < regions[$1].position }
         let rightmost = panned.max { regions[$0].position < regions[$1].position }
         self.anchors = anchors
+        gains = anchors.map { index in
+            guard regions[index].side == 0 else { return nil }
+            let angle = (regions[index].position + 1) * Double.pi / 4
+            return (Float(cos(angle)), Float(sin(angle)))
+        }
         self.weights = weights
         self.realShare = realShare
         coherentLeft = leftSide ?? rightSide ?? 0
         coherentRight = rightSide ?? leftSide ?? 0
         homeLeft = leftSide ?? leftmost ?? 0
         homeRight = rightSide ?? rightmost ?? 0
+    }
+
+    /// The share of a bin that is in phase and belongs to the guitar or side of `row`.
+    @inline(__always)
+    func share(ofRow row: Int, position: Float, alignment: Float) -> Float {
+        let step = GuitarPartSplitter.lookupIndex(position)
+        return alignment * realShare[step] * weights[row * (GuitarPartSplitter.lookupSteps + 1) + step]
     }
 
     /// Writes each group's left and right mask for one bin (`groupOf` maps region to group) and
@@ -704,17 +735,43 @@ private final class SplitEngine {
             maskLeft.deallocate()
             maskRight.deallocate()
         }
+        // Around the place of each panned guitar, frame by frame: what lines up in both channels, and
+        // how much would by chance.
+        let steps = GuitarPartSplitter.lookupSteps, positionBand = GuitarPartSplitter.positionBand
+        let places = regions.map { region -> [Float] in
+            guard region.side == 0 else { return [] }
+            return (0...steps).map { step in
+                let distance = -1 + 2 * Double(step) / Double(steps) - region.position
+                return Float(exp(-0.5 * pow(distance / GuitarPartSplitter.placeWidth, 2)))
+            }
+        }
+        let panned = regions.indices.filter { regions[$0].side == 0 }
+        let excess = Float(GuitarPartSplitter.chanceAlignment / (1 - GuitarPartSplitter.chanceAlignment))
+        var aligned = [[Float]](repeating: [], count: count), byChance = aligned
         let reader = FrameReader(source: source)
         while try reader.advance() {
             transform(reader)
             let first = reader.index == 0
             for r in 0..<count { frameOnset[r] = 0 }
+            for r in panned {
+                aligned[r].append(0)
+                byChance[r].append(0)
+            }
             identity.withUnsafeBufferPointer { groupOf in
                 for k in band {
                     let bin = GuitarPartSplitter.describe(leftReal[k], leftImag[k], rightReal[k], rightImag[k])
                     let coherent = model.masks(position: bin.position, alignment: bin.alignment,
                                                groupOf: groupOf.baseAddress!, groups: count,
                                                left: maskLeft, right: maskRight)
+                    if positionBand.contains(k) {
+                        let energy = bin.left * bin.left + bin.right * bin.right
+                        let step = GuitarPartSplitter.lookupIndex(bin.position)
+                        for r in panned {
+                            let near = energy * places[r][step]
+                            aligned[r][reader.index] += near * bin.alignment
+                            byChance[r][reader.index] += near * (1 - bin.alignment) * excess
+                        }
+                    }
                     let semitone = semitoneOfBin[k]
                     for r in 0..<count {
                         let magnitude: Float
@@ -762,83 +819,173 @@ private final class SplitEngine {
                 }
                 return sum
             }
-            return GuitarPartSplitter.Features(windows: windows[r], onsets: smoothed)
+            return GuitarPartSplitter.Features(windows: windows[r], presence: Self.presence(aligned[r], byChance[r]),
+                                               onsets: smoothed)
+        }
+    }
+
+    /// Whether a panned guitar plays, for every frame: 0 while no more sound lines up in its place than
+    /// chance has it, looking at about half a second.
+    private static func presence(_ aligned: [Float], _ byChance: [Float]) -> [Float] {
+        let reach = 40, spread = 10.0
+        let kernel = (-reach...reach).map { Float(exp(-0.5 * pow(Double($0) / spread, 2))) }
+        func smooth(_ values: [Float], _ frame: Int) -> Float {
+            var sum: Float = 0
+            for tap in max(-reach, -frame)...min(reach, values.count - 1 - frame) { sum += kernel[tap + reach] * values[frame + tap] }
+            return sum
+        }
+        return aligned.indices.map { frame in
+            let real = smooth(aligned, frame), chance = smooth(byChance, frame)
+            // Chance has good and bad moments, so there has to be clearly more.
+            return min(1, max(0, (real - 1.8 * chance) / (real + 1e-20)) / 0.35)
         }
     }
 
     /// Pass 3: masks each frame for every part and adds the frames back together.
-    func synthesize(source: StereoSampleSource, model: MaskModel, groupOf: [Int], groups: Int,
+    ///
+    /// The mask of a frame is an average over the frames around it, louder ones counting more, so a
+    /// frame can only be finished a little after it was read.
+    func synthesize(source: StereoSampleSource, model: MaskModel, presence: [[Float]], groupOf: [Int], groups: Int,
                     expectedSamples: Int,
                     write: (Int, UnsafePointer<Float>, UnsafePointer<Float>, Int) throws -> Void,
                     progress: ((Double) -> Void)?, isCancelled: (() -> Bool)?) throws {
-        let size = GuitarPartSplitter.frameSize
-        let hop = GuitarPartSplitter.hop
-        let bins = binCount
+        let size = GuitarPartSplitter.frameSize, hop = GuitarPartSplitter.hop, bins = binCount
+        let reach = GuitarPartSplitter.maskReach, held = 2 * reach + 1
+        // Without a guitar in any one place, sound that is in phase belongs to the sides.
+        let rows = max(1, model.anchors.count), isPlaced = !model.anchors.isEmpty
         func allocate(_ count: Int) -> UnsafeMutablePointer<Float> {
             let pointer = UnsafeMutablePointer<Float>.allocate(capacity: count)
             pointer.initialize(repeating: 0, count: count)
             return pointer
         }
-        let partLeftReal = allocate(groups * bins), partLeftImag = allocate(groups * bins)
-        let partRightReal = allocate(groups * bins), partRightImag = allocate(groups * bins)
+        // The last few frames: both spectra, how loud each bin is, and its shares times that.
+        let frames = (0..<4).map { _ in allocate(held * bins) }
+        let levels = allocate(held * bins), shares = allocate(held * rows * bins)
+        let parts = (0..<4).map { _ in allocate(groups * bins) }
+        let rest = (0..<4).map { _ in allocate(bins) }
+        let mask = allocate(bins), loudness = allocate(bins)
         let sumLeft = allocate(groups * size), sumRight = allocate(groups * size)
         let frameLeft = allocate(size), frameRight = allocate(size)
-        let maskLeft = allocate(groups), maskRight = allocate(groups)
         defer {
-            for buffer in [partLeftReal, partLeftImag, partRightReal, partRightImag, sumLeft, sumRight,
-                           frameLeft, frameRight, maskLeft, maskRight] {
+            for buffer in frames + parts + rest + [levels, shares, mask, loudness, sumLeft, sumRight, frameLeft, frameRight] {
                 buffer.deallocate()
             }
         }
         let reader = FrameReader(source: source)
-        try groupOf.withUnsafeBufferPointer { groupBuffer in
-            let groupOfRegion = groupBuffer.baseAddress!
-            while try reader.advance() {
-                transform(reader)
-                for k in 0..<bins {
-                    let bin = GuitarPartSplitter.describe(leftReal[k], leftImag[k], rightReal[k], rightImag[k])
-                    _ = model.masks(position: bin.position, alignment: bin.alignment, groupOf: groupOfRegion,
-                                    groups: groups, left: maskLeft, right: maskRight)
-                    for g in 0..<groups {
-                        let slot = g * bins + k
-                        partLeftReal[slot] = maskLeft[g] * leftReal[k]
-                        partLeftImag[slot] = maskLeft[g] * leftImag[k]
-                        partRightReal[slot] = maskRight[g] * rightReal[k]
-                        partRightImag[slot] = maskRight[g] * rightImag[k]
+
+        /// Keeps the frame that was just read, with what each guitar gets of it.
+        func hold() {
+            let slot = reader.index % held
+            for (kept, now) in zip(frames, [leftReal, leftImag, rightReal, rightImag]) {
+                (kept + slot * bins).update(from: now, count: bins)
+            }
+            let level = levels + slot * bins, share = shares + slot * rows * bins
+            let playing = (0..<rows).map { row -> Float in
+                guard isPlaced, !presence.isEmpty else { return 1 }
+                let known = presence[model.anchors[row]]
+                return reader.index < known.count ? known[reader.index] : 1
+            }
+            for k in 0..<bins {
+                let bin = GuitarPartSplitter.describe(leftReal[k], leftImag[k], rightReal[k], rightImag[k])
+                level[k] = (bin.left * bin.left + bin.right * bin.right).squareRoot()
+                if isPlaced {
+                    for row in 0..<rows {
+                        let own = model.share(ofRow: row, position: bin.position, alignment: bin.alignment)
+                        share[row * bins + k] = level[k] * playing[row] * own
                     }
+                } else {
+                    share[k] = level[k] * bin.alignment * model.realShare[GuitarPartSplitter.lookupIndex(bin.position)]
                 }
-                for g in 0..<groups {
-                    fft.inverse(leftReal: partLeftReal + g * bins, leftImag: partLeftImag + g * bins,
-                                rightReal: partRightReal + g * bins, rightImag: partRightImag + g * bins,
-                                left: frameLeft, right: frameRight)
-                    let outLeft = sumLeft + g * size, outRight = sumRight + g * size
-                    for i in 0..<size {
-                        // The two square-root Hann windows make a Hann window, and Hann windows a
-                        // quarter-frame apart add up to 2.
-                        outLeft[i] += 0.5 * frameLeft[i] * window[i]
-                        outRight[i] += 0.5 * frameRight[i] * window[i]
-                    }
-                }
-                // The first `hop` samples of each sum are complete now.
-                let start = (reader.index - 3) * hop
-                if start >= 0 {
-                    let count = reader.isExhausted ? min(hop, reader.samplesRead - start) : hop
-                    if count > 0 {
-                        for g in 0..<groups {
-                            try write(g, UnsafePointer(sumLeft + g * size), UnsafePointer(sumRight + g * size), count)
-                        }
-                    }
-                }
-                for g in 0..<groups {
-                    let outLeft = sumLeft + g * size, outRight = sumRight + g * size
-                    outLeft.update(from: outLeft + hop, count: size - hop)
-                    outRight.update(from: outRight + hop, count: size - hop)
-                    (outLeft + size - hop).update(repeating: 0, count: hop)
-                    (outRight + size - hop).update(repeating: 0, count: hop)
-                }
-                try report(reader, expectedSamples: expectedSamples, progress: progress, isCancelled: isCancelled)
             }
         }
+
+        /// Takes one frame apart. `last` is the last frame that was read.
+        func finish(_ frame: Int, last: Int) throws {
+            let around = max(0, frame - reach)...min(last, frame + reach)
+            loudness.update(repeating: 0, count: bins)
+            for other in around {
+                let level = levels + (other % held) * bins
+                for k in 0..<bins { loudness[k] += level[k] }
+            }
+            let slot = frame % held
+            let lr = frames[0] + slot * bins, li = frames[1] + slot * bins, rr = frames[2] + slot * bins, ri = frames[3] + slot * bins
+            for part in parts { part.update(repeating: 0, count: groups * bins) }
+            for (left, all) in zip(rest, [lr, li, rr, ri]) { left.update(from: all, count: bins) }
+            let restLR = rest[0], restLI = rest[1], restRR = rest[2], restRI = rest[3]
+
+            for row in 0..<rows {
+                mask.update(repeating: 0, count: bins)
+                for other in around {
+                    let share = shares + ((other % held) * rows + row) * bins
+                    for k in 0..<bins { mask[k] += share[k] }
+                }
+                for k in 0..<bins { mask[k] /= loudness[k] + 1e-20 }
+                // Which part gets the sound of each channel, and how much of each channel is this guitar's.
+                let group = isPlaced ? groupOf[model.anchors[row]] : groupOf[model.coherentLeft]
+                let other = isPlaced ? group : groupOf[model.coherentRight]
+                let toLR = parts[0] + group * bins, toLI = parts[1] + group * bins
+                let toRR = parts[2] + other * bins, toRI = parts[3] + other * bins
+                let gain = isPlaced ? model.gains[row] : nil
+                for k in 0..<bins {
+                    var a = mask[k] * lr[k], b = mask[k] * li[k], c = mask[k] * rr[k], d = mask[k] * ri[k]
+                    if let gain {
+                        // Only what is in this guitar's place in both channels.
+                        let real = gain.left * a + gain.right * c, imag = gain.left * b + gain.right * d
+                        a = gain.left * real
+                        b = gain.left * imag
+                        c = gain.right * real
+                        d = gain.right * imag
+                    }
+                    toLR[k] += a
+                    toLI[k] += b
+                    toRR[k] += c
+                    toRI[k] += d
+                    restLR[k] -= a
+                    restLI[k] -= b
+                    restRR[k] -= c
+                    restRI[k] -= d
+                }
+            }
+            let homeLeft = groupOf[model.homeLeft] * bins, homeRight = groupOf[model.homeRight] * bins
+            for k in 0..<bins {
+                parts[0][homeLeft + k] += rest[0][k]
+                parts[1][homeLeft + k] += rest[1][k]
+                parts[2][homeRight + k] += rest[2][k]
+                parts[3][homeRight + k] += rest[3][k]
+            }
+
+            for g in 0..<groups {
+                fft.inverse(leftReal: parts[0] + g * bins, leftImag: parts[1] + g * bins,
+                            rightReal: parts[2] + g * bins, rightImag: parts[3] + g * bins,
+                            left: frameLeft, right: frameRight)
+                let outLeft = sumLeft + g * size, outRight = sumRight + g * size
+                for i in 0..<size {
+                    // The two square-root Hann windows make a Hann window, and Hann windows a
+                    // quarter-frame apart add up to 2.
+                    outLeft[i] += 0.5 * frameLeft[i] * window[i]
+                    outRight[i] += 0.5 * frameRight[i] * window[i]
+                }
+            }
+            // The first `hop` samples of each sum are complete now.
+            let start = (frame - 3) * hop, count = min(hop, reader.samplesRead - start)
+            if start >= 0, count > 0 {
+                for g in 0..<groups { try write(g, UnsafePointer(sumLeft + g * size), UnsafePointer(sumRight + g * size), count) }
+            }
+            for g in 0..<groups {
+                for sum in [sumLeft + g * size, sumRight + g * size] {
+                    sum.update(from: sum + hop, count: size - hop)
+                    (sum + size - hop).update(repeating: 0, count: hop)
+                }
+            }
+        }
+
+        while try reader.advance() {
+            transform(reader)
+            hold()
+            if reader.index >= reach { try finish(reader.index - reach, last: reader.index) }
+            try report(reader, expectedSamples: expectedSamples, progress: progress, isCancelled: isCancelled)
+        }
+        for frame in max(0, reader.index - reach + 1)..<max(0, reader.index + 1) { try finish(frame, last: reader.index) }
         progress?(1)
     }
 }
