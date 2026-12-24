@@ -1,0 +1,27 @@
+name: Lab
+on:
+  push:
+    branches: ["measure/**"]
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: |
+          gunzip LabData/*.gz || true
+          swift build --build-tests -c release -Xswiftc -enable-testing 2>&1 | grep -E "error|warning|Compiling|Build" | grep -v "^\[" | sort -u | tail -200
+          swift test -c release -Xswiftc -enable-testing --skip-build ${LAB_FILTER:+--filter "$LAB_FILTER"} 2>&1 | grep -v "^Test Case.*passed\|^Test Case.*started" | tail -400
+        env:
+          LAB_DATA: ${{ github.workspace }}/LabData
+          LAB_OUT: ${{ github.workspace }}/lab-out
+          LAB_FILTER: ""
+      - name: Results
+        if: always()
+        run: |
+          cd lab-out 2>/dev/null || exit 0
+          for f in *; do gzip -9 "$f"; done
+          for n in *; do echo "=====BEGIN $n====="; base64 -w 200 "$n"; echo "=====END $n====="; done

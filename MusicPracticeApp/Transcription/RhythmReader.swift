@@ -1,8 +1,10 @@
 import Foundation
 
 /// Turns played times into written rhythm. Every beat is divided the way that fits what was played
-/// there: in halves, quarters or eighths, or in three or six. The pulse is lined up with the guitar
-/// first, and swung eighths and beats that always divide in three are recognized as such.
+/// there: in halves, quarters or eighths, or in three or six. The pulse is evened out and lined up with
+/// the guitar first (`EvenPulse`), and swung eighths and beats that always divide in three are
+/// recognized as such. What the song usually does decides the doubtful cases, and strums that were
+/// heard twice become one (`WrittenRhythm`).
 enum RhythmReader {
     /// Steps in a beat: enough for thirty-second notes and for sextuplets.
     static let ticksPerBeat = 24
@@ -10,7 +12,7 @@ enum RhythmReader {
     enum Division: Int, CaseIterable, Sendable {
         case eighths, sixteenths, thirtySeconds, triplets, sextuplets
 
-        fileprivate var ticks: [Int] {
+        var ticks: [Int] {
             switch self {
             case .eighths: return [0, 12]
             case .sixteenths: return [0, 6, 12, 18]
@@ -22,9 +24,9 @@ enum RhythmReader {
 
         var isTriple: Bool { self == .triplets || self == .sextuplets }
 
-        /// How much better it has to fit than plain eighths, in a song that counts in twos and in one
-        /// that counts in threes.
-        fileprivate func cost(inThrees: Bool) -> Double {
+        /// How much better it has to fit than plain eighths before anything is known about the song, when
+        /// it counts in twos and when it counts in threes.
+        func price(inThrees: Bool) -> Double {
             switch self {
             case .eighths: return inThrees ? 2.2 : 0
             case .sixteenths: return inThrees ? 3.4 : 0.7
@@ -33,6 +35,32 @@ enum RhythmReader {
             case .sextuplets: return inThrees ? 0.6 : 3.4
             }
         }
+
+        /// How many beats of a song may be expected to need it, before looking at any.
+        func expected(inThrees: Bool) -> Double {
+            switch self {
+            case .eighths: return inThrees ? 0.5 : 5
+            case .sixteenths: return inThrees ? 0.3 : 3
+            case .thirtySeconds: return inThrees ? 0.05 : 0.15
+            case .triplets: return inThrees ? 6 : 0.5
+            case .sextuplets: return inThrees ? 2 : 0.15
+            }
+        }
+    }
+
+    /// Notes struck together.
+    struct Strum: Sendable {
+        /// When it counts as played, in seconds.
+        var moment: Double
+        var pitches = PitchSet()
+        /// All of it was struck by the picking hand, and only detection says so. Such strums may turn out
+        /// to be part of another one, or not to be there at all.
+        var isPicked = true
+        /// Its loudest note, 0...1.
+        var loudness = 0.5
+        /// How sure detection was about its best note, 0...1. Nil when that isn't known.
+        var certainty: Double?
+        var noteCount = 1
     }
 
     struct Reading: Sendable {
@@ -42,8 +70,9 @@ enum RhythmReader {
         var swing = 0.0
         /// Every beat divides in three, as in 6/8 and 12/8.
         var isCompound = false
-        /// For every time, its place in ticks from the first beat.
-        var ticks: [Int]
+        /// For every strum, its place in ticks from the first beat. Nil when it is left out. Strums on the
+        /// same place are one.
+        var ticks: [Int?]
     }
 
     /// Where a place in a beat is played when eighths are swung.
@@ -64,18 +93,23 @@ enum RhythmReader {
         case straight
     }
 
-    /// The written place of every time.
-    static func read(_ times: [Double], beats: [Double], feel: Feel = .unknown) -> Reading {
+    /// The written place of every strum.
+    static func read(_ strums: [Strum], beats: [Double], feel: Feel = .unknown) -> Reading {
         let banned: [Division] = feel == .straight ? [.triplets, .sextuplets] : []
-        guard times.count >= 4, beats.count >= 4 else {
-            let grid = BeatGrid(beats: beats, fallbackStart: times.first ?? 0)
-            let ticks = quantize(times, grid, inThrees: feel == .threes, without: [.thirtySeconds, .sextuplets] + banned).ticks
-            return Reading(beats: grid.beats, isCompound: feel == .threes, ticks: ticks)
+        let order = strums.indices.sorted { (strums[$0].moment, $0) < (strums[$1].moment, $1) }
+        let entries = order.map { WrittenRhythm.Entry(strums: [$0], moments: [strums[$0].moment], pitches: strums[$0].pitches) }
+        guard strums.count >= 4, beats.count >= 4 else {
+            let grid = BeatGrid(beats: beats, fallbackStart: entries.first?.moments[0] ?? 0)
+            guard !entries.isEmpty else { return Reading(beats: grid.beats, isCompound: feel == .threes, ticks: []) }
+            let rhythm = WrittenRhythm(entries, on: grid, swing: 0, inThrees: feel == .threes, without: [.thirtySeconds, .sextuplets] + banned)
+            return Reading(beats: grid.beats, isCompound: feel == .threes, ticks: ticks(of: strums.count, in: rhythm))
         }
+
+        let beats = EvenPulse.level(beats)
         var isCompound = feel == .threes, swing = 0.0
-        var best = fit(times, beats, inThrees: isCompound, without: banned)
-        if feel == .unknown || feel == .twos, let lean = lean(of: times, beats: best.beats) {
-            let swung = fit(times, beats, swing: lean)
+        var best = fit(entries, beats, inThrees: isCompound, without: banned)
+        if feel == .unknown || feel == .twos, let lean = lean(of: entries, beats: best.beats) {
+            let swung = fit(entries, beats, swing: lean)
             if swung.cost + 4 < best.cost {
                 best = (swung.beats, swung.cost + 4)
                 swing = lean
@@ -83,7 +117,7 @@ enum RhythmReader {
         }
         if feel == .unknown {
             // Swung eighths are easier to read than threes, unless there really are triplets.
-            let threes = fit(times, beats, inThrees: true)
+            let threes = fit(entries, beats, inThrees: true)
             if threes.cost + (swing > 0 ? 7 : 5) < best.cost {
                 best = threes
                 swing = 0
@@ -91,22 +125,33 @@ enum RhythmReader {
             }
         }
 
-        let grid = BeatGrid(beats: best.beats)
-        var written = quantize(times, grid, swing: swing, inThrees: isCompound, without: banned)
-        // Very short notes that turn up once in a while are untidy playing, not music.
-        let rare = [Division.thirtySeconds, .sextuplets].filter { division in
-            Double(written.divisions.values.filter { $0 == division }.count) < max(3, 0.08 * Double(written.divisions.count))
+        // With what the song does in mind, tidy up what was heard, and look at the song again.
+        var rhythm = WrittenRhythm(entries, on: BeatGrid(beats: best.beats), swing: swing, inThrees: isCompound, without: banned)
+        rhythm.learnPrices()
+        rhythm.tidy(strums)
+        rhythm.learnPrices()
+        rhythm.banRareDivisions()
+        rhythm.tidy(strums)
+        rhythm.learnPrices()
+        let pulse = EvenPulse.level(best.beats, places: rhythm.pulsePlaces, stiffness: 0.03, trust: 0.5, pull: 0.25)
+        return Reading(beats: pulse, swing: swing, isCompound: isCompound, ticks: ticks(of: strums.count, in: rhythm))
+    }
+
+    /// The tick of every strum of the recording.
+    private static func ticks(of count: Int, in rhythm: WrittenRhythm) -> [Int?] {
+        var result = [Int?](repeating: nil, count: count)
+        for (entry, tick) in zip(rhythm.entries, rhythm.writtenTicks) {
+            for strum in entry.strums { result[strum] = tick }
         }
-        if !rare.isEmpty { written = quantize(times, grid, swing: swing, inThrees: isCompound, without: rare + banned) }
-        return Reading(beats: best.beats, swing: swing, isCompound: isCompound, ticks: written.ticks)
+        return result
     }
 
     /// How far off-beat eighths lean towards the next beat, when they do as in a shuffle.
-    private static func lean(of times: [Double], beats: [Double]) -> Double? {
+    private static func lean(of entries: [WrittenRhythm.Entry], beats: [Double]) -> Double? {
         let grid = BeatGrid(beats: beats)
         var places: [Int: [Double]] = [:]
-        for time in times {
-            let position = grid.position(of: time), beat = Int((position + 0.08).rounded(.down))
+        for entry in entries {
+            let position = grid.position(of: entry.moments[0]), beat = Int((position + 0.08).rounded(.down))
             places[beat, default: []].append(position - Double(beat))
         }
         // The one note between two beats.
@@ -121,14 +166,13 @@ enum RhythmReader {
         return lean >= 0.57 && lean <= 0.73 ? lean : nil
     }
 
-    // MARK: - Lining the pulse up
-
     /// Lines the pulse up with the guitar under one idea of the feel, and says how well it fits.
-    private static func fit(_ times: [Double], _ beats: [Double], swing: Double = 0, inThrees: Bool = false,
+    private static func fit(_ entries: [WrittenRhythm.Entry], _ beats: [Double], swing: Double = 0, inThrees: Bool = false,
                             without banned: [Division] = []) -> (beats: [Double], cost: Double) {
-        func written(_ beats: [Double]) -> (ticks: [Int], divisions: [Int: Division], cost: Double) {
-            quantize(times, BeatGrid(beats: beats), swing: swing, inThrees: inThrees, without: [.thirtySeconds] + banned)
+        func written(_ beats: [Double]) -> WrittenRhythm {
+            WrittenRhythm(entries, on: BeatGrid(beats: beats), swing: swing, inThrees: inThrees, without: [.thirtySeconds] + banned)
         }
+        // The guitar as a whole may be a little ahead of the beat or behind it.
         var offset = 0.0, lowest = Double.infinity
         for step in -7...7 {
             let shift = Double(step) * 0.01
@@ -138,157 +182,12 @@ enum RhythmReader {
                 offset = shift
             }
         }
-        var aligned = beats.map { $0 + offset }
-        for _ in 0..<3 { aligned = refine(aligned, times: times, ticks: written(aligned).ticks, swing: swing) }
+        let shifted = beats.map { $0 + offset }
+        var aligned = shifted
+        for _ in 0..<3 {
+            aligned = EvenPulse.level(shifted, places: written(aligned).pulsePlaces, trust: 0.5, pull: 0.5, from: aligned)
+        }
         return (aligned, written(aligned).cost)
-    }
-
-    /// Moves the beats so that the notes sit on their written places, without bending the pulse more
-    /// than that takes: a least-squares fit in which every beat also wants to stay near its old place
-    /// and halfway between its neighbours.
-    static func refine(_ beats: [Double], times: [Double], ticks: [Int], swing: Double) -> [Double] {
-        let count = beats.count, trust = 0.35, stiffness = 6.0
-        guard count >= 3 else { return beats }
-        // The matrix is symmetric and only has five diagonals: 0, 1 and 2 to the right.
-        var d0 = [Double](repeating: trust, count: count), d1 = [Double](repeating: 0, count: count), d2 = d1
-        var right = beats.map { trust * $0 }
-        for (time, tick) in zip(times, ticks) {
-            let i = floorDivide(tick, ticksPerBeat), rest = tick - i * ticksPerBeat
-            var place = Double(rest) / Double(ticksPerBeat)
-            if swing > 0 && rest % 6 == 0 { place = played(place, swing: swing) }
-            guard i >= 0, i < count - 1, abs(time - (beats[i] + place * (beats[i + 1] - beats[i]))) <= 0.07 else { continue }
-            let a = 1 - place, b = place
-            d0[i] += a * a
-            d1[i] += a * b
-            d0[i + 1] += b * b
-            right[i] += a * time
-            right[i + 1] += b * time
-        }
-        for i in 1..<(count - 1) {
-            d0[i - 1] += stiffness
-            d0[i] += 4 * stiffness
-            d0[i + 1] += stiffness
-            d1[i - 1] -= 2 * stiffness
-            d1[i] -= 2 * stiffness
-            d2[i - 1] += stiffness
-        }
-        var pivot = [Double](repeating: 0, count: count), l1 = pivot, l2 = pivot, z = pivot
-        for i in 0..<count {
-            var p = d0[i]
-            if i > 0 { p -= l1[i - 1] * l1[i - 1] * pivot[i - 1] }
-            if i > 1 { p -= l2[i - 2] * l2[i - 2] * pivot[i - 2] }
-            pivot[i] = p
-            if i + 1 < count { l1[i] = (d1[i] - (i > 0 ? l2[i - 1] * l1[i - 1] * pivot[i - 1] : 0)) / p }
-            if i + 2 < count { l2[i] = d2[i] / p }
-            z[i] = right[i]
-            if i > 0 { z[i] -= l1[i - 1] * z[i - 1] }
-            if i > 1 { z[i] -= l2[i - 2] * z[i - 2] }
-        }
-        var result = z
-        for i in stride(from: count - 1, through: 0, by: -1) {
-            result[i] = z[i] / pivot[i]
-            if i + 1 < count { result[i] -= l1[i] * result[i + 1] }
-            if i + 2 < count { result[i] -= l2[i] * result[i + 2] }
-        }
-        return result
-    }
-
-    // MARK: - Writing it down
-
-    /// Chooses how every beat is divided, and the tick every time falls on. Neighbouring beats rather
-    /// divide alike.
-    static func quantize(_ times: [Double], _ grid: BeatGrid, swing: Double = 0, inThrees: Bool = false,
-                         without banned: [Division] = []) -> (ticks: [Int], divisions: [Int: Division], cost: Double) {
-        guard !times.isEmpty else { return ([], [:], 0) }
-        let positions = times.map { grid.position(of: $0) }
-        let firstBeat = Int(positions.min()!.rounded(.down)) - 1, lastBeat = Int(positions.max()!.rounded(.up)) + 1
-        var inBeat = [[Int]](repeating: [], count: lastBeat - firstBeat + 1)
-        for (index, position) in positions.enumerated() { inBeat[Int(position.rounded(.down)) - firstBeat].append(index) }
-
-        let divisions = Division.allCases
-        let ticks = divisions.map { $0.ticks + [ticksPerBeat] }
-        let places = divisions.indices.map { d in
-            ticks[d].map { tick -> Double in
-                let place = Double(tick) / Double(ticksPerBeat)
-                return divisions[d].isTriple ? place : played(place, swing: swing)
-            }
-        }
-        var score: [Double] = [], back: [[Int]] = [], chosen: [[[Int]]] = []
-        for (number, inside) in inBeat.enumerated() {
-            let beat = Double(firstBeat + number)
-            let length = grid.time(at: beat + 1) - grid.time(at: beat)
-            var costs = [Double](repeating: 0, count: divisions.count), options: [[Int]] = []
-            for (d, division) in divisions.enumerated() {
-                var cost = 0.0, written: [Int] = []
-                for index in inside {
-                    let place = positions[index] - beat
-                    var nearest = 0
-                    for k in places[d].indices where abs(places[d][k] - place) < abs(places[d][nearest] - place) { nearest = k }
-                    let miss = abs(places[d][nearest] - place) * length / 0.021
-                    cost += min(miss * miss, 16)
-                    // Two different strums on one place.
-                    if written.last == ticks[d][nearest] { cost += 5 }
-                    written.append(ticks[d][nearest])
-                }
-                if let first = inside.first, let last = inside.last {
-                    if division == .thirtySeconds || division == .sextuplets {
-                        // Such short notes are only written where two strums really come that close.
-                        var closest = Double.infinity
-                        for k in max(0, first - 1)..<min(positions.count - 1, last + 1) {
-                            closest = min(closest, positions[k + 1] - positions[k])
-                        }
-                        if (closest.isFinite ? closest : 1) > (division == .thirtySeconds ? 0.185 : 0.235) { cost += 7 }
-                    }
-                    let isNeeded = written.contains { division.isTriple ? $0 % 24 != 0 : $0 % 12 != 0 }
-                    if isNeeded || inThrees {
-                        cost += banned.contains(division) ? 60
-                            : swing > 0 && (division == .sixteenths || division == .thirtySeconds) ? 9
-                            : division.cost(inThrees: inThrees)
-                    } else if division.isTriple {
-                        cost += 0.05
-                    }
-                }
-                costs[d] = cost
-                options.append(written)
-            }
-            chosen.append(options)
-            if score.isEmpty {
-                score = costs
-                continue
-            }
-            var next = costs, links = [Int](repeating: 0, count: divisions.count)
-            for d in divisions.indices {
-                var best = Double.infinity
-                for e in divisions.indices {
-                    let change = (d == e ? 0 : 0.12) + (divisions[d].isTriple != divisions[e].isTriple ? 1.3 : 0)
-                    if score[e] + change < best {
-                        best = score[e] + change
-                        links[d] = e
-                    }
-                }
-                next[d] += best
-            }
-            score = next
-            back.append(links)
-        }
-
-        var state = 0
-        for d in score.indices where score[d] < score[state] { state = d }
-        let cost = score[state]
-        var path = [state]
-        for links in back.reversed() {
-            state = links[state]
-            path.append(state)
-        }
-        path.reverse()
-        var result = [Int](repeating: 0, count: times.count), used: [Int: Division] = [:]
-        for (number, inside) in inBeat.enumerated() where !inside.isEmpty {
-            for (index, tick) in zip(inside, chosen[number][path[number]]) {
-                result[index] = (firstBeat + number) * ticksPerBeat + tick
-            }
-            used[firstBeat + number] = divisions[path[number]]
-        }
-        return (result, used, cost)
     }
 
     static func floorDivide(_ a: Int, _ b: Int) -> Int {

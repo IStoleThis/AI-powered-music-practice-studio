@@ -5,7 +5,11 @@ import Foundation
 /// Before the first and after the last beat it continues at the median beat length.
 struct BeatGrid: Sendable {
     let beats: [Double]
+    /// Seconds between beats, usually.
     let period: Double
+    /// The same before the first beat and after the last one, where the tempo of the beats next to them
+    /// goes on.
+    private let leadIn: Double, tail: Double
 
     /// `beats` must be increasing; with fewer than two beats a 120 BPM grid from
     /// `fallbackStart` is used instead.
@@ -13,16 +17,21 @@ struct BeatGrid: Sendable {
         if beats.count >= 2 {
             self.beats = beats
             period = BeatGrid.medianInterval(beats)
+            let last = beats.count - 1, some = min(4, last)
+            leadIn = max(0.05, (beats[some] - beats[0]) / Double(some))
+            tail = max(0.05, (beats[last] - beats[last - some]) / Double(some))
         } else {
             self.beats = [fallbackStart, fallbackStart + 0.5]
             period = 0.5
+            leadIn = 0.5
+            tail = 0.5
         }
     }
 
     func position(of time: Double) -> Double {
         guard let first = beats.first, let last = beats.last else { return 0 }
-        if time <= first { return (time - first) / period }
-        if time >= last { return Double(beats.count - 1) + (time - last) / period }
+        if time <= first { return (time - first) / leadIn }
+        if time >= last { return Double(beats.count - 1) + (time - last) / tail }
         var low = 0, high = beats.count - 1          // beats[low] <= time < beats[high]
         while high - low > 1 {
             let middle = (low + high) / 2
@@ -33,9 +42,9 @@ struct BeatGrid: Sendable {
 
     func time(at position: Double) -> Double {
         guard let first = beats.first, let last = beats.last else { return 0 }
-        if position <= 0 { return first + position * period }
+        if position <= 0 { return first + position * leadIn }
         let lastIndex = Double(beats.count - 1)
-        if position >= lastIndex { return last + (position - lastIndex) * period }
+        if position >= lastIndex { return last + (position - lastIndex) * tail }
         let index = Int(position)
         let fraction = position - Double(index)
         return beats[index] + fraction * (beats[index + 1] - beats[index])

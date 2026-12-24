@@ -127,7 +127,8 @@ enum TranscriptionPipeline {
         func short(_ value: Double, _ steps: Double) -> Double { (value * steps).rounded() / steps }
         let technique = note.technique
         return DetectedNote(midi: note.midi, start: short(note.start, 10_000), end: short(note.end, 10_000),
-                            amplitude: short(note.amplitude, 1000), technique: technique.isEmpty ? nil : technique)
+                            amplitude: short(note.amplitude, 1000), certainty: short(note.certainty, 100),
+                            technique: technique.isEmpty ? nil : technique)
     }
 
     /// The beat without the beat model: from where sounds start, with four beats to every bar.

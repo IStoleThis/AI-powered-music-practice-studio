@@ -230,6 +230,14 @@ final class BeatTests: XCTestCase {
         XCTAssertEqual(grid.time(at: 2.5), 2.625, accuracy: 1e-9)
         XCTAssertEqual(grid.time(at: grid.position(of: 2.9)), 2.9, accuracy: 1e-9)
     }
+
+    func testTheGridGoesOnAtTheTempoItHasThere() {
+        // The first half of the song is slower than the second.
+        let grid = BeatGrid(beats: (0..<10).map { Double($0) } + (1...10).map { 9 + Double($0) * 0.5 })
+        XCTAssertEqual(grid.time(at: -1), -1, accuracy: 1e-9)
+        XCTAssertEqual(grid.time(at: 20), 14.5, accuracy: 1e-9)
+        XCTAssertEqual(grid.position(of: 15), 21, accuracy: 1e-9)
+    }
 }
 
 final class FingeringTests: XCTestCase {

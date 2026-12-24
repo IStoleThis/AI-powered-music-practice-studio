@@ -108,10 +108,11 @@ enum ScoreBuilder {
 
         // 1. The written place of everything that is played.
         let feel: RhythmReader.Feel = isOdd ? .straight : meter.map { $0.unit == 4 ? .twos : .threes } ?? .unknown
-        let rhythm = RhythmReader.read(strums.map(moment), beats: transcription.effectiveBeats, feel: feel)
+        let rhythm = RhythmReader.read(strums.map(heard), beats: transcription.effectiveBeats, feel: feel)
         let grid = BeatGrid(beats: rhythm.beats)
         var events: [Event] = []
-        for (strum, tick) in zip(strums, rhythm.ticks).sorted(by: { $0.1 < $1.1 }) {
+        let written = zip(strums, rhythm.ticks).compactMap { strum, tick in tick.map { (strum, $0) } }
+        for (strum, tick) in written.sorted(by: { $0.1 < $1.1 }) {
             if events.last?.tick == tick { events[events.count - 1].add(strum) } else { events.append(Event(tick: tick, notes: strum)) }
         }
         for index in events.indices { events[index].notes.sort { ($0.start, $0.midi) < ($1.start, $1.midi) } }
@@ -206,6 +207,7 @@ enum ScoreBuilder {
         let start: Double
         var end: Double
         var amplitude: Double
+        let certainty: Double?
         let technique: [String]
         /// Where it is played, when the notes say or a chord shape does.
         var position: GuitarFingering.Position?
@@ -216,6 +218,7 @@ enum ScoreBuilder {
             start = note.start
             end = note.end
             amplitude = note.amplitude
+            certainty = note.certainty
             technique = note.technique ?? []
             if let string = note.string, let fret = note.fret, (0..<6).contains(string), fret >= 0 {
                 position = GuitarFingering.Position(string: string, fret: fret)
@@ -272,10 +275,16 @@ enum ScoreBuilder {
         }.map(\.element)
     }
 
-    /// When a strum counts as played: the ear follows its middle.
-    private static func moment(_ strum: [Sound]) -> Double {
+    /// What the rhythm goes by.
+    private static func heard(_ strum: [Sound]) -> RhythmReader.Strum {
+        // The ear follows the middle of a strum.
         let first = strum[0].start, last = strum[strum.count - 1].start
-        return first + (strum.count < 3 ? 0.5 : 0.3) * (last - first)
+        let certainties = strum.compactMap(\.certainty)
+        return RhythmReader.Strum(
+            moment: first + (strum.count < 3 ? 0.5 : 0.3) * (last - first), pitches: PitchSet(strum.map(\.midi)),
+            // What is known to be played somewhere on the neck was really played.
+            isPicked: strum.allSatisfy { $0.isPicked && $0.position == nil }, loudness: strum.map(\.amplitude).max()!,
+            certainty: certainties.count == strum.count ? certainties.max() : nil, noteCount: strum.count)
     }
 
     /// Everything that falls on one place of the grid.
