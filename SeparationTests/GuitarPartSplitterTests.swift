@@ -79,6 +79,22 @@ final class GuitarPartSplitterTests: XCTestCase {
         try assertParts(result, match: [rhythm, lead], atLeast: [7, 5])
     }
 
+    func testTheMiddleIsQuietWhileItsGuitarRests() throws {
+        // The lead only comes in at bar 3. A fifth of what two takes play lines up in both channels by
+        // chance; it must not play on in the middle like an echo until then.
+        let rhythm = mix(pan(Self.rhythmA, -1), pan(Self.rhythmB, 1)), lead = pan(Self.lead, 0)
+        let track = mix(rhythm, lead), result = try split(track)
+        XCTAssertEqual(result.analysis.parts.map(\.title), ["Wide guitar", "Middle guitar"])
+        let start = try XCTUnwrap(Self.lead.firstIndex { abs($0) > 1e-4 })
+        let before = Int(0.3 * Self.rate)..<(start - Int(0.8 * Self.rate))
+        XCTAssertGreaterThan(before.count, Int(Self.rate))
+        func cut(_ sound: Stereo) -> Stereo { (Array(sound.left[before]), Array(sound.right[before])) }
+        let echo = 20 * log10(max(1e-9, Self.rms(cut(result.parts[1]).left)) / Self.rms(cut(track).left))
+        print("the middle while its guitar rests: \(String(format: "%.1f", echo)) dB")
+        XCTAssertLessThan(echo, -35)
+        XCTAssertGreaterThan(sdr(reference: cut(track), estimate: cut(result.parts[0])), 30, "the wide guitar is left alone")
+    }
+
     func testThreeGuitars() throws {
         let rhythm = pan(Self.rhythmA, -1), lead = pan(Self.lead, -0.3), acoustic = pan(Self.acoustic, 1)
         let result = try split(mix(rhythm, mix(lead, acoustic)))
