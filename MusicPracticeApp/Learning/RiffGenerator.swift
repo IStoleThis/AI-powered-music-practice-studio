@@ -303,7 +303,7 @@ enum RiffGenerator {
     }
 
     /// Single-note riff: a motif, its variation, the motif again and an ending on a root.
-    private static func melody(style: style, pool: [Position], roots: [Int], cells: [(Cell, Double)], bars: Int,
+    private static func melody(style: RiffStyle, pool: [Position], roots: [Int], cells: [(Cell, Double)], bars: Int,
                                beatsPerBar: Int = 4, ending: Double, random: inout SeededRandom) -> String {
         let barLength = Double(beatsPerBar)
         var index = roots[0]
