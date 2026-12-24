@@ -144,8 +144,6 @@ final class StemPlaybackEngine {
             do { try engine.start() } catch { return }
             hardwareBuffer = AVAudioSession.sharedInstance().ioBufferDuration
         }
-        // What the stretchers still hold from before would sound first, and make them later than they should be.
-        if !isPlaying, !Self.isPlain(rate) { stretchers.forEach { $0.reset() } }
         // The delay is a little longer than it has to be, so whoever comes a bit late is still in time.
         let soon = ProcessInfo.processInfo.systemUptime + startDelay
         let moment = wanted.map { min(max($0, soon - 0.02), soon + 0.5) } ?? soon
@@ -221,16 +219,19 @@ final class StemPlaybackEngine {
     /// The way out for the speed that is set now. A new speed goes through the stretcher that isn't heard.
     private func outletForRate() -> Int {
         if Self.isPlain(rate) { return 0 }
-        for candidate in [outlet, outletBefore] where candidate > 0 {
+        // The same speed goes on through the same one.
+        for candidate in [outlet, outletBefore] where candidate > 0 && isPlaying {
             let stretcher = stretchers[candidate - 1]
             if stretcher.rate == rate, !stretcher.bypass { return candidate }
         }
-        let free = outletBefore == 1 ? 2 : 1, stretcher = stretchers[free - 1]
+        let free = outletBefore == 1 && isPlaying ? 2 : 1, stretcher = stretchers[free - 1]
         stretcher.rate = rate
         // Slowed down, sound is stretched from short pieces. Few of them smear every note into an echo of
         // itself; many keep it crisp. Faster than the song, few are enough and easier on the battery.
         stretcher.overlap = rate < 1 ? 32 : 8
         stretcher.bypass = false
+        // Whatever is still in there would be heard, and make what follows late.
+        stretcher.reset()
         return free
     }
 
