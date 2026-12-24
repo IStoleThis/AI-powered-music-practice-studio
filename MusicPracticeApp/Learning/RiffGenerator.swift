@@ -305,39 +305,54 @@ enum RiffGenerator {
     /// Single-note riff: a motif, its variation, the motif again and an ending on a root.
     private static func melody(pool: [Position], roots: [Int], cells: [(Cell, Double)], bars: Int,
                                beatsPerBar: Int = 4, ending: Double, random: inout SeededRandom) -> String {
-        let bar = Double(beatsPerBar)
+        let barLength = Double(beatsPerBar)
         var index = roots[0]
-        func walk(_ steps: [Double]) -> [String] {
+
+        func walk(_ steps: [Double], contour: [Int]) -> [String] {
             var tokens: [String] = []
+            var noteNumber = 0
             var repeated = 0
             for step in steps {
                 if step < 0 {
                     tokens.append("-" + suffix(-step))
                     continue
                 }
-                var delta = random.weighted([(-2, 1), (-1, 3), (0, 1.5), (1, 3), (2, 1)])
-                if delta == 0 && repeated >= 2 { delta = index == 0 ? 1 : -1 }
+                let contourStep = contour.isEmpty ? 0 : contour[noteNumber % contour.count]
+                let randomStep = random.weighted([(-3, 0.7), (-2, 1.4), (-1, 2.5), (0, 1.0), (1, 2.5), (2, 1.4), (3, 0.7)])
+                var delta = random.chance(0.62) ? contourStep : randomStep
+                if delta == 0 && repeated >= 2 { delta = random.pick([-2, -1, 1, 2]) }
                 index = min(max(index + delta, 0), pool.count - 1)
                 repeated = delta == 0 ? repeated + 1 : 0
                 tokens.append(pool[index].token + suffix(step))
+                noteNumber += 1
             }
             return tokens
         }
-        let motifRhythm = rhythm(beats: bar, cells: cells, random: &random)
+
+        // Give each phrase its own rhythm and melodic contour. Earlier versions copied
+        // the first bar almost verbatim and changed only its final note, making generations
+        // feel like the same riff with a cosmetic ending change.
+        let motifRhythm = rhythm(beats: barLength, cells: cells, random: &random)
+        let motifContour = (0..<8).map { _ in random.pick([-2, -1, 1, 2]) }
         index = roots[0]
-        let motif = walk(motifRhythm)
-        var answer = motif
-        if answer.count >= 2 {
-            // Same rhythm, a different last note.
-            let lastNote = answer.indices.last { !answer[$0].hasPrefix("-") }!
-            index = min(max(index + random.pick([-2, -1, 1, 2]), 0), pool.count - 1)
-            answer[lastNote] = pool[index].token + suffix(abs(motifRhythm[lastNote]))
-        }
+        let motif = walk(motifRhythm, contour: motifContour)
+
+        let answerRhythm = rhythm(beats: barLength, cells: cells, random: &random)
+        let answerContour = (0..<8).map { _ in random.pick([-3, -2, -1, 1, 2, 3]) }
+        index = min(max(roots[0] + random.pick([-3, -1, 1, 3]), 0), pool.count - 1)
+        let answer = walk(answerRhythm, contour: answerContour)
+
+        let variationRhythm = rhythm(beats: barLength, cells: cells, random: &random)
+        let variationContour = (0..<8).map { _ in random.pick([-3, -2, 1, 2, 3]) }
+        index = min(max(index + random.pick([-2, 2, 3]), 0), pool.count - 1)
+        let variation = walk(variationRhythm, contour: variationContour)
+
         index = roots[0]
-        let leadIn = walk(rhythm(beats: bar - ending, cells: cells, random: &random))
+        let leadIn = walk(rhythm(beats: barLength - ending, cells: cells, random: &random),
+                          contour: (0..<8).map { _ in random.pick([-2, -1, 1, 2]) })
         let nearestRoot = roots.min { abs($0 - index) < abs($1 - index) }!
         let close = leadIn + [pool[nearestRoot].token + suffix(ending)]
-        let body: [[String]] = bars <= 2 ? [motif] : [motif, answer, motif]
+        let body: [[String]] = bars <= 2 ? [motif, answer] : [motif, answer, variation]
         return (body + [close]).map { $0.joined(separator: " ") }.joined(separator: " | ")
     }
 
