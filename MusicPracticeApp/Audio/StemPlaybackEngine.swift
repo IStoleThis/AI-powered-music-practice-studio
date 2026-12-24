@@ -34,8 +34,8 @@ final class StemPlaybackEngine {
     /// change the speed and keep the pitch. There are two so that a new speed can begin in one while the old
     /// one still sounds in the other.
     private let stretchers = [AVAudioUnitTimePitch(), AVAudioUnitTimePitch()]
-    /// The way out for `line`, and the one that is heard until `line` begins.
-    private var outlet = 0, soundingOutlet = 0
+    /// The way out for `line`, and the one that was heard before it.
+    private var outlet = 0, outletBefore = 0
     /// What is heard from its moment on.
     private var line = Line(place: 0, moment: 0, speed: 1)
     /// What is heard until then, when the song goes on from there (at another speed).
@@ -80,7 +80,7 @@ final class StemPlaybackEngine {
             guard buffers.count == 2, let left = buffers[0].mData?.assumingMemoryBound(to: Float.self),
                   let right = buffers[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
             let stamp = timestamp.pointee
-            let moment = stamp.mFlags.contains(.hostTimeValid) ? HostClock.seconds(stamp.mHostTime) : .nan
+            let moment = stamp.mFlags.contains(.hostTimeValid) ? HostClock.seconds(stamp.mHostTime) : HostClock.now
             isSilence.pointee = ObjCBool(!track_mixer_render(mixer, outlet, left, right, Int32(frameCount), moment))
             return noErr
         }
@@ -112,6 +112,9 @@ final class StemPlaybackEngine {
         return max(0.08, 2 * hardwareBuffer + 0.03) + way
     }
 
+    /// The way out of what is heard now.
+    private var soundingOutlet: Int { ProcessInfo.processInfo.systemUptime >= line.moment ? outlet : outletBefore }
+
     // MARK: - Loading and playing
 
     /// Loads the supplied stem files. Missing stems are allowed; only supplied stems appear.
@@ -136,11 +139,11 @@ final class StemPlaybackEngine {
         restAlarm.cancel()
         if !engine.isRunning {
             feeder.reset()
-            stretchers.forEach { $0.reset() }
             do { try engine.start() } catch { return }
             hardwareBuffer = AVAudioSession.sharedInstance().ioBufferDuration
         }
-        noteWhatSounds()
+        // What the stretchers still hold from before would sound first, and make them later than they should be.
+        if !isPlaying, !Self.isPlain(rate) { stretchers.forEach { $0.reset() } }
         begin(Line(place: currentTime, moment: ProcessInfo.processInfo.systemUptime + startDelay, speed: Double(rate)),
               after: nil)
         isPlaying = true
@@ -186,21 +189,14 @@ final class StemPlaybackEngine {
         guard bounded != rate else { return }
         rate = bounded
         guard isPlaying else { return }
-        noteWhatSounds()
-        let before = lineBefore ?? line
-        let moment = max(ProcessInfo.processInfo.systemUptime + startDelay, before.moment)
-        begin(Line(place: before.place(at: moment), moment: moment, speed: Double(rate)), after: before)
-    }
-
-    /// Keeps track of what is heard now: once its moment has come, that is `line`.
-    private func noteWhatSounds() {
-        guard ProcessInfo.processInfo.systemUptime >= line.moment else { return }
-        soundingOutlet = outlet
-        lineBefore = nil
+        let now = ProcessInfo.processInfo.systemUptime, heard = now >= line.moment ? line : lineBefore ?? line
+        let moment = max(now + startDelay, heard.moment)
+        begin(Line(place: heard.place(at: moment), moment: moment, speed: Double(rate)), after: heard)
     }
 
     /// Lets the song go on along `new` from its moment on. Whatever is heard now ends there.
     private func begin(_ new: Line, after before: Line?) {
+        outletBefore = soundingOutlet
         outlet = outletForRate()
         line = new
         lineBefore = before
@@ -216,21 +212,19 @@ final class StemPlaybackEngine {
 
     // MARK: - Changing the speed
 
-    /// The way out for the speed that is set now. A new speed starts in the unit that isn't heard, emptied of
-    /// what was in it.
+    /// The way out for the speed that is set now. A new speed goes through the stretcher that isn't heard.
     private func outletForRate() -> Int {
         if Self.isPlain(rate) { return 0 }
-        for candidate in [outlet, soundingOutlet] where candidate > 0 {
+        for candidate in [outlet, outletBefore] where candidate > 0 {
             let stretcher = stretchers[candidate - 1]
             if stretcher.rate == rate, !stretcher.bypass { return candidate }
         }
-        let free = soundingOutlet == 1 ? 2 : 1, stretcher = stretchers[free - 1]
-        stretcher.bypass = false
+        let free = outletBefore == 1 ? 2 : 1, stretcher = stretchers[free - 1]
         stretcher.rate = rate
         // Slowed down, sound is stretched from short pieces. Few of them smear every note into an echo of
         // itself; many keep it crisp. Faster than the song, few are enough and easier on the battery.
         stretcher.overlap = rate < 1 ? 32 : 8
-        stretcher.reset()
+        stretcher.bypass = false
         return free
     }
 

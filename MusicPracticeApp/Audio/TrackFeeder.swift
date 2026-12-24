@@ -13,17 +13,23 @@ final class TrackFeeder: @unchecked Sendable {
     /// Frames read at a time.
     fileprivate static let piece = 4096
     /// Frames a run needs before it can start: a fifth of a second.
-    private static let headStart: Int64 = 8192
+    private static let headStart = 8192
     /// The mixer holds 0.75 seconds. Looking after it this often leaves plenty of time to spare.
     private static let interval = 0.2
+
+    /// A run that is being read for.
+    private struct Feed {
+        let run: Int32
+        /// Where in the song it starts, in frames.
+        let first: Int64
+    }
 
     private let queue = DispatchQueue(label: "TrackFeeder", qos: .userInitiated)
     // Only touched on the queue:
     private var files: [TrackFile] = []
-    private var run: Int32 = -1
-    /// Where in the song the run starts, in frames.
-    private var first: Int64 = 0
-    /// Goes up with every run, so that reading for an older one stops.
+    /// What is heard, and what comes next until it takes over.
+    private var feeds: [Feed] = []
+    /// Goes up with every run, so that reading starts over.
     private var turn = 0
     private var timer: DispatchSourceTimer?
     private let left = UnsafeMutablePointer<Float>.allocate(capacity: TrackFeeder.piece)
@@ -46,7 +52,7 @@ final class TrackFeeder: @unchecked Sendable {
     /// Opens the files that play together, in place of the ones before. Returns the length of the longest.
     func load(_ urls: [URL]) throws -> TimeInterval {
         try queue.sync {
-            finishRun()
+            finish()
             files = []
             track_mixer_set_tracks(mixer, 0)
             let opened = try urls.map(TrackFile.init)
@@ -59,28 +65,29 @@ final class TrackFeeder: @unchecked Sendable {
         }
     }
 
-    /// Lets song position `time` leave through an outlet at `moment` on the host clock. What plays there goes
-    /// on until then.
+    /// Lets song position `time` leave through an outlet at `moment` on the host clock. What plays goes on
+    /// until then.
     func play(from time: TimeInterval, at moment: TimeInterval, speed: Double, outlet: Int) {
         queue.sync {
-            var next = track_mixer_new_run(mixer), patience = 20
-            while next < 0, patience > 0 {
+            var run = track_mixer_new_run(mixer), patience = 20
+            while run < 0, patience > 0 {
                 // After many jumps in a row. The audio thread lets go of the old ones within a moment...
                 Thread.sleep(forTimeInterval: 0.003)
-                next = track_mixer_new_run(mixer)
+                run = track_mixer_new_run(mixer)
                 patience -= 1
             }
-            if next < 0 {
+            if run < 0 {
                 // ...unless it stands still.
                 track_mixer_reset(mixer)
-                next = track_mixer_new_run(mixer)
+                run = track_mixer_new_run(mixer)
             }
-            guard next >= 0 else { return }
-            run = next
-            first = Int64((max(0, time) * Self.format.sampleRate).rounded())
-            turn += 1
-            for _ in 0..<(Self.headStart / Int64(Self.piece)) { readPiece() }
+            guard run >= 0 else { return }
+            let feed = Feed(run: run, first: Int64((max(0, time) * Self.format.sampleRate).rounded()))
+            feeds.removeAll { $0.run == run }
+            feeds.append(feed)
+            for _ in 0..<(Self.headStart / Self.piece) { readPiece(for: feed) }
             track_mixer_start(mixer, Int32(outlet), run, moment, speed)
+            turn += 1
             readOn(turn)
             if timer == nil {
                 let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -103,13 +110,13 @@ final class TrackFeeder: @unchecked Sendable {
     /// Fades out everywhere, now.
     func stop() {
         track_mixer_stop(mixer)
-        queue.async { [weak self] in self?.finishRun() }
+        queue.async { [weak self] in self?.finish() }
     }
 
     /// Forgets everything, for when the audio engine starts again after standing still.
     func reset() {
         queue.sync {
-            finishRun()
+            finish()
             track_mixer_reset(mixer)
         }
     }
@@ -118,29 +125,35 @@ final class TrackFeeder: @unchecked Sendable {
 
     // MARK: - On the queue
 
-    private func finishRun() {
-        run = -1
+    private func finish() {
+        feeds = []
         turn += 1
         timer?.cancel()
         timer = nil
     }
 
-    /// Reads until the run is full, piece by piece, so that a jump never has to wait for more than one.
+    /// Reads until there is no room left, piece by piece, so that a jump never has to wait for more than one.
+    /// What comes next goes first: what is heard still has some in store.
     private func readOn(_ turn: Int) {
-        guard turn == self.turn, readPiece() else { return }
-        queue.async { [weak self] in self?.readOn(turn) }
+        guard turn == self.turn else { return }
+        feeds.removeAll { !track_mixer_is_in_use(mixer, $0.run) }
+        for feed in feeds.reversed() {
+            guard readPiece(for: feed) else { continue }
+            queue.async { [weak self] in self?.readOn(turn) }
+            return
+        }
     }
 
-    /// Reads a piece of every track. False when there is no room for it, or nothing plays.
+    /// Reads a piece of every track. False when there is no room for it.
     @discardableResult
-    private func readPiece() -> Bool {
+    private func readPiece(for feed: Feed) -> Bool {
         var from: Int64 = 0
-        guard run >= 0, track_mixer_room(mixer, run, &from) >= Int32(Self.piece) else { return false }
+        guard track_mixer_room(mixer, feed.run, &from) >= Int32(Self.piece) else { return false }
         for (index, file) in files.enumerated() {
-            file.read(from: first + from, count: Self.piece, left: left, right: right)
-            track_mixer_write(mixer, run, Int32(index), from, left, right, Int32(Self.piece))
+            file.read(from: feed.first + from, count: Self.piece, left: left, right: right)
+            track_mixer_write(mixer, feed.run, Int32(index), from, left, right, Int32(Self.piece))
         }
-        track_mixer_commit(mixer, run, from + Int64(Self.piece))
+        track_mixer_commit(mixer, feed.run, from + Int64(Self.piece))
         return true
     }
 }
@@ -155,6 +168,8 @@ private final class TrackFile {
     /// For files with another sample rate: turns `buffer` into `converted`.
     private let converter: AVAudioConverter?
     private let converted: AVAudioPCMBuffer?
+    /// After a jump the converter needs a run-up, or it would click. This is where that goes.
+    private let runUp: AVAudioPCMBuffer?
     /// The frame that reading goes on with, when it goes on.
     private var next: Int64 = -1
 
@@ -170,14 +185,17 @@ private final class TrackFile {
         if format.sampleRate == rate {
             converter = nil
             converted = nil
+            runUp = nil
         } else {
             // The converter fills the whole buffer, so that has to be as long as what is read at a time.
             guard let same = format.channelLayout.map({ AVAudioFormat(standardFormatWithSampleRate: rate, channelLayout: $0) })
                     ?? AVAudioFormat(standardFormatWithSampleRate: rate, channels: format.channelCount),
                   let converter = AVAudioConverter(from: format, to: same),
-                  let converted = AVAudioPCMBuffer(pcmFormat: same, frameCapacity: piece) else { throw failure }
+                  let converted = AVAudioPCMBuffer(pcmFormat: same, frameCapacity: piece),
+                  let runUp = AVAudioPCMBuffer(pcmFormat: same, frameCapacity: 512) else { throw failure }
             self.converter = converter
             self.converted = converted
+            self.runUp = runUp
         }
     }
 
@@ -203,13 +221,20 @@ private final class TrackFile {
     private func readConverted(from frame: Int64, with converter: AVAudioConverter, into converted: AVAudioPCMBuffer) {
         if frame != next {
             converter.reset()
-            let place = Double(frame) * file.processingFormat.sampleRate / converter.outputFormat.sampleRate
+            let start = Int64(runUp?.frameCapacity ?? 0), hasRunUp = frame >= start
+            let place = Double(hasRunUp ? frame - start : frame) * file.processingFormat.sampleRate / converter.outputFormat.sampleRate
             file.framePosition = min(max(0, AVAudioFramePosition(place.rounded())), file.length)
+            if hasRunUp, let runUp { convert(with: converter, into: runUp) }
         }
         next = frame + Int64(converted.frameCapacity)
-        converted.frameLength = 0
+        convert(with: converter, into: converted)
+    }
+
+    /// Fills the whole buffer, or less at the end of the file.
+    private func convert(with converter: AVAudioConverter, into output: AVAudioPCMBuffer) {
+        output.frameLength = 0
         var failure: NSError?
-        let status = converter.convert(to: converted, error: &failure) { [file, buffer] wanted, status in
+        let status = converter.convert(to: output, error: &failure) { [file, buffer] wanted, status in
             guard file.framePosition < file.length,
                   (try? file.read(into: buffer, frameCount: min(wanted, buffer.frameCapacity))) != nil,
                   buffer.frameLength > 0 else {
@@ -219,7 +244,7 @@ private final class TrackFile {
             status.pointee = .haveData
             return buffer
         }
-        if status == .error { converted.frameLength = 0 }
+        if status == .error { output.frameLength = 0 }
     }
 
     /// Mono goes to both sides; of more than two channels the first two are heard.

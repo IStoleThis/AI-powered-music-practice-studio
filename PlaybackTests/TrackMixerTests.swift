@@ -204,12 +204,71 @@ final class TrackMixerTests: XCTestCase {
         XCTAssertLessThan(worst, 1e-5)
     }
 
-    func testStartsAtOnceWithoutAClock() {
+    func testWaitsForTheClock() {
         let song = Song(tracks: 1)
-        _ = song.play(from: 0, at: 99)
-        var left = [Float](repeating: 0, count: 512), right = left
+        _ = song.play(from: 0, at: 1.01)
+        var left = [Float](repeating: 9, count: 512), right = left
+        for moment in [Double.nan, 0] {
+            XCTAssertFalse(track_mixer_render(song.mixer, 0, &left, &right, 512, moment))
+            XCTAssertTrue(left.allSatisfy { $0 == 0 })
+        }
+        XCTAssertEqual(song.render(1000, at: 1).left.firstIndex { $0 != 0 }, 441)
+        // Once it plays, a block without the time just goes on.
         XCTAssertTrue(track_mixer_render(song.mixer, 0, &left, &right, 512, .nan))
-        XCTAssertEqual(left[200], Song.sample(200), accuracy: 1e-6)
+        XCTAssertEqual(left[100], Song.sample(659), accuracy: 1e-6)
+    }
+
+    /// Plays for `seconds`. Block `k` takes `take(k)` frames and lasts `last(k)` seconds. Returns how far the
+    /// sound ever got from the clock, in frames, and its biggest step from one sample to the next.
+    private func wander(seconds: Double, speed: Double = 1, take: (Int) -> Int, last: (Int) -> Double,
+                        gap: (block: Int, length: Double)? = nil) -> (furthest: Double, step: Float) {
+        let song = Song(tracks: 2), run = song.play(from: 0, at: 1, speed: speed)
+        var moment = 1.0, k = 0, furthest = 0.0, step: Float = 0, before: Float?
+        while moment < 1 + seconds {
+            var from: Int64 = 0
+            while track_mixer_room(song.mixer, run, &from) >= 4096 { song.write(run, first: 0, count: 4096) }
+            var left = [Float](repeating: 0, count: take(k)), right = left
+            _ = track_mixer_render(song.mixer, 0, &left, &right, Int32(left.count), moment)
+            let due = (moment - 1) * rate * speed
+            for (i, x) in left.enumerated() where k > 0 && i % 5 == 0 {
+                // The sample says which frame it is, but for whole rounds of 50,000.
+                let heard = Double((x - 0.1) * 100_000), wanted = due + Double(i)
+                let off = (heard - wanted).truncatingRemainder(dividingBy: 50_000)
+                let distance = min(abs(off), 50_000 - abs(off))
+                // Where a round begins anew the curve can't be read, and after a gap the sound fades in.
+                if distance < 25_000, heard > 10, heard < 49_990, moment != gap.map({ 1 + Double($0.block) * last(0) + $0.length }) {
+                    furthest = max(furthest, distance)
+                }
+            }
+            for x in left where k > 0 {
+                if let before, x > 0.1005, before > 0.1005, x < 0.5995, before < 0.5995 { step = max(step, abs(x - before)) }
+                before = x
+            }
+            XCTAssertEqual(left, right)
+            moment += last(k)
+            k += 1
+            if let gap, k == gap.block { moment += gap.length }
+        }
+        return (furthest, step)
+    }
+
+    func testKeepsToTheClock() {
+        // Audio hardware that runs 0.01% fast or slow, for two minutes: a hundredth of a second in the end.
+        for error in [1e-4, -1e-4] {
+            let result = wander(seconds: 120, take: { _ in 1024 }, last: { _ in 1024 / 44_100 * (1 + error) })
+            XCTAssertLessThan(result.furthest, 8)
+            XCTAssertLessThan(result.step, 0.0001, "no clicks")
+        }
+        // The time-pitch unit takes whole frames only: at 0.9 it is 922 instead of 921.6.
+        let slow = wander(seconds: 60, speed: 0.9, take: { _ in 922 }, last: { _ in 1024 / 44_100 })
+        XCTAssertLessThan(slow.furthest, 8)
+        XCTAssertLessThan(slow.step, 0.0001)
+    }
+
+    func testSoundThatIsLeftOutIsNotMadeUpForLater() {
+        // A busy phone drops 50 ms: the song goes on where it would have been.
+        let result = wander(seconds: 3, take: { _ in 512 }, last: { _ in 512 / 44_100 }, gap: (100, 0.05))
+        XCTAssertLessThan(result.furthest, 8)
     }
 
     func testANewSongForgetsTheOld() {

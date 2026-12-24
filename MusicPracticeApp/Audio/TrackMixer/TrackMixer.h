@@ -17,6 +17,10 @@ extern "C" {
 /// writes every track into the run. The run starts at a moment on the host clock, and goes on until the
 /// next one takes over at its own moment, without a gap. The audio thread never waits for anything.
 ///
+/// A run keeps to the clock from start to end. The clock of the audio hardware is a little faster or slower
+/// than the phone's, so now and then a run takes one sample more or less than it gives; and when a busy phone
+/// leaves out a stretch of sound, the run leaves it out too, instead of being late from then on.
+///
 /// The sound leaves through one of a few outlets: straight to the loudspeaker, or by way of something that
 /// changes its speed. A run can take over at one outlet at the moment that another ends at the other.
 ///
@@ -42,6 +46,9 @@ void track_mixer_set_gain(TrackMixer *mixer, int track, float gain);
 /// An empty run, or -1 when all are in use (the audio thread frees them as it gets to newer ones).
 int track_mixer_new_run(TrackMixer *mixer);
 
+/// Whether the audio thread still needs a run.
+bool track_mixer_is_in_use(TrackMixer *mixer, int run);
+
 /// How many frames there is room for in a run. `from` gets the frame to go on with, counted from the start
 /// of the run. When the audio thread has overtaken the writer that is further on than what was written.
 int track_mixer_room(TrackMixer *mixer, int run, int64_t *from);
@@ -63,7 +70,8 @@ void track_mixer_end(TrackMixer *mixer, int outlet, double host_time, double spe
 void track_mixer_stop(TrackMixer *mixer);
 
 /// Audio thread: the next `frames` frames of an outlet. `host_time` is when the first of them is due, in
-/// seconds; not a number when that isn't known. False when all is silent.
+/// seconds. When that isn't known for once (0 or not a number), a run that waits goes on waiting. False when
+/// all is silent.
 bool track_mixer_render(TrackMixer *mixer, int outlet, float *left, float *right, int frames, double host_time);
 
 #ifdef __cplusplus
