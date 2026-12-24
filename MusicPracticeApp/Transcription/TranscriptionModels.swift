@@ -11,8 +11,10 @@ struct DetectedNote: Codable, Equatable, Sendable {
     /// Start and end in seconds from the start of the recording.
     var start: Double
     var end: Double
-    /// Mean model activation while the note sounds, 0...1. Low values are less certain.
+    /// Mean model activation while the note sounds, 0...1: roughly how loud it is.
     var amplitude: Double
+    /// How sure detection is that this note was played, 0...1. Nil when that wasn't saved.
+    var certainty: Double?
     /// Where the note is played, when that is known (lessons): string 0 = low E ... 5 = high E,
     /// and the fret. Detected notes leave these out and get a suggested fingering in the score.
     var string: Int?
@@ -24,12 +26,13 @@ struct DetectedNote: Codable, Equatable, Sendable {
 
     var duration: Double { end - start }
 
-    init(midi: Int, start: Double, end: Double, amplitude: Double,
+    init(midi: Int, start: Double, end: Double, amplitude: Double, certainty: Double? = nil,
          string: Int? = nil, fret: Int? = nil, finger: Int? = nil, technique: [String]? = nil) {
         self.midi = midi
         self.start = start
         self.end = end
         self.amplitude = amplitude
+        self.certainty = certainty
         self.string = string
         self.fret = fret
         self.finger = finger
@@ -38,7 +41,7 @@ struct DetectedNote: Codable, Equatable, Sendable {
 
     // Short keys keep a few thousand notes per song small on disk.
     private enum CodingKeys: String, CodingKey {
-        case midi = "p", start = "s", end = "e", amplitude = "a", string = "g", fret = "f", finger = "h", technique = "t"
+        case midi = "p", start = "s", end = "e", amplitude = "a", certainty = "c", string = "g", fret = "f", finger = "h", technique = "t"
     }
 }
 

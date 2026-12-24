@@ -232,8 +232,9 @@ enum BeatReader {
             for k in peak..<min(count, frame + 3) where chance[k] > chance[peak] { peak = k }
             guard chance[peak] > 0.15, peak > 0, peak < count - 1 else { return Double(frame) / frameRate }
             let left = Double(votes[peak - 1]), middle = Double(votes[peak]), right = Double(votes[peak + 1])
-            let curve = left - 2 * middle + right
-            return (Double(peak) + (curve < 0 ? 0.5 * (left - right) / curve : 0)) / frameRate
+            // Between two frames, but no further: on a slope there is no top to be found.
+            let curve = left - 2 * middle + right, between = curve < 0 ? 0.5 * (left - right) / curve : 0
+            return (Double(peak) + min(0.5, max(-0.5, between))) / frameRate
         }
     }
 
