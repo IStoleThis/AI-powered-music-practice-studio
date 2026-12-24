@@ -17,7 +17,7 @@ struct SheetMusicCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             CardHeader(title: "Sheet music & tab", systemImage: "music.note.list", tint: Self.tint) {
-                if library.guitarTranscription != nil, !transcriber.isBusy, library.guitarParts.isEmpty {
+                if library.sheetMusicSource == .guitarPart, library.guitarTranscription != nil, !transcriber.isBusy, library.guitarParts.isEmpty {
                     Badge(text: "Guitar", color: InstrumentStem.guitar.color)
                 }
             }
