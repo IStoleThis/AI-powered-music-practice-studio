@@ -35,10 +35,18 @@ itself with the phone's clock in every block: it takes one sample more or less w
 little fast or slow, and leaves out what a busy phone left out. The app's guitar (`NotePlayer`) does the same,
 and the line over the score goes by that clock, so all three stay together.
 
-Other speeds go through `AVAudioUnitTimePitch`, which has two catches. Sound comes out of it late, by 93 ms
-even when it changes nothing. So at normal speed the tracks don't go through it, and at other speeds they
-start that much earlier. And the few overlapping pieces it works with by default blur every note at slow
-speeds; with 32 instead of 8 a click stays a click down to 0.75×.
+Other speeds go through `AVAudioUnitTimePitch`, which has three catches:
+
+- Sound comes out of it late, by 93 ms even when it changes nothing. So at normal speed the tracks don't go
+  through it, and at other speeds they start that much earlier.
+- The few overlapping pieces it works with by default blur every note at slow speeds. With 32 instead of 8 a
+  click stays a click down to 0.75×.
+- It looks after the attack of each note. Above normal speed that makes the notes 60 to 85 ms late and no
+  crisper, so there it is off.
+
+A new speed starts in a second unit while the old speed still sounds from the first, so the song goes on
+without a gap. Measured with six tracks of plucked notes, on a Mac and in the iPhone simulator: at normal speed
+every track comes within 4 ms of the clock, at 0.5× to 1.5× within 10 ms.
 
 ## Local-first constraints
 
