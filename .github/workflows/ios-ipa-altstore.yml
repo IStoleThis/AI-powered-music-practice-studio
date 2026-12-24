@@ -38,7 +38,7 @@ jobs:
           set -euo pipefail
           ARCHIVE="$RUNNER_TEMP/Python-3.13-iOS-support.b18.tar.gz"
           mkdir -p "$RUNNER_TEMP/python-support"
-          curl --fail --location --retry 3 "https://github.com/beeware/Python-Apple-support/releases/download/3.13-b18/Python-3.13-iOS-support.b18.tar.gz" --output "$ARCHIVE"
+          curl --fail --location --retry 7 "https://github.com/beeware/Python-Apple-support/releases/download/3.13-b18/Python-3.13-iOS-support.b18.tar.gz" --output "$ARCHIVE"
           tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/python-support"
           FRAMEWORK="$(find "$RUNNER_TEMP/python-support" -type d -name Python.xcframework -print -quit)"
           test -n "$FRAMEWORK"
@@ -50,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p MusicPracticeApp/app/site-packages
-          curl --fail --location --retry 3 "https://github.com/yt-dlp/yt-dlp/archive/refs/tags/$YTDLP_VERSION.tar.gz" --output "$RUNNER_TEMP/yt-dlp.tar.gz"
+          curl --fail --location --retry 7 "https://github.com/yt-dlp/yt-dlp/archive/refs/tags/$YTDLP_VERSION.tar.gz" --output "$RUNNER_TEMP/yt-dlp.tar.gz"
           mkdir -p "$RUNNER_TEMP/yt-dlp"
           tar -xzf "$RUNNER_TEMP/yt-dlp.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/yt-dlp"
           cp -R "$RUNNER_TEMP/yt-dlp/yt_dlp" MusicPracticeApp/app/site-packages/yt_dlp

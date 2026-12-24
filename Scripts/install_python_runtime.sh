@@ -79,9 +79,10 @@ mkdir -p "$SITE_PACKAGES"
 TEMP_PACKAGES="$(mktemp -d "${TMPDIR:-/tmp}/yt-dlp-ios-packages.XXXXXX")"
 trap 'rm -rf "$TEMP_PACKAGES"' EXIT
 
+# Seven retries wait two minutes in all: now and then a Mac on GitHub can't find github.com for a while.
 JSI_VERSION="0.1.1"
 JSI_ARCHIVE="$TEMP_PACKAGES/yt-dlp-apple-webkit-jsi.tar.gz"
-curl --fail --location --retry 3 \
+curl --fail --location --retry 7 \
   "https://github.com/grqz/yt-dlp-apple-webkit-jsi/archive/refs/tags/v$JSI_VERSION.tar.gz" \
   --output "$JSI_ARCHIVE"
 mkdir -p "$TEMP_PACKAGES/jsi-source"
@@ -92,7 +93,7 @@ cp -R "$TEMP_PACKAGES/jsi-source/yt_dlp_plugins" "$SITE_PACKAGES/yt_dlp_plugins"
 EJS_VERSION="0.9.0"
 EJS_WHEEL_SHA256="26645e3c6ef8cf9fe1ecd99fbbc56c4e2571ee00d0e405bf042b8ceeed55659b"
 EJS_WHEEL="$TEMP_PACKAGES/yt_dlp_ejs-$EJS_VERSION-py3-none-any.whl"
-curl --fail --location --retry 3 \
+curl --fail --location --retry 7 \
   "https://github.com/yt-dlp/ejs/releases/download/$EJS_VERSION/yt_dlp_ejs-$EJS_VERSION-py3-none-any.whl" \
   --output "$EJS_WHEEL"
 echo "$EJS_WHEEL_SHA256  $EJS_WHEEL" | shasum -a 256 -c
