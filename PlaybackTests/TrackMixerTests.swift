@@ -41,7 +41,8 @@ final class TrackMixerTests: XCTestCase {
             let run = track_mixer_new_run(mixer)
             XCTAssertGreaterThanOrEqual(run, 0)
             write(run, first: first, count: ahead)
-            track_mixer_start(mixer, outlet, run, moment, speed)
+            if speed != 1 { track_mixer_set_speed(mixer, outlet, speed, 0) }
+            track_mixer_start(mixer, outlet, run, moment)
             return run
         }
 
@@ -115,8 +116,8 @@ final class TrackMixerTests: XCTestCase {
         _ = song.render(3000, at: 1)
         XCTAssertTrue(song.render(3000, at: 1, outlet: 1).left.allSatisfy { $0 == 0 })
         _ = song.play(from: 5000, at: 1 + 5000 / rate, outlet: 1)
-        track_mixer_end(song.mixer, 0, 1 + 5000 / rate, 1)
-        track_mixer_end(song.mixer, 2, 1 + 5000 / rate, 1)
+        track_mixer_end(song.mixer, 0, 1 + 5000 / rate)
+        track_mixer_end(song.mixer, 2, 1 + 5000 / rate)
         let old = song.render(5000, at: 1 + 3000 / rate), new = song.render(5000, at: 1 + 3000 / rate, outlet: 1)
         XCTAssertTrue(song.render(5000, at: 1 + 3000 / rate, outlet: 2).left.allSatisfy { $0 == 0 })
         XCTAssertEqual(old.left[1999], Song.sample(4999), accuracy: 1e-6)
@@ -257,7 +258,7 @@ final class TrackMixerTests: XCTestCase {
             XCTAssertLessThan(result.furthest, 6)
             XCTAssertLessThan(result.step, 1.05, "no clicks")
         }
-        // The time-pitch unit takes whole frames only: at 0.9 it is 922 instead of 921.6.
+        // The same at a speed for which the blocks don't come out even.
         let slow = wander(seconds: 60, speed: 0.9, take: { _ in 922 }, last: { _ in 1024 / 44_100 })
         XCTAssertLessThan(slow.furthest, 6)
         XCTAssertLessThan(slow.step, 1.05)
@@ -267,6 +268,71 @@ final class TrackMixerTests: XCTestCase {
         // A busy phone drops 50 ms: the song goes on where it would have been.
         let result = wander(seconds: 3, take: { _ in 512 }, last: { _ in 512 / 44_100 }, gap: (100, 0.05))
         XCTAssertLessThan(result.furthest, 6)
+    }
+
+    /// Slows the song down to half its speed the way iOS does: now and then it takes more than its speed calls
+    /// for and keeps it in store, to look further ahead.
+    private final class Stretcher {
+        let song: Song
+        /// Everything it has taken. It gives 512 frames of that for each block of 1024 that is heard.
+        private(set) var taken: [Float] = []
+        private var block = 0
+        var moment = 1.0
+
+        init(_ song: Song) {
+            self.song = song
+            track_mixer_set_speed(song.mixer, 1, 0.5, 1280)
+        }
+
+        /// Takes blocks until `end`, and what `extra` says for some of them on top.
+        func run(until end: Double, extra: [Int: Int] = [:], write: () -> Void) {
+            while moment < end {
+                write()
+                var left = [Float](repeating: 0, count: 512 + (extra[block] ?? 0)), right = left
+                _ = track_mixer_render(song.mixer, 1, &left, &right, Int32(left.count), moment)
+                taken += left
+                block += 1
+                moment += 1024 / 44_100
+            }
+        }
+
+        /// What is heard at a moment on the clock, when no sound has been left out.
+        func heard(at time: Double) -> Float { taken[Int(((time - 1) * 44_100 / 2).rounded())] }
+    }
+
+    func testStaysOnTimeBehindSomethingThatLooksAhead() {
+        let song = Song(tracks: 1), stretcher = Stretcher(song)
+        func keepWriting(_ run: Int32, first: Int64) {
+            var from: Int64 = 0
+            while track_mixer_room(song.mixer, run, &from) >= 4096 { song.write(run, first: first, count: 4096) }
+        }
+        var run = song.play(from: 0, at: 1.1, outlet: 1)
+        stretcher.run(until: 4, extra: [20: 352, 43: 288, 60: 32, 90: 144]) { keepWriting(run, first: 0) }
+        for time in stride(from: 1.11, to: 3.9, by: 0.1) {
+            XCTAssertEqual(stretcher.heard(at: time), Song.sample(Int64((time - 1.1) * rate / 2)), accuracy: 8e-5, "at \(time)")
+        }
+        // The next jump is on time, too, although all of that is still in store.
+        run = song.play(from: 200_000, at: 4.3, outlet: 1)
+        stretcher.run(until: 6, extra: [150: 64]) { keepWriting(run, first: 200_000) }
+        XCTAssertEqual(stretcher.heard(at: 4.29), Song.sample(Int64(3.19 * rate / 2)), accuracy: 8e-5)
+        for time in stride(from: 4.32, to: 5.9, by: 0.1) {
+            XCTAssertEqual(stretcher.heard(at: time), Song.sample(200_000 + Int64((time - 4.3) * rate / 2)), accuracy: 8e-5, "at \(time)")
+        }
+        // A busy phone leaves out 60 ms. What is in store still comes, and then the song is on time again.
+        stretcher.moment += 0.06
+        stretcher.run(until: 7) { keepWriting(run, first: 200_000) }
+        for time in stride(from: 6.2, to: 6.9, by: 0.1) {
+            XCTAssertEqual(stretcher.heard(at: time - 0.06), Song.sample(200_000 + Int64((time - 4.3) * rate / 2)), accuracy: 8e-5, "at \(time)")
+        }
+        // Emptied, it has nothing in store any more.
+        track_mixer_stop(song.mixer)
+        var left = [Float](repeating: 0, count: 512), right = left
+        _ = track_mixer_render(song.mixer, 1, &left, &right, 512, 7.9)
+        track_mixer_set_speed(song.mixer, 1, 0.5, 1280)
+        _ = song.play(from: 0, at: 8.01, outlet: 1)
+        _ = track_mixer_render(song.mixer, 1, &left, &right, 512, 8)
+        XCTAssertEqual(left.firstIndex { $0 != 0 }, 220)
+        XCTAssertEqual(left[300], Song.sample(300 - 220), accuracy: 2e-5)
     }
 
     func testANewSongForgetsTheOld() {
