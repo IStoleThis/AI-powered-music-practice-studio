@@ -130,6 +130,28 @@ final class GuitarSynthTests: XCTestCase {
         XCTAssertEqual(synth.sampleTime, 4096)
     }
 
+    func testNotesStayOnTimeWhenTheDeviceLeavesOutSound() {
+        let synth = GuitarSynth(sampleRate: rate, seed: 7)
+        synth.schedule(.pluck(id: 1, midi: 52, string: 2, velocity: 0.8), at: 6000)
+        synth.schedule(.pluck(id: 2, midi: 64, string: 5, velocity: 0.8), at: 24_000)
+        _ = render(synth, seconds: 512 / rate)
+        // The device skips 0.1 s, so for the synth everything is that much closer.
+        synth.catchUp(4800)
+        let after = render(synth, seconds: 0.6)
+        let first = after.firstIndex { abs($0) > 1e-5 }
+        XCTAssertEqual(Double(first ?? 0), 1200 - 512, accuracy: 40, "the first note comes when it was due")
+        let steady = rms(after, from: 0.3, to: 0.38), struck = rms(after, from: 0.392, to: 0.42)
+        XCTAssertGreaterThan(struck, 1.3 * steady, "and so does the second")
+
+        // What was due during the gap plays at once instead of being lost.
+        let late = GuitarSynth(sampleRate: rate, seed: 7)
+        late.schedule(.pluck(id: 1, midi: 52, string: 2, velocity: 0.8), at: 1000)
+        late.catchUp(4800)
+        XCTAssertLessThan(render(late, seconds: 0.1).firstIndex { abs($0) > 1e-5 } ?? 9999, 60)
+        late.catchUp(-5)   // the clock never goes back
+        late.catchUp(0)
+    }
+
     func testStopAllSilencesNotesAndDropsScheduledOnes() {
         let synth = GuitarSynth(sampleRate: rate)
         synth.schedule(.pluck(id: 1, midi: 45, string: 1, velocity: 0.9))

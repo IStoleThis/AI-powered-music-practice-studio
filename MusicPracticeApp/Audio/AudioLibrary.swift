@@ -565,13 +565,36 @@ final class AudioLibrary: ObservableObject {
         saveLibrary()
     }
 
+    /// What the mixer shows: the tracks, and before the separate guitars one tile for all of them.
+    /// Together they are the guitar track as it was isolated, which sounds more natural than any one
+    /// of them on its own.
+    var mixerStems: [InstrumentStem] {
+        guard let first = availableStems.firstIndex(where: \.isGuitarPart) else { return availableStems }
+        var stems = availableStems
+        stems.insert(.guitar, at: first)
+        return stems
+    }
+
+    /// The tracks a tile of the mixer stands for.
+    func tracks(of tile: InstrumentStem) -> [InstrumentStem] {
+        tile == .guitar && !availableStems.contains(.guitar) ? availableStems.filter(\.isGuitarPart) : [tile]
+    }
+
     func setStemMuted(_ muted: Bool, for instrument: InstrumentStem) {
-        stemEngine.setMuted(muted, for: instrument)
-        if muted { mutedStems.insert(instrument) } else { mutedStems.remove(instrument) }
+        for track in tracks(of: instrument) {
+            stemEngine.setMuted(muted, for: track)
+            if muted { mutedStems.insert(track) } else { mutedStems.remove(track) }
+        }
     }
 
     func isStemMuted(_ instrument: InstrumentStem) -> Bool {
-        mutedStems.contains(instrument)
+        tracks(of: instrument).allSatisfy(mutedStems.contains)
+    }
+
+    /// Mutes every track but those of one tile; nil plays them all.
+    func soloStem(_ instrument: InstrumentStem?) {
+        let kept = instrument.map { tracks(of: $0) } ?? availableStems
+        for track in availableStems { setStemMuted(!kept.contains(track), for: track) }
     }
 
     /// Silences a track for a moment. What the player has set for it stays as it is.
