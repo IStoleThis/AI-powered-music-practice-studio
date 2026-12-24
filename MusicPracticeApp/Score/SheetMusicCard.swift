@@ -21,7 +21,8 @@ struct SheetMusicCard: View {
                     Badge(text: "Guitar", color: InstrumentStem.guitar.color)
                 }
             }
-            if !library.guitarParts.isEmpty { partPicker }
+            sourcePicker
+            if library.sheetMusicSource == .guitarPart && !library.guitarParts.isEmpty { partPicker }
             content
         }
         .card()
@@ -82,6 +83,8 @@ struct SheetMusicCard: View {
                 Button("Stop", role: .destructive) { transcriber.cancel() }
                     .font(.caption.weight(.bold))
             }
+        } else if library.sheetMusicSource == .wholeSong {
+            wholeSongContent
         } else if guitarSplitter.isBusy && library.guitarTranscription == nil {
             ProgressRow(title: "Finding each guitar", value: guitarSplitter.progress, status: guitarSplitter.status)
         } else if sixStemSeparator.isBusy && library.guitarTranscription == nil {
@@ -136,6 +139,35 @@ struct SheetMusicCard: View {
             .buttonStyle(GradientButtonStyle())
             .disabled(isSplitting || sixStemSeparator.isBusy || guitarSplitter.isBusy)
             waitingNote
+        }
+    }
+
+    @ViewBuilder private var wholeSongContent: some View {
+        if let transcription = library.wholeSongTranscription {
+            explanation("A guitar arrangement detected from the original recording, including vocals and pitched instruments.")
+            summary(transcription)
+            Button(action: onOpen) { Label("Open whole-song sheet music", systemImage: "music.note") }
+                .buttonStyle(GradientButtonStyle())
+            Button(action: transcribeWholeSong) {
+                Label("Generate again", systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.secondaryText)
+                    .frame(maxWidth: .infinity)
+            }.buttonStyle(.plain)
+        } else {
+            explanation("Analyze the original recording—not just the isolated guitar—and turn the detected vocal melody and pitched instruments into one guitar part. Drums guide the rhythm rather than becoming notes.")
+            Button(action: transcribeWholeSong) {
+                Label("Create whole-song guitar arrangement", systemImage: "wand.and.stars")
+            }.buttonStyle(GradientButtonStyle())
+        }
+    }
+
+    private func transcribeWholeSong() {
+        Task {
+            do {
+                try await library.transcribeWholeSong(using: transcriber)
+                Haptics.success()
+            } catch is CancellationError {
+            } catch { onError(error.localizedDescription) }
         }
     }
 
