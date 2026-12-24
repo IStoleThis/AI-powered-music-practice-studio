@@ -162,11 +162,12 @@ final class Ideal: @unchecked Sendable {
                 let lost = ears.ideal.line[6], count = ears.ideal.line[5], from = Int(track_mixer_calls)
                 ears.ideal.line[7] = length
                 rest(0.3); let a = uptime(); rest(speed < 0.8 ? 2.4 : 1.8)
-                let log = (max(0, from)..<Int(track_mixer_calls)).map { ($0, track_mixer_log(Int32($0), 0), track_mixer_log(Int32($0), 1), track_mixer_log(Int32($0), 2), track_mixer_log(Int32($0), 3)) }.filter { Int($0.1) == player.outlet }
+                let log = (max(0, from)..<Int(track_mixer_calls)).map { ($0, track_mixer_log(Int32($0), 0), track_mixer_log(Int32($0), 1), track_mixer_log(Int32($0), 2), track_mixer_log(Int32($0), 3), track_mixer_log(Int32($0), 4)) }.filter { Int($0.1) == player.outlet }
                 print("LAB hiccup at \(speed): held up for \(f(length * 1000)) ms, the sound card left out \(f((ears.ideal.line[6] - lost) * 1000)) ms in \(Int(ears.ideal.line[5] - count)) goes; notes after that off by \(notes(player, ears, from: a, to: uptime() - 0.4)) ms")
                 var line = "", before = log.first?.2 ?? 0
                 for (k, entry) in log.enumerated() where k < 45 { line += " \(f((entry.2 - before) * 1000))/\(Int(entry.3))/\(Int(entry.4))"; before = entry.2 }
                 print("LAB   time since the call before / frames / late:\(line)")
+                print("LAB   frames in store at first \(Int(log.first?.5 ?? 0)), at last \(Int(log.last?.5 ?? 0))")
             }
             player.pause(); ears.follow(player); rest(0.3)
         }
