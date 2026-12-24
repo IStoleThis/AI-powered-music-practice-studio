@@ -37,13 +37,15 @@ func write(_ name: String, rate: Double, aac: Bool = false, _ sound: (Double) ->
 
 /// The ideal: the song straight from the clock, in the right channel. The tracks only sound in the left one.
 final class Ideal: @unchecked Sendable {
-    let line = UnsafeMutablePointer<Double>.allocate(capacity: 4)
-    init() { for i in 0..<4 { line[i] = 0 } }
+    let line = UnsafeMutablePointer<Double>.allocate(capacity: 7)   // ..., time expected next, hiccups, seconds lost
+    init() { for i in 0..<7 { line[i] = 0 } }
     func node(_ rate: Double) -> AVAudioSourceNode {
         let line = self.line
         return AVAudioSourceNode(format: AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!) { _, stamp, count, list -> OSStatus in
             let buffers = UnsafeMutableAudioBufferListPointer(list), host = HostClock.seconds(stamp.pointee.mHostTime)
             let left = buffers[0].mData!.assumingMemoryBound(to: Float.self), right = buffers[1].mData!.assumingMemoryBound(to: Float.self)
+            if line[4] > 0, host - line[4] > 0.002 { line[5] += 1; line[6] += host - line[4] }
+            line[4] = host + Double(count) / rate
             for i in 0..<Int(count) {
                 left[i] = 0
                 let t = host + Double(i) / rate
@@ -92,7 +94,7 @@ final class Ideal: @unchecked Sendable {
         }
         let p = rise(a), q = rise(b); var best = (Double.nan, 0.0)
         guard p.max()! > 1e-3, q.max()! > 1e-3 else { return .nan }
-        for lag in -180...180 { var s = 0.0; for i in 200..<(n - 200) where i + lag >= 0 && i + lag < n { s += p[i + lag] * q[i] }; if s > best.1 { best = (Double(lag) * hop * 1000, s) } }
+        for lag in -180...180 { var s = 0.0; for i in 150..<500 where i + lag >= 0 && i + lag < n { s += p[i + lag] * q[i] }; if s > best.1 { best = (Double(lag) * hop * 1000, s) } }
         // Only what is near the note itself.
         return best.0
     }
@@ -100,11 +102,14 @@ final class Ideal: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return heard.flatMap { start, data, _ in data.enumerated().map { (start + Double($0.offset) / rate, $0.element) } }.filter { $0.0 >= a && $0.0 < b }
     }
+    private var before = (0.0, 0)
     func smoothness(from a: Double, to b: Double, _ name: String) {
+        let hiccups = Int(ideal.line[5] - before.0), missing = Int(track_mixer_missing) - before.1
+        before = (ideal.line[5], Int(track_mixer_missing))
         let tone = samples(from: a, to: b); var quiet = 0, longest = 0, biggest = Float(0), loud = Float(0)
         guard tone.count > 10 else { print("LAB \(name): nothing"); return }
         for i in 1..<tone.count { quiet = abs(tone[i].1) < 0.004 ? quiet + 1 : 0; longest = max(longest, quiet); biggest = max(biggest, abs(tone[i].1 - tone[i - 1].1)); loud = max(loud, abs(tone[i].1)) }
-        print("LAB \(name): \(tone.count) samples, longest silence \(f(Double(longest) / rate * 1000)) ms, biggest step \(biggest), loudest \(loud) (a clean tone: 0.0125 and 0.2)")
+        print("LAB \(name): \(tone.count) samples, longest silence \(f(Double(longest) / rate * 1000)) ms, biggest step \(biggest), loudest \(loud) (a clean tone: 0.0125 and 0.2), hiccups of the sound card \(hiccups), frames read too late \(missing)")
     }
 }
 @MainActor func notes(_ player: StemPlaybackEngine, _ ears: Ears, from a: Double, to b: Double) -> String {
@@ -189,6 +194,14 @@ final class Ideal: @unchecked Sendable {
     let t = uptime()
     for _ in 0..<6 { player.setRate(player.rate + 0.05); player.seek(to: 1); rest(0.6) }
     rest(0.3); ears.smoothness(from: t, to: uptime() - 0.2, "six loops, each a little faster, up to \(player.rate)")
+    player.pause(); rest(0.3)
+    // Does emptying a unit that isn't heard disturb the sound?
+    player.setRate(1); player.seek(to: 0); player.play(); rest(0.5)
+    for round in 0..<4 {
+        let empties = round % 2 == 1, h = (ears.ideal.line[5], ears.ideal.line[6]), t = uptime()
+        for _ in 0..<50 { if empties { player.stretchers[1].bypass = false; player.stretchers[1].rate = 0.75; player.stretchers[1].reset() }; rest(0.06) }
+        print("LAB \(empties ? "emptying an idle unit 50 times" : "leaving it alone"): \(Int(ears.ideal.line[5] - h.0)) hiccups, \(f((ears.ideal.line[6] - h.1) * 1000)) ms lost in \(f(uptime() - t)) s")
+    }
     player.pause(); rest(0.3)
     // A busy main thread, and the end of the song.
     player.setRate(1); try player.load(stems: six)
