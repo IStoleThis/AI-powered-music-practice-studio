@@ -11,6 +11,7 @@ import json
 import os
 import re
 import traceback
+import unicodedata
 from typing import Any
 from urllib.parse import quote_plus
 
@@ -23,17 +24,20 @@ _FORBIDDEN = (
 
 
 def _normalise(value: str) -> str:
-    value = value.casefold()
+    """Normalize text without discarding non-Latin scripts such as Japanese."""
+    value = unicodedata.normalize("NFKC", value).casefold()
     value = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", value)
-    value = re.sub(r"[^a-z0-9]+", " ", value)
-    return " ".join(value.split())
-
+    characters = []
+    for character in value:
+        category = unicodedata.category(character)
+        characters.append(character if category[0] in ("L", "N") else " ")
+    return " ".join("".join(characters).split())
 
 def _candidate_title(raw_title: str, artists: list[str]) -> str:
     value = raw_title.casefold()
     # Remove common upload labels without discarding meaningful title words.
     value = re.sub(
-        r"\\s*[-|]\\s*(official\\s+)?(music\\s+)?(video|audio|lyrics?|visuali[sz]er)(\\s+video)?\\s*$",
+        r"\s*[-|]\s*(official\s+)?(music\s+)?(video|audio|lyrics?|visuali[sz]er)(\s+video)?\s*$",
         " ",
         value,
         flags=re.IGNORECASE,
@@ -53,14 +57,14 @@ def _match_details(track: dict[str, Any], result: dict[str, Any]) -> tuple[float
     wanted_artists = [_normalise(a) for a in track.get("artists", []) if _normalise(a)]
     raw_candidate_title = str(result.get("title") or "")
     candidate_title = _candidate_title(raw_candidate_title, [str(a) for a in track.get("artists", [])])
-    candidate_title_all_words = re.sub(r"[^a-z0-9]+", " ", raw_candidate_title.casefold()).strip()
+    candidate_title_all_words = _normalise(raw_candidate_title)
     candidate_artist = _normalise(str(result.get("channel") or result.get("uploader") or ""))
 
     title_score = difflib.SequenceMatcher(None, wanted_title, candidate_title).ratio()
     artist_match = any(
         artist == candidate_artist
         or (artist and candidate_artist and (artist in candidate_artist or candidate_artist in artist))
-        or (artist and re.search(r"\\b" + re.escape(artist) + r"\\b", candidate_title_all_words))
+        or (artist and artist in candidate_title_all_words)
         for artist in wanted_artists
     )
 
@@ -70,8 +74,9 @@ def _match_details(track: dict[str, Any], result: dict[str, Any]) -> tuple[float
     duration_tolerance = max(12, int(expected_duration * 0.06))
     duration_match = duration_delta <= duration_tolerance
 
+    candidate_words = " " + candidate_title_all_words + " "
     forbidden_match = any(
-        re.search(r"\\b" + re.escape(word) + r"\\b", candidate_title_all_words)
+        " " + _normalise(word) + " " in candidate_words
         for word in _FORBIDDEN
     )
     valid = (
@@ -173,7 +178,18 @@ def download_spotify_track(
 
     source_url = "https://www.youtube.com/watch?v=" + str(best["id"])
     safe_name = re.sub(r'[\\/:*?"<>|]+', "_", " - ".join([artists[0], title])).strip(" .")
-    output_template = os.path.join(output_dir, safe_name + ".%(ext)s")
+    # Use a fresh destination for each attempt. With overwrites disabled,
+    # yt-dlp can otherwise skip an existing file and emit no download progress.
+    base_name = safe_name or "audio"
+    unique_name = base_name
+    suffix = 2
+    while any(
+        os.path.exists(os.path.join(output_dir, unique_name + extension))
+        for extension in (".m4a", ".webm", ".opus", ".mp3", ".mp4")
+    ):
+        unique_name = "{} ({})".format(base_name, suffix)
+        suffix += 1
+    output_template = os.path.join(output_dir, unique_name + ".%(ext)s")
 
     def progress_hook(event: dict[str, Any]) -> None:
         if event.get("status") == "downloading":
