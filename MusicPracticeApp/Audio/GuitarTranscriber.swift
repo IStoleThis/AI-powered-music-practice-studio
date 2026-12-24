@@ -23,6 +23,13 @@ final class GuitarTranscriber: ObservableObject {
         status = "Stopping…"
     }
 
+    /// Uses the original full mix as the note source instead of an isolated guitar stem.
+    /// The same polyphonic pitch model and guitar fingering pipeline turn vocals and pitched instruments
+    /// into a single playable guitar arrangement.
+    func transcribeWholeSong(songURL: URL) async throws -> GuitarTranscription {
+        try await transcribe(guitarURL: songURL, songURL: songURL)
+    }
+
     func transcribe(guitarURL: URL, songURL: URL?) async throws -> GuitarTranscription {
         guard !isBusy else { throw TranscriberError.alreadyRunning }
         isBusy = true
