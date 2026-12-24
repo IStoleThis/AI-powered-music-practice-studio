@@ -194,7 +194,7 @@ struct ScoreWebView: UIViewRepresentable {
             let now = HostClock.now
             let time = library.livePlaybackTime
             let report = Report(time: time, heardAt: library.hostTime(atSongTime: time) ?? now,
-                                isPlaying: library.isAnythingPlaying, rate: library.playbackRate)
+                                isPlaying: library.isAnythingPlaying, rate: library.heardRate)
             if let last = lastReport, last.isPlaying == report.isPlaying, last.rate == report.rate,
                abs(last.position(at: now) - report.position(at: now)) < 0.05,
                !report.isPlaying || now - last.heardAt < 5 {

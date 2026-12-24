@@ -35,7 +35,7 @@ final class FretboardGuide: ObservableObject {
     /// Shows what belongs to the song's position now. Call on every tick of the playback clock,
     /// and when playback starts or stops.
     func follow(_ library: AudioLibrary) {
-        let rate = Double(max(library.playbackRate, 0.01))
+        let rate = Double(max(library.heardRate, 0.01))
         let isPlaying = library.isAnythingPlaying
         let time = library.livePlaybackTime + (isPlaying ? Self.lead * rate : 0)
         show(at: time)

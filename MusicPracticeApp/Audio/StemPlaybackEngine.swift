@@ -1,5 +1,6 @@
 import AVFoundation
 import AudioToolbox
+import Combine
 import Foundation
 
 /// Plays the separated tracks of a song, exactly in step with each other and with the clock.
@@ -51,8 +52,11 @@ final class StemPlaybackEngine {
     /// Lets the stretchers do nothing while they aren't needed.
     private let idleAlarm = Alarm()
     private static let idleDelay: TimeInterval = 1
+    /// Lets the next change of speed wait for the last one.
+    private let speedAlarm = Alarm()
     /// Seconds of sound the audio hardware takes at a time.
     private var hardwareBuffer: TimeInterval = 0.023
+    private var changeWatch: AnyCancellable?
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
@@ -70,6 +74,14 @@ final class StemPlaybackEngine {
                 engine.connect(stretcher, to: engine.mainMixerNode, format: TrackFeeder.format)
             }
         }
+        // iOS stops the engine when headphones come or go. The song goes on from where it is.
+        changeWatch = NotificationCenter.default.publisher(for: .AVAudioEngineConfigurationChange, object: engine)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.isPlaying, !self.engine.isRunning else { return }
+                self.currentTime = self.livePosition
+                self.play()
+            }
     }
 
     /// The render callback runs on the real-time audio thread, so it is built outside the main actor and
@@ -87,6 +99,9 @@ final class StemPlaybackEngine {
     }
 
     // MARK: - The clock
+
+    /// The speed at which the song goes on. After `setRate` it takes a moment to change.
+    var heardRate: Float { isPlaying ? Float(line.speed) : rate }
 
     /// The song position right now, computed from the system clock.
     var livePosition: TimeInterval {
@@ -144,10 +159,11 @@ final class StemPlaybackEngine {
             do { try engine.start() } catch { return }
             hardwareBuffer = AVAudioSession.sharedInstance().ioBufferDuration
         }
+        guard let run = feeder.prepare(from: currentTime) else { return }
         // The delay is a little longer than it has to be, so whoever comes a bit late is still in time.
         let soon = ProcessInfo.processInfo.systemUptime + startDelay
         let moment = wanted.map { min(max($0, soon - 0.02), soon + 0.5) } ?? soon
-        begin(Line(place: currentTime, moment: moment, speed: Double(rate)), after: nil)
+        begin(run, Line(place: currentTime, moment: moment, speed: Double(rate)), after: nil)
         isPlaying = true
     }
 
@@ -187,24 +203,36 @@ final class StemPlaybackEngine {
     }
 
     /// Playback speed for the stem mix (0.5x-1.5x in the UI); pitch is preserved. While playing, the song goes
-    /// on at the old speed until the new one takes over, so moving the slider doesn't stutter.
+    /// on at the old speed until the new one takes over.
     func setRate(_ newRate: Float) {
         let bounded = min(max(newRate, 0.25), 2)
         guard bounded != rate else { return }
         rate = bounded
-        guard isPlaying else { return }
-        let now = ProcessInfo.processInfo.systemUptime, heard = now >= line.moment ? line : lineBefore ?? line
-        let moment = max(now + startDelay, heard.moment)
-        begin(Line(place: heard.place(at: moment), moment: moment, speed: Double(rate)), after: heard)
+        changeSpeed()
+    }
+
+    /// One change at a time: when speeds follow each other quickly, the next one waits until the last is heard
+    /// and the way out before it is silent.
+    private func changeSpeed() {
+        speedAlarm.cancel()
+        guard isPlaying, line.speed != Double(rate) else { return }
+        let now = ProcessInfo.processInfo.systemUptime, settled = line.moment + 2 * hardwareBuffer
+        guard now >= settled else {
+            speedAlarm.set(in: settled - now) { [weak self] in self?.changeSpeed() }
+            return
+        }
+        let moment = now + startDelay, place = line.place(at: moment)
+        guard let run = feeder.prepare(from: place) else { return }
+        begin(run, Line(place: place, moment: moment, speed: Double(rate)), after: line)
     }
 
     /// Lets the song go on along `new` from its moment on. Whatever is heard now ends there.
-    private func begin(_ new: Line, after before: Line?) {
+    private func begin(_ run: Int32, _ new: Line, after before: Line?) {
         outletBefore = soundingOutlet
         outlet = outletForRate()
         line = new
         lineBefore = before
-        feeder.play(from: new.place, at: new.moment - delay(of: outlet), speed: new.speed, outlet: outlet)
+        feeder.play(run, at: new.moment - delay(of: outlet), speed: new.speed, outlet: outlet)
         for other in 0...stretchers.count where other != outlet {
             feeder.end(outlet: other, at: new.moment - delay(of: other), speed: other == 0 ? 1 : Double(stretchers[other - 1].rate))
         }
@@ -229,6 +257,10 @@ final class StemPlaybackEngine {
         // Slowed down, sound is stretched from short pieces. Few of them smear every note into an echo of
         // itself; many keep it crisp. Faster than the song, few are enough and easier on the battery.
         stretcher.overlap = rate < 1 ? 32 : 8
+        // Looking after the attack of each note keeps it crisp when it is stretched. Faster than the song it
+        // is as crisp without, but would come up to 80 ms late.
+        AudioUnitSetParameter(stretcher.audioUnit, kNewTimePitchParam_EnableTransientPreservation, kAudioUnitScope_Global,
+                              0, rate < 1 ? 1 : 0, 0)
         stretcher.bypass = false
         // Whatever is still in there would be heard, and make what follows late.
         stretcher.reset()

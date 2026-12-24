@@ -65,9 +65,9 @@ final class TrackFeeder: @unchecked Sendable {
         }
     }
 
-    /// Lets song position `time` leave through an outlet at `moment` on the host clock. What plays goes on
-    /// until then.
-    func play(from time: TimeInterval, at moment: TimeInterval, speed: Double, outlet: Int) {
+    /// Reads the start of what plays from song position `time` on, and returns the run it is in, for `play`.
+    /// The first time after loading a song this can take a moment.
+    func prepare(from time: TimeInterval) -> Int32? {
         queue.sync {
             var run = track_mixer_new_run(mixer), patience = 20
             while run < 0, patience > 0 {
@@ -81,25 +81,20 @@ final class TrackFeeder: @unchecked Sendable {
                 track_mixer_reset(mixer)
                 run = track_mixer_new_run(mixer)
             }
-            guard run >= 0 else { return }
+            guard run >= 0 else { return nil }
             let feed = Feed(run: run, first: Int64((max(0, time) * Self.format.sampleRate).rounded()))
             feeds.removeAll { $0.run == run }
             feeds.append(feed)
             for _ in 0..<(Self.headStart / Self.piece) { readPiece(for: feed) }
-            track_mixer_start(mixer, Int32(outlet), run, moment, speed)
-            turn += 1
-            readOn(turn)
-            if timer == nil {
-                let timer = DispatchSource.makeTimerSource(queue: queue)
-                timer.schedule(deadline: .now() + Self.interval, repeating: Self.interval, leeway: .milliseconds(40))
-                timer.setEventHandler { [weak self] in
-                    guard let self else { return }
-                    self.readOn(self.turn)
-                }
-                timer.resume()
-                self.timer = timer
-            }
+            return run
         }
+    }
+
+    /// Lets what `prepare` has read leave through an outlet at `moment` on the host clock. What plays goes on
+    /// until then.
+    func play(_ run: Int32, at moment: TimeInterval, speed: Double, outlet: Int) {
+        track_mixer_start(mixer, Int32(outlet), run, moment, speed)
+        queue.async { [weak self] in self?.keepReading() }
     }
 
     /// Ends what leaves through an outlet, at `moment`.
@@ -130,6 +125,20 @@ final class TrackFeeder: @unchecked Sendable {
         turn += 1
         timer?.cancel()
         timer = nil
+    }
+
+    private func keepReading() {
+        turn += 1
+        readOn(turn)
+        guard timer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + Self.interval, repeating: Self.interval, leeway: .milliseconds(40))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.readOn(self.turn)
+        }
+        timer.resume()
+        self.timer = timer
     }
 
     /// Reads until there is no room left, piece by piece, so that a jump never has to wait for more than one.
