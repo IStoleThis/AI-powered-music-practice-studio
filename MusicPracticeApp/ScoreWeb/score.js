@@ -5,8 +5,9 @@
  * The page draws the score with alphaTab and moves alphaTab's cursor along with the app's
  * audio so the notes being played light up. alphaTab runs in "external media" mode: it makes
  * no sound and only follows the song times it is given. Each bar carries sync points that tie
- * its beats to times in the recording, so the cursor follows the real performance even when
- * the tempo drifts.
+ * its beats to times in the recording, so the score follows the real performance even when
+ * the tempo drifts. The line that travels over the notes is moved by this page (see "The
+ * traveling line").
  *
  * App -> page (evaluateJavaScript):
  *   ScoreBridge.load(doc, {view, zoom})    draw a score
@@ -15,8 +16,9 @@
  *   ScoreBridge.sync({time, playing, rate, at})
  *                                          playback clock, sent on every change and every few
  *                                          seconds; `at` (ms since 1970) is when `time` is heard
- *   ScoreBridge.setCalm(true)              cursor steps from note to note instead of gliding, so
- *                                          the screen is only redrawn when a note changes
+ *   ScoreBridge.setMotion('glide'|'calm'|'step')
+ *                                          how the line travels: smoothly; with fewer redraws, to
+ *                                          save energy; or from note to note, when nobody sees it
  *   ScoreBridge.setCloseUp(true)           draw the music larger while it plays
  *   ScoreBridge.setMarks({first, last})    frame these bars (counted from 0); null for none
  *   ScoreBridge.setRepeat({from, to})      the app plays the song between these times (in seconds)
@@ -64,11 +66,13 @@
         rate: 1,
         anchorTime: 0,     // song time in seconds at anchorStamp
         anchorStamp: 0,    // performance.now() when anchorTime is heard; may be a moment ahead
-        moments: [],       // when each written beat starts: {time, tick}, plus the end of the score
+        moments: [],       // when each written beat starts: {time, tick, bar, beat}, plus the end of the score
         moment: NaN,       // index of the one alphaTab was last told about
         retries: 0,
         timer: 0,
-        calm: false,
+        shift: 0,          // seconds added to song times for alphaTab, which knows none before 0
+        motion: 'glide',
+        paths: [],         // the way of the traveling line over every line of music
         closeUpOn: false,  // the app wants the music large while it plays
         closeUp: false,    // it is drawn large right now
         sizeTimer: 0,
@@ -88,6 +92,16 @@
     // alphaTab shows a new position two screen refreshes after hearing about it, so it hears about
     // each beat this much early (in seconds) and the note lights up as it sounds.
     var LEAD = 0.03;
+
+    // The traveling line may be this far beside a note when it sounds, about half a fret number (at
+    // scale 1), and changes its speed over this long before and after (in seconds).
+    var REACH = 5, EASE = 0.2;
+
+    // What is moved now shows on the screen about this much later (in seconds).
+    var SHOWN = 0.02;
+
+    // Redraws per second of the traveling line in calm motion.
+    var CALM_STEPS = 15;
 
     // How much larger the music is drawn while it plays, when there is room.
     var CLOSE_UP = 1.7;
@@ -283,7 +297,7 @@
         doc.bars.forEach(function (barDoc, barIndex) {
             var beats = staff.bars[barIndex].voices[0].beats;
             barDoc.beats.forEach(function (beatDoc, beatIndex) {
-                list.push({ time: beatDoc.time, tick: beats[beatIndex].absolutePlaybackStart, bar: barIndex });
+                list.push({ time: beatDoc.time, tick: beats[beatIndex].absolutePlaybackStart, bar: barIndex, beat: beats[beatIndex] });
             });
         });
         // Then the music stops, and so does the cursor.
@@ -321,17 +335,17 @@
     }
 
     function syncPoints(doc) {
-        var points = [];
+        var points = [], shift = state.shift;
         doc.bars.forEach(function (barDoc, index) {
             barDoc.sync.forEach(function (point) {
                 points.push({ barIndex: index, barPosition: point.ratio, barOccurence: 0,
-                              millisecondOffset: point.time * 1000 });
+                              millisecondOffset: (point.time + shift) * 1000 });
             });
         });
         var last = doc.bars.length - 1;
         if (last >= 0) {
             points.push({ barIndex: last, barPosition: 1, barOccurence: 0,
-                          millisecondOffset: doc.bars[last].end * 1000 });
+                          millisecondOffset: (doc.bars[last].end + shift) * 1000 });
         }
         return points;
     }
@@ -341,7 +355,7 @@
     // alphaTab asks the "media" for these. The app owns playback, so seeks and play/pause
     // requests coming from alphaTab itself are ignored; taps are handled in onTap.
     var mediaHandler = {
-        get backingTrackDuration() { return state.doc ? state.doc.duration * 1000 : 0; },
+        get backingTrackDuration() { return state.doc ? (state.doc.duration + state.shift) * 1000 : 0; },
         get playbackRate() { return state.rate; },
         set playbackRate(value) {},
         get masterVolume() { return 1; },
@@ -351,8 +365,7 @@
         pause: function () {}
     };
 
-    // Moves alphaTab's cursors: gliding from note to note like its own handler does, or stepping in
-    // calm mode.
+    // alphaTab only marks the bar being played; the line that travels over the notes is ours.
     var cursorHandler = {
         onAttach: function () {},
         onDetach: function () {},
@@ -360,21 +373,8 @@
             var bar = beatBounds.barBounds.masterBarBounds.visualBounds;
             cursor.setBounds(bar.x, bar.y, bar.w, bar.h);
         },
-        placeBeatCursor: function (cursor, beatBounds, startX) {
-            var bar = beatBounds.barBounds.masterBarBounds.visualBounds;
-            var x = state.calm ? beatBounds.onNotesX : startX;
-            cursor.transitionToX(0, x);
-            cursor.setBounds(x, bar.y, 1, bar.h);
-        },
-        transitionBeatCursor: function (cursor, beatBounds, startX, nextX, duration, mode) {
-            if (state.calm) {
-                this.placeBeatCursor(cursor, beatBounds, startX);
-                return;
-            }
-            // Aimed past the next note, so the cursor keeps moving should the next step come late.
-            var reach = mode === at.midi.MidiTickLookupFindBeatResultCursorMode.ToNextBext ? 2 : 1;
-            cursor.transitionToX(duration * reach, startX + (nextX - startX) * reach);
-        }
+        placeBeatCursor: function (cursor) { traveler.meet(cursor); },
+        transitionBeatCursor: function (cursor) { traveler.meet(cursor); }
     };
 
     // The tab-only view draws note stems and beams under the tab so the rhythm stays readable.
@@ -490,6 +490,7 @@
             state.rendered = true;
             showMessage('');
             if (!state.closeUp) measure();
+            traveler.trace();
             drawMarks();
             // The lines have moved: go straight to the right one, without the page rolling there.
             var before = state.before;
@@ -808,11 +809,228 @@
         });
     }
 
+    // MARK: - The traveling line
+    //
+    // It is over every note when the note sounds. Notes aren't spaced evenly, though: four sixteenths
+    // take twice the room of the quarter note they are as long as, and bar lines, sharps and clefs
+    // push notes apart. Going straight from note to note, the line would lurch. So its way over a line
+    // of music is worked out as a whole: as straight as it can be while it still meets every note, with
+    // changes of speed spread over a moment. The browser gets it as a single animation, which stays
+    // smooth however busy the page is.
+
+    var traveler = {
+        cursor: null,      // alphaTab's element for it
+        look: '',          // its transform, but for the place
+        animation: null,
+        path: null,        // the line of music it is on
+        limit: Infinity,
+        timer: 0,
+
+        meet: function (cursor) {
+            if (cursor === this.cursor) return;
+            this.cursor = cursor;
+            this.path = null;
+            this.go();
+        },
+
+        // Works out the ways over the lines of music as they are drawn now.
+        trace: function () {
+            var lookup = bounds(), paths = [], path = null, scale = state.api.settings.display.scale;
+            if (!lookup) return;
+            state.moments.forEach(function (moment, index) {
+                var line = lineOf(moment.bar);
+                if (moment.end || !line) return;
+                var box = lookup.findBeat(moment.beat), bar = barBounds(moment.bar).visualBounds;
+                if (!box) return;
+                if (!path || path.line !== line) {
+                    path = { line: line, y: bar.y, height: bar.h, times: [], places: [], first: index };
+                    paths.push(path);
+                }
+                path.times.push(moment.time);
+                path.places.push(box.onNotesX);
+                // It leaves the line at the end of its last bar, when the next note starts.
+                path.leaves = state.moments[index + 1].time;
+                path.edge = bar.x + bar.w;
+            });
+            paths.forEach(function (path) {
+                path.times.push(path.leaves);
+                path.places.push(Math.max(path.edge, path.places[path.places.length - 1]));
+                var way = straightened(path.times, path.places, REACH * scale), ease = EASE;
+                // Where notes follow each other quickly after a big gap, less easing keeps it on them.
+                do {
+                    path.steps = eased(way.times, way.places, ease);
+                    ease *= 0.6;
+                } while (ease > 0.03 && path.places.some(function (place, index) {
+                    return index < path.places.length - 1 && Math.abs(placeOn(path, path.times[index]) - place) > 2.2 * REACH * scale;
+                }));
+            });
+            state.paths = paths;
+            this.path = null;
+        },
+
+        // The way that holds a time, or the nearest.
+        pathAt: function (time) {
+            var found = state.paths[0];
+            state.paths.forEach(function (path) { if (path.times[0] <= time) found = path; });
+            return found;
+        },
+
+        // Puts the line where it belongs and sets it off if the song plays. Cheap to call when nothing
+        // has changed.
+        go: function () {
+            if (!this.cursor || !state.rendered || state.paths.length === 0) return;
+            var now = currentTime(), lead = SHOWN * state.rate, repeat = state.repeat;
+            var limit = repeat && now < repeat.to + GRACE ? repeat.to : Infinity;
+            var time = state.playing ? Math.min(now + LEAD * state.rate, limit - 0.001) : now;
+            var path = this.pathAt(time);
+            if (!state.playing || state.motion !== 'glide' || !this.cursor.element.animate) {
+                this.rest();
+                this.stand(path, state.playing ? now + lead : now, limit);
+                if (state.playing && state.motion !== 'step') {
+                    this.timer = window.setTimeout(function () { traveler.go(); }, 1000 / CALM_STEPS);
+                }
+                return;
+            }
+            var length = path.steps[path.steps.length - 1].time - path.steps[0].time;
+            var due = (now + lead - path.steps[0].time) / state.rate * 1000;
+            if (this.animation && this.path === path && this.limit === limit && this.rate === state.rate) {
+                // On its way already: only see that it is in time.
+                if (Math.abs(this.animation.currentTime - due) > 12) this.animation.currentTime = due;
+                return;
+            }
+            this.stand(path, now + lead, limit);
+            this.rest();
+            this.path = path;
+            this.limit = limit;
+            this.rate = state.rate;
+            this.animation = this.cursor.element.animate(path.steps.map(function (step) {
+                var stop = step.time > limit ? placeOn(path, limit) : step.place;
+                return { transform: traveler.at(stop), offset: (step.time - path.steps[0].time) / length };
+            }), { duration: length / state.rate * 1000, fill: 'both' });
+            this.animation.currentTime = due;
+        },
+
+        // Stops where it is.
+        rest: function () {
+            window.clearTimeout(this.timer);
+            if (this.animation) this.animation.cancel();
+            this.animation = null;
+            this.path = null;
+        },
+
+        stand: function (path, time, limit) {
+            var element = this.cursor.element, place = placeOn(path, Math.min(time, limit));
+            if (state.motion === 'step') {
+                // On the last note that has started.
+                var index = path.times.length - 2;
+                while (index > 0 && path.times[index] > time + 0.001) index--;
+                place = path.places[index];
+            }
+            this.cursor.transitionToX(0, place);
+            this.cursor.setBounds(place, path.y, 1, path.height);
+            this.look = element.style.transform;
+        },
+
+        at: function (place) { return this.look.replace(/^translate\([^,]*,/, 'translate(' + place.toFixed(2) + 'px,'); }
+    };
+
+    // The straightest way that is within `reach` of every place on time, like a string pulled tight: it
+    // only bends where it has to. It starts at the first place. The last one is the edge of the page: on
+    // its way there the line keeps its speed, and may be anywhere after the last note when it is time to
+    // go on below.
+    function straightened(times, places, reach) {
+        var last = times.length - 1, way = { times: [times[0]], places: [places[0]] };
+        var from = 0, at = places[0], speed = NaN;
+        function highest(i) { return i === last ? places[last] : places[i] + reach; }
+        function lowest(i) { return i === last ? places[last - 1] : places[i] - reach; }
+        while (from < last) {
+            // The fastest and the slowest way on from here, and the places that set them.
+            var most = Infinity, least = -Infinity, high = last, low = last, bend = -1, next = 0;
+            for (var i = from + 1; i <= last && bend < 0; i++) {
+                var time = Math.max(1e-6, times[i] - times[from]);
+                var up = (highest(i) - at) / time, down = (lowest(i) - at) / time;
+                if (down > most) {
+                    bend = high;
+                    next = highest(high);
+                } else if (up < least) {
+                    bend = low;
+                    next = lowest(low);
+                } else {
+                    if (up <= most) { most = up; high = i; }
+                    if (down >= least) { least = down; low = i; }
+                }
+            }
+            if (bend < 0) {
+                bend = last;
+                next = at + (isNaN(speed) ? (least + most) / 2 : Math.max(least, Math.min(most, speed))) * (times[last] - times[from]);
+            }
+            speed = (next - at) / Math.max(1e-6, times[bend] - times[from]);
+            from = bend;
+            at = next;
+            way.times.push(times[from]);
+            way.places.push(at);
+        }
+        return way;
+    }
+
+    // From straight stretches between notes to a way without sudden changes of speed: the average place
+    // over a moment before and after. Returns {time, place} close enough together to go straight.
+    function eased(times, places, ease) {
+        var first = times[0], last = times[times.length - 1];
+        ease = Math.min(ease, (last - first) / 2);
+        function straight(time) {
+            // Beyond the ends it goes on as if mirrored, so both ends stay where they are.
+            if (time < first) return 2 * places[0] - straight(Math.min(last, 2 * first - time));
+            if (time > last) return 2 * places[places.length - 1] - straight(Math.max(first, 2 * last - time));
+            var low = 0, high = times.length - 1;
+            while (high - low > 1) {
+                var middle = (low + high) >> 1;
+                if (times[middle] <= time) low = middle; else high = middle;
+            }
+            var gap = times[high] - times[low];
+            return places[low] + (places[high] - places[low]) * (gap > 0 ? (time - times[low]) / gap : 1);
+        }
+        var steps = [], count = Math.max(1, Math.ceil((last - first) / 0.05));
+        for (var i = 0; i <= count; i++) {
+            var time = first + (last - first) * i / count, sum = 0;
+            for (var k = -8; k <= 8; k++) sum += straight(time + ease * k / 8) * (Math.abs(k) === 8 ? 0.5 : 1);
+            steps.push({ time: time, place: sum / 16 });
+        }
+        // Leave out what lies on the way anyway.
+        var kept = [steps[0]], from = 0;
+        for (var to = 2; to < steps.length; to++) {
+            var a = steps[from], b = steps[to], off = 0;
+            for (var j = from + 1; j < to; j++) {
+                var due = a.place + (b.place - a.place) * (steps[j].time - a.time) / (b.time - a.time);
+                off = Math.max(off, Math.abs(due - steps[j].place));
+            }
+            if (off > 0.2) {
+                from = to - 1;
+                kept.push(steps[from]);
+            }
+        }
+        kept.push(steps[steps.length - 1]);
+        return kept;
+    }
+
+    // Where the traveling line is at a time on its way over a line of music.
+    function placeOn(path, time) {
+        var steps = path.steps, low = 0, high = steps.length - 1;
+        if (time <= steps[0].time) return steps[0].place;
+        if (time >= steps[high].time) return steps[high].place;
+        while (high - low > 1) {
+            var middle = (low + high) >> 1;
+            if (steps[middle].time <= time) low = middle; else high = middle;
+        }
+        var a = steps[low], b = steps[high];
+        return a.place + (b.place - a.place) * (time - a.time) / Math.max(1e-6, b.time - a.time);
+    }
+
     // MARK: - Following playback
     //
-    // alphaTab glides its cursor from beat to beat by itself (a CSS animation), so all it needs
-    // from us is a nudge when the next beat starts. The page sleeps in between rather than waking
-    // up on every screen refresh, which matters over a long practice on a phone.
+    // alphaTab lights up the notes; all it needs from us is a nudge when the next beat starts. The page
+    // sleeps in between rather than waking up on every screen refresh, which matters over a long
+    // practice on a phone.
 
     function currentTime() {
         if (!state.playing) return state.anchorTime;
@@ -837,7 +1055,7 @@
         } else if (api.playerState === 1) {
             api.pause();
         }
-        output.updatePosition(Math.max(state.startMs, Math.min(ms, state.endMs - 30)));
+        output.updatePosition(Math.max(state.startMs, Math.min(ms, state.endMs - 30)) + state.shift * 1000);
         return ready;
     }
 
@@ -871,6 +1089,7 @@
                 wait = Math.min(250, 8 * state.retries);
             }
         }
+        traveler.go();
         var next = state.moments[index + 1];
         var due = waiting ? repeat.to + GRACE : Math.min(next ? next.time - lead : Infinity, scrollAlong(now));
         if (due === Infinity && index === state.moment) return;   // the score is over, though the song may play on
@@ -896,6 +1115,7 @@
             window.clearTimeout(state.timer);
             state.timer = 0;
             pushPosition(state.anchorTime);
+            traveler.go();
             reveal(lineOf(barNow()));
         }
     }
@@ -947,7 +1167,10 @@
             state.doc = doc;
             state.startMs = doc.bars[0].start * 1000;
             state.endMs = doc.bars[doc.bars.length - 1].end * 1000;
+            // The first bar of a song that starts with an upbeat may begin before the recording.
+            state.shift = Math.max(0, -doc.bars[0].start);
             state.moments = [];
+            state.paths = [];
             state.moment = NaN;
             state.marks = null;
             state.repeat = null;
@@ -1012,9 +1235,9 @@
             refresh();
         },
 
-        setCalm: function (calm) {
-            if (!!calm === state.calm) return;
-            state.calm = !!calm;
+        setMotion: function (motion) {
+            if (motion === state.motion) return;
+            state.motion = motion;
             refresh();
         },
 
@@ -1053,6 +1276,9 @@
                 scale: api ? api.settings.display.scale : 0,
                 closeUp: state.closeUp,
                 bar: barNow(),
+                paths: state.paths.map(function (path) {
+                    return { times: path.times, places: path.places, steps: path.steps, y: path.y, height: path.height };
+                }),
                 scrollTop: scroller().scrollTop,
                 lineTop: state.lineTop,
                 lineHeight: state.lineHeight,

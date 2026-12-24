@@ -8,7 +8,6 @@ final class PowerState: ObservableObject {
 
     @Published private(set) var shouldSaveEnergy = false
 
-    private var isHot = false
     private var watch: AnyCancellable?
 
     private init() {
@@ -21,10 +20,10 @@ final class PowerState: ObservableObject {
     }
 
     private func update() {
+        let isHot: Bool
         switch ProcessInfo.processInfo.thermalState {
         case .serious, .critical: isHot = true
-        case .nominal: isHot = false
-        default: break   // warm: stay as we are, so the screen doesn't flip back and forth
+        default: isHot = false   // warm is fine: a phone stays that way for long after splitting a song
         }
         let wanted = isHot || ProcessInfo.processInfo.isLowPowerModeEnabled
         if wanted != shouldSaveEnergy { shouldSaveEnergy = wanted }

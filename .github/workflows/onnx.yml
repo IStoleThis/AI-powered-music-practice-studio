@@ -1,0 +1,27 @@
+name: Lab isolation model
+on:
+  push:
+    branches: ["measure/**"]
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Model
+        run: |
+          curl -sSfL -o model.onnx "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx"
+          echo "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869  model.onnx" | sha256sum -c -
+          python3 -m pip install --quiet --break-system-packages onnxruntime soundfile numpy
+      - name: Run
+        run: |
+          mkdir lab-out
+          python3 onnxdata/run_app_way.py model.onnx onnxdata/punk.flac lab-out/punk.onnx.flac
+      - name: Results
+        if: always()
+        run: |
+          cd lab-out
+          for f in *; do gzip -9 "$f"; done
+          for n in *; do echo "=====BEGIN $n====="; base64 -w 200 "$n"; echo "=====END $n====="; done
