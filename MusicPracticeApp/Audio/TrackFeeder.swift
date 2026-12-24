@@ -90,17 +90,21 @@ final class TrackFeeder: @unchecked Sendable {
         }
     }
 
+    /// For an outlet with something behind it that changes the speed, and that has just been emptied. `store`:
+    /// how many frames more than the speed calls for it may come to take, to look ahead.
+    func setSpeed(_ speed: Double, store: Int, ofOutlet outlet: Int) {
+        track_mixer_set_speed(mixer, Int32(outlet), speed, Int32(store))
+    }
+
     /// Lets what `prepare` has read leave through an outlet at `moment` on the host clock. What plays goes on
     /// until then.
-    func play(_ run: Int32, at moment: TimeInterval, speed: Double, outlet: Int) {
-        track_mixer_start(mixer, Int32(outlet), run, moment, speed)
+    func play(_ run: Int32, at moment: TimeInterval, outlet: Int) {
+        track_mixer_start(mixer, Int32(outlet), run, moment)
         queue.async { [weak self] in self?.keepReading() }
     }
 
     /// Ends what leaves through an outlet, at `moment`.
-    func end(outlet: Int, at moment: TimeInterval, speed: Double) {
-        track_mixer_end(mixer, Int32(outlet), moment, speed)
-    }
+    func end(outlet: Int, at moment: TimeInterval) { track_mixer_end(mixer, Int32(outlet), moment) }
 
     /// Fades out everywhere, now.
     func stop() {
