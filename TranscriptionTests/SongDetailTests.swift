@@ -57,6 +57,13 @@ final class BeatReaderTests: XCTestCase {
         for gap in gaps(beats) { XCTAssertEqual(gap, 0.5, accuracy: 0.03) }
     }
 
+    func testABeatOnASlopeStaysWhereItIs() {
+        // The strongest frame near a beat may lie at the edge of where we look, next to a higher one.
+        var heard = votes(frames: 1500, every: 25)
+        heard.replaceSubrange(507..<514, with: [-4.5, -3, -1.5, 0, 1, 1.9, 2.7])
+        for gap in gaps(BeatReader.steadyBeats(heard)) { XCTAssertEqual(gap, 0.5, accuracy: 0.07) }
+    }
+
     func testFastSongsKeepTheirTempo() {
         // 230 beats a minute, as a jazz standard is counted.
         let beats = BeatReader.steadyBeats(votes(frames: 3000, every: 13.04))
@@ -160,12 +167,16 @@ final class ChordReaderTests: XCTestCase {
 final class RhythmReaderTests: XCTestCase {
     private let beats = (0..<24).map { 1 + Double($0) * 0.5 }
 
-    /// Times for places in beats, played a little unevenly and `late` seconds behind the beat.
-    private func times(_ places: [Double], late: Double = 0, uneven: Double = 0.006) -> [Double] {
-        places.enumerated().map { index, place -> Double in
+    /// Single notes at places in beats, played a little unevenly and `late` seconds behind the beat.
+    private func played(_ places: [Double], late: Double = 0, uneven: Double = 0.006) -> [RhythmReader.Strum] {
+        places.enumerated().map { index, place -> RhythmReader.Strum in
             let slip = index % 3 == 0 ? uneven : index % 3 == 1 ? -uneven : 0
-            return 1 + place * 0.5 + late + slip
+            return strum(1 + place * 0.5 + late + slip, [50 + index % 5])
         }
+    }
+
+    private func strum(_ time: Double, _ pitches: [Int], certainty: Double = 0.95) -> RhythmReader.Strum {
+        RhythmReader.Strum(moment: time, pitches: PitchSet(pitches), certainty: certainty, noteCount: pitches.count)
     }
 
     private func ticks(_ places: [Double]) -> [Int] { places.map { Int(($0 * 24).rounded()) } }
@@ -182,7 +193,7 @@ final class RhythmReaderTests: XCTestCase {
     func testEighthsAndSixteenths() {
         let places = every(0..<8, eighths) + every(8..<12, [0, 0.25, 0.5, 0.75])
         // A guitarist who is 40 ms behind the beat still plays eighth notes.
-        let reading = RhythmReader.read(times(places, late: 0.04), beats: beats)
+        let reading = RhythmReader.read(played(places, late: 0.04), beats: beats)
         XCTAssertEqual(reading.ticks, ticks(places))
         XCTAssertEqual(reading.swing, 0)
         XCTAssertFalse(reading.isCompound)
@@ -191,38 +202,145 @@ final class RhythmReaderTests: XCTestCase {
 
     func testTripletsAmongEighths() {
         let places = every(0..<9, eighths) + every(9..<10, thirds) + [10, 11]
-        let reading = RhythmReader.read(times(places), beats: beats)
+        let reading = RhythmReader.read(played(places), beats: beats)
         XCTAssertEqual(reading.ticks, ticks(places))
         XCTAssertFalse(reading.isCompound)
     }
 
     func testSwungEighthsAreWrittenEven() {
-        let written = every(0..<14, eighths), played = every(0..<14, [0, 0.66])
-        let reading = RhythmReader.read(times(played), beats: beats)
+        let written = every(0..<14, eighths), swung = every(0..<14, [0, 0.66])
+        let reading = RhythmReader.read(played(swung), beats: beats)
         XCTAssertEqual(reading.ticks, ticks(written))
         XCTAssertEqual(reading.swing, 0.66, accuracy: 0.03)
     }
 
     func testBeatsThatAlwaysSplitInThree() {
         let places = every(0..<12, thirds)
-        let reading = RhythmReader.read(times(places), beats: beats)
+        let reading = RhythmReader.read(played(places), beats: beats)
         XCTAssertTrue(reading.isCompound)
         XCTAssertEqual(reading.ticks, ticks(places))
         // Unless the player says it is 4/4: then they are triplets.
-        let twos = RhythmReader.read(times(places), beats: beats, feel: .twos)
+        let twos = RhythmReader.read(played(places), beats: beats, feel: .twos)
         XCTAssertFalse(twos.isCompound)
         XCTAssertEqual(twos.ticks, ticks(places))
     }
 
     func testStraightFeelHasNoTriplets() {
         let places = every(0..<12, thirds)
-        XCTAssertTrue(RhythmReader.read(times(places), beats: beats, feel: .straight).ticks.allSatisfy { $0 % 3 == 0 })
+        XCTAssertTrue(RhythmReader.read(played(places), beats: beats, feel: .straight).ticks.allSatisfy { $0! % 3 == 0 })
     }
 
     func testVeryFewNotes() {
         XCTAssertEqual(RhythmReader.read([], beats: beats).ticks, [])
-        XCTAssertEqual(RhythmReader.read([1.5, 2.26], beats: beats).ticks, [24, 60])
-        XCTAssertEqual(RhythmReader.read([3], beats: []).ticks, [0])
+        XCTAssertEqual(RhythmReader.read([strum(1.5, [50]), strum(2.26, [50])], beats: beats).ticks, [24, 60])
+        XCTAssertEqual(RhythmReader.read([strum(3, [50])], beats: []).ticks, [0])
+    }
+
+    // What a recording is full of: strums noticed twice, notes that aren't there, sloppy moments. Written
+    // down as they are, the guitar would rush for a moment.
+
+    private let song = (0..<20).flatMap { beat in [0, 0.5].map { Double(beat) + $0 } }
+
+    func testAStrumHeardTwiceIsOneStrum() {
+        let chord = [45, 52, 57]
+        var strums = song.map { strum(1 + $0 * 0.5, chord) }
+        // One comes again 80 ms later, and of another the high strings were noticed too early.
+        strums.insert(strum(strums[9].moment + 0.08, [52], certainty: 0.6), at: 10)
+        strums.insert(strum(strums[21].moment - 0.075, [64, 69], certainty: 0.6), at: 21)
+        let reading = RhythmReader.read(strums, beats: beats)
+        var written = ticks(song).map(Optional.some)
+        written.insert(written[9], at: 10)
+        written.insert(written[21], at: 21)
+        XCTAssertEqual(reading.ticks, written)
+    }
+
+    func testFastNotesStay() {
+        // Sixteenths, 125 ms apart, on one string: as close together as strums that are heard twice.
+        let places = song.prefix(20) + every(10..<12, [0, 0.25, 0.5, 0.75]) + song.dropFirst(24)
+        let strums = places.map { strum(1 + $0 * 0.5, [40]) }
+        XCTAssertEqual(RhythmReader.read(strums, beats: beats).ticks, ticks(Array(places)))
+    }
+
+    func testASloppyMomentIsNoTriplet() {
+        // In a straight song one off-beat comes 55 ms late, almost where the last third of a triplet would be.
+        var strums = song.map { strum(1 + $0 * 0.5, [40, 47]) }
+        strums[13].moment += 0.055
+        XCTAssertEqual(RhythmReader.read(strums, beats: beats).ticks, ticks(song))
+        // Real triplets, all three of them there, are still written as such.
+        let places = song.prefix(20) + every(10..<12, thirds) + song.dropFirst(24)
+        XCTAssertEqual(RhythmReader.read(places.map { strum(1 + $0 * 0.5, [40, 47]) }, beats: beats).ticks, ticks(Array(places)))
+    }
+
+    func testDoubtfulNotesAtOddMomentsAreLeftOut() {
+        let quarters = (0..<20).map(Double.init)
+        var strums = quarters.map { strum(1 + $0 * 0.5, [40, 47]) }
+        strums.insert(strum(strums[7].moment + 0.17, [71], certainty: 0.42), at: 8)
+        let reading = RhythmReader.read(strums, beats: beats)
+        XCTAssertNil(reading.ticks[8])
+        XCTAssertEqual(reading.ticks.compactMap { $0 }, ticks(quarters))
+        // On the beat it may stay.
+        let melody = quarters.map { strum(1 + $0 * 0.5, $0 == 7 ? [71] : [40, 47], certainty: $0 == 7 ? 0.42 : 0.95) }
+        XCTAssertEqual(RhythmReader.read(melody, beats: beats).ticks, ticks(quarters))
+    }
+
+    func testStringsThatAreHammeredAreNotJoined() {
+        var strums = song.map { strum(1 + $0 * 0.5, [57]) }
+        var hammered = strum(strums[14].moment + 0.125, [59], certainty: 0.5)
+        hammered.isPicked = false
+        strums.insert(hammered, at: 15)
+        XCTAssertEqual(RhythmReader.read(strums, beats: beats).ticks[15], 7 * 24 + 6)
+    }
+
+    func testManyNotesDontTakeLong() {
+        // Five minutes of sixteenths at 120, somewhat untidy.
+        let beats = (0..<600).map { 1 + Double($0) * 0.5 }
+        let strums = (0..<2400).map { strum(1 + Double($0) * 0.125 + Double($0 * 7919 % 21 - 10) / 1000, [40 + $0 % 5], certainty: 0.7) }
+        let started = Date()
+        let reading = RhythmReader.read(strums, beats: beats)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+        XCTAssertEqual(reading.ticks, (0..<2400).map { $0 * 6 })
+    }
+}
+
+final class EvenPulseTests: XCTestCase {
+    private func tempos(_ beats: [Double]) -> [Double] { zip(beats.dropFirst(), beats).map { 60 / ($0 - $1) } }
+
+    func testUntidyBeatsGetOneTempo() {
+        // 144 beats a minute, found in steps of 20 ms as the beat model does.
+        let found = (0..<200).map { (beat: Int) -> Double in
+            let exact = 0.7 + Double(beat) * 60 / 144
+            return (exact * 50).rounded() / 50
+        }
+        XCTAssertGreaterThan(tempos(found).max()! - tempos(found).min()!, 5)
+        let even = EvenPulse.level(found)
+        for tempo in tempos(even) { XCTAssertEqual(tempo, 144, accuracy: 1) }
+        for (a, b) in zip(even, found) { XCTAssertEqual(a, b, accuracy: 0.02) }
+    }
+
+    func testARealChangeOfTempoStays() {
+        var beats = [1.0]
+        for k in 1..<120 { beats.append(beats[k - 1] + (k < 60 ? 0.5 : 0.44)) }
+        let even = EvenPulse.level(beats.enumerated().map { $0.element + ($0.offset % 2 == 0 ? 0.008 : -0.008) })
+        for (a, b) in zip(even, beats) { XCTAssertEqual(a, b, accuracy: 0.015) }
+        XCTAssertEqual(tempos(even)[40], 120, accuracy: 1)
+        XCTAssertEqual(tempos(even)[80], 60 / 0.44, accuracy: 1.2)
+    }
+
+    func testAWildBeatIsPutInPlace() {
+        var beats = (0..<60).map { 2 + Double($0) * 0.264 }
+        beats[31] += 0.225          // almost on the next one
+        let even = EvenPulse.level(beats)
+        for (number, beat) in even.enumerated() { XCTAssertEqual(beat, 2 + Double(number) * 0.264, accuracy: 0.012) }
+    }
+
+    func testItLinesUpWithWhatIsPlayed() {
+        let beats = (0..<40).map { 1 + Double($0) * 0.5 }
+        let places = (0..<39).flatMap { beat in
+            [0, 0.5].map { EvenPulse.Place(time: 1.03 + (Double(beat) + $0) * 0.5, beat: beat, fraction: $0) }
+        }
+        let even = EvenPulse.level(beats, places: places, trust: 0.5, pull: 0.5)
+        XCTAssertEqual(even[20], 11.02, accuracy: 0.004)
+        XCTAssertEqual(EvenPulse.level([1, 2]), [1, 2])
     }
 }
 

@@ -28,7 +28,7 @@ jobs:
           set -euo pipefail
           ARCHIVE="$RUNNER_TEMP/Python-3.13-iOS-support.b18.tar.gz"
           mkdir -p "$RUNNER_TEMP/python-support"
-          curl --fail --location --retry 3 "https://github.com/beeware/Python-Apple-support/releases/download/3.13-b18/Python-3.13-iOS-support.b18.tar.gz" --output "$ARCHIVE"
+          curl --fail --location --retry 7 "https://github.com/beeware/Python-Apple-support/releases/download/3.13-b18/Python-3.13-iOS-support.b18.tar.gz" --output "$ARCHIVE"
           tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/python-support"
           FRAMEWORK="$(find "$RUNNER_TEMP/python-support" -type d -name Python.xcframework -print -quit)"
           test -n "$FRAMEWORK"

@@ -6,7 +6,8 @@ set -uo pipefail
 
 tries=5
 for ((try = 1; try <= tries; try++)); do
-  if xcodebuild -resolvePackageDependencies \
+  # Now and then it hangs instead of giving up, so every try gets five minutes. It takes one at most.
+  if perl -e 'alarm 300; exec @ARGV' xcodebuild -resolvePackageDependencies \
       -project MusicPracticeApp/MusicPracticeApp.xcodeproj -scheme MusicPracticeApp "$@"; then
     exit 0
   fi

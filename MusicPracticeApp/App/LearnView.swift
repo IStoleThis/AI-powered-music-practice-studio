@@ -926,8 +926,8 @@ struct LessonPracticeView: View {
         do {
             try library.load(latest)
             library.seek(to: saved.time)
-            for stem in library.availableStems {
-                library.setStemMuted(saved.muted.contains(stem), for: stem)
+            for stem in library.availableStems { library.setStemMuted(saved.muted.contains(stem), for: stem) }
+            for stem in library.mixerStems {
                 if let volume = saved.volumes[stem] { library.setStemVolume(volume, for: stem) }
             }
             library.setPlaybackSource(saved.source)
