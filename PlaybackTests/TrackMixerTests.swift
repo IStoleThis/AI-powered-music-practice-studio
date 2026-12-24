@@ -1,5 +1,5 @@
 import XCTest
-import TrackMixer
+import TrackPlayback
 
 /// Tests for the mixer that plays a song's tracks: every track from the same place, at the right moment,
 /// from one place to the next without a gap.

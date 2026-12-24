@@ -24,8 +24,9 @@ of the other, as separated guitars do. AVAudioEngine has no way to start several
 Measured on a Mac with a phone's audio buffer (1024 samples), six players that were to start together came in
 0, 4, 28, 51, 74 and 97 ms late. So the app has one source for all tracks:
 
-- `Audio/TrackMixer/` (C, for the real-time audio thread; unit-tested by `PlaybackTests/`) mixes every track
-  from the same place in the song. It holds 0.75 seconds of each track and never waits for anything.
+- `Audio/TrackMixer/TrackMixer.c` (C, for the real-time audio thread) mixes every track from the same place in
+  the song. It holds 0.75 seconds of each track and never waits for anything.
+- `Audio/TrackMixer/TrackStretcher.c` plays the mix at other speeds with Apple's time-pitch unit.
 - `Audio/TrackFeeder.swift` reads the files ahead of it on a thread of its own, and brings imported tracks to
   44.1 kHz stereo.
 - `Audio/StemPlaybackEngine.swift` tells them from where in the song to play, and from which moment on.
@@ -35,24 +36,27 @@ itself with the phone's clock in every block: it takes one sample more or less w
 little fast or slow, and leaves out what a busy phone left out. The app's guitar (`NotePlayer`) does the same,
 and the line over the score goes by that clock, so all three stay together.
 
-Other speeds go through `AVAudioUnitTimePitch`, which has its catches:
+The time-pitch unit (`AUNewTimePitch`, the one inside `AVAudioUnitTimePitch`) has its catches, and
+`TrackStretcher` knows them:
 
 - Sound comes out of it late, by 93 ms even when it changes nothing. So at normal speed the tracks don't go
   through it, and at other speeds they start that much earlier.
 - The few overlapping pieces it works with by default blur every note at slow speeds. With 32 instead of 8 a
   click stays a click down to 0.75×.
-- It moves through the song by whole samples, 128 at a time when it slows the song down. Between those steps it
-  slips, by up to two milliseconds a second: half a second by the end of a song. So the app only uses speeds that
-  fit, for the clock as well: 0.9× is 0.898×.
+- It moves through the song by whole samples, 128 at a time when it slows the song down. Speeds in between slip
+  by up to two milliseconds a second, half a second by the end of a song. So the app only uses speeds that fit,
+  for its clock as well: 0.9× is 0.898×.
+- It slips as well when it is asked for whatever number of samples the audio hardware wants. `TrackStretcher`
+  always asks for 1,024.
 - To look after the attack of a note it takes up to 1,000 samples more now and then, and everything after that is
-  heard later by as much, 50 ms at half speed. The mixer notices from the time between two blocks, and keeps that
-  much ahead.
+  heard later by as much, 50 ms at half speed. `TrackStretcher` counts them and tells the mixer when each sample
+  is really due.
 - Above normal speed, looking after attacks makes notes 60 to 85 ms late and no crisper, so there it is off.
 
-A new speed starts in a second unit while the old speed still sounds from the first, so the song goes on
-without a gap. Measured with six tracks of plucked notes, on a Mac and in the iPhone simulator: at normal speed
-every track comes within 4 ms of the clock, at other speeds nearly every note within 10 ms. That holds after
-minutes, after many loops, and after the phone has left out some sound.
+A new speed starts in a second stretcher while the old speed still sounds from the first, so the song goes on
+without a gap. `PlaybackTests/` checks the mixer (on Linux, too) and the stretcher (on a Mac). Measured over five
+minutes at every speed of the app and with every block size, the notes stay within 2 ms of the clock on average,
+and within 6 ms at half speed. They do after many loops, and after the phone has left out some sound.
 
 ## Local-first constraints
 

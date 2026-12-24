@@ -18,13 +18,13 @@ let package = Package(
                       "MusicPracticeApp.xcodeproj", "ONNXRuntime-Bridging-Header.h", "Score", "ScoreWeb", "Spotify", "app"],
             sources: ["Transcription", "Synth", "Separation", "Learning"]
         ),
-        .target(name: "TrackMixer", path: "MusicPracticeApp/Audio/TrackMixer", publicHeadersPath: ".",
+        .target(name: "TrackPlayback", path: "MusicPracticeApp/Audio/TrackMixer", publicHeadersPath: ".",
                 linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux])),
                                  .linkedFramework("AudioToolbox", .when(platforms: [.macOS, .iOS]))]),
         .testTarget(name: "TranscriptionTests", dependencies: ["MusicPracticeCore"], path: "TranscriptionTests", exclude: ["Fixtures"]),
         .testTarget(name: "SynthTests", dependencies: ["MusicPracticeCore"], path: "SynthTests"),
         .testTarget(name: "SeparationTests", dependencies: ["MusicPracticeCore"], path: "SeparationTests"),
         .testTarget(name: "LearningTests", dependencies: ["MusicPracticeCore"], path: "LearningTests"),
-        .testTarget(name: "PlaybackTests", dependencies: ["TrackMixer"], path: "PlaybackTests")
+        .testTarget(name: "PlaybackTests", dependencies: ["TrackPlayback"], path: "PlaybackTests")
     ]
 )
