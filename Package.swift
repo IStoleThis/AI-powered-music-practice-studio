@@ -19,7 +19,8 @@ let package = Package(
             sources: ["Transcription", "Synth", "Separation", "Learning"]
         ),
         .target(name: "TrackMixer", path: "MusicPracticeApp/Audio/TrackMixer", publicHeadersPath: ".",
-                linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux]))]),
+                linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux])),
+                                 .linkedFramework("AudioToolbox", .when(platforms: [.macOS, .iOS]))]),
         .testTarget(name: "TranscriptionTests", dependencies: ["MusicPracticeCore"], path: "TranscriptionTests", exclude: ["Fixtures"]),
         .testTarget(name: "SynthTests", dependencies: ["MusicPracticeCore"], path: "SynthTests"),
         .testTarget(name: "SeparationTests", dependencies: ["MusicPracticeCore"], path: "SeparationTests"),

@@ -1,5 +1,4 @@
 import AVFoundation
-import AudioToolbox
 import Combine
 import Foundation
 
@@ -31,11 +30,11 @@ final class StemPlaybackEngine {
 
     private let engine = AVAudioEngine()
     private let feeder = TrackFeeder()
-    /// The ways out of the mixer: 0 goes straight to the loudspeaker, 1 and 2 through one of these units, which
-    /// change the speed and keep the pitch. There are two so that a new speed can begin in one while the old
-    /// one still sounds in the other.
-    private let stretchers = [AVAudioUnitTimePitch(), AVAudioUnitTimePitch()]
-    /// The way out for `line`, and the one that was heard before it.
+    /// The speeds at the outlets of the mixer: 0 goes straight to the loudspeaker, 1 and 2 through a stretcher,
+    /// which changes the speed and keeps the pitch. There are two so that a new speed can begin at one while the
+    /// old one still sounds from the other.
+    private var speeds: [Float] = [1, 0, 0]
+    /// The outlet for `line`, and the one that was heard before it.
     private var outlet = 0, outletBefore = 0
     /// What is heard from its moment on.
     private var line = Line(place: 0, moment: 0, speed: 1)
@@ -49,9 +48,6 @@ final class StemPlaybackEngine {
     /// Turns the engine off a moment after the tracks stop, so pausing and playing on is instant.
     private let restAlarm = Alarm()
     private static let restDelay: TimeInterval = 2
-    /// Lets the stretchers do nothing while they aren't needed.
-    private let idleAlarm = Alarm()
-    private static let idleDelay: TimeInterval = 1
     /// Lets the next change of speed wait for the last one.
     private let speedAlarm = Alarm()
     /// Seconds of sound the audio hardware takes at a time.
@@ -61,18 +57,9 @@ final class StemPlaybackEngine {
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
         _ = HostClock.now   // sets up the clock conversion here, not on the audio thread
-        for outlet in 0...stretchers.count {
-            let source = Self.makeSource(feeder.mixer, outlet: Int32(outlet))
+        for source in Self.makeSources(feeder) {
             engine.attach(source)
-            if outlet == 0 {
-                engine.connect(source, to: engine.mainMixerNode, format: TrackFeeder.format)
-            } else {
-                let stretcher = stretchers[outlet - 1]
-                stretcher.bypass = true
-                engine.attach(stretcher)
-                engine.connect(source, to: stretcher, format: TrackFeeder.format)
-                engine.connect(stretcher, to: engine.mainMixerNode, format: TrackFeeder.format)
-            }
+            engine.connect(source, to: engine.mainMixerNode, format: TrackFeeder.format)
         }
         // iOS stops the engine when headphones come or go. The song goes on from where it is.
         changeWatch = NotificationCenter.default.publisher(for: .AVAudioEngineConfigurationChange, object: engine)
@@ -84,16 +71,26 @@ final class StemPlaybackEngine {
             }
     }
 
-    /// The render callback runs on the real-time audio thread, so it is built outside the main actor and
-    /// touches nothing but the mixer.
-    private nonisolated static func makeSource(_ mixer: OpaquePointer, outlet: Int32) -> AVAudioSourceNode {
+    /// What leaves the mixer directly, and by way of each stretcher.
+    private nonisolated static func makeSources(_ feeder: TrackFeeder) -> [AVAudioSourceNode] {
+        let mixer = feeder.mixer
+        return [makeSource { track_mixer_render(mixer, 0, $0, $1, $2, $3, 1) }] + feeder.stretchers.map { stretcher in
+            makeSource { track_stretcher_render(stretcher, $0, $1, $2, $3) }
+        }
+    }
+
+    /// `render` runs on the real-time audio thread, so all of this is built outside the main actor and touches
+    /// nothing but the mixer and the stretchers.
+    private nonisolated static func makeSource(
+        _ render: @escaping (UnsafeMutablePointer<Float>, UnsafeMutablePointer<Float>, Int32, TimeInterval) -> Bool
+    ) -> AVAudioSourceNode {
         AVAudioSourceNode(format: TrackFeeder.format) { isSilence, timestamp, frameCount, audioBufferList -> OSStatus in
             let buffers = UnsafeMutableAudioBufferListPointer(audioBufferList)
             guard buffers.count == 2, let left = buffers[0].mData?.assumingMemoryBound(to: Float.self),
                   let right = buffers[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
             let stamp = timestamp.pointee
             let moment = stamp.mFlags.contains(.hostTimeValid) ? HostClock.seconds(stamp.mHostTime) : HostClock.now
-            isSilence.pointee = ObjCBool(!track_mixer_render(mixer, outlet, left, right, Int32(frameCount), moment))
+            isSilence.pointee = ObjCBool(!render(left, right, Int32(frameCount), moment))
             return noErr
         }
     }
@@ -123,14 +120,11 @@ final class StemPlaybackEngine {
     /// Playing starts, and a jump is heard, this long after it is asked for: time to read the start of every
     /// track and to get it to the loudspeaker. Until then what was playing goes on.
     var startDelay: TimeInterval {
-        func longest(_ rate: Float) -> TimeInterval {
-            Self.stretchDelay(rate) + Double(Self.store(rate)) / TrackFeeder.format.sampleRate / Double(rate)
-        }
-        let sounding = isPlaying ? soundingOutlet : 0
-        return max(0.08, 2 * hardwareBuffer + 0.03) + max(longest(rate), sounding == 0 ? 0 : longest(stretchers[sounding - 1].rate))
+        let way = max(Self.longestWay(rate), isPlaying ? Self.longestWay(speeds[soundingOutlet]) : 0)
+        return max(0.08, 2 * hardwareBuffer + 0.03) + way
     }
 
-    /// The way out of what is heard now.
+    /// The outlet that is heard now.
     private var soundingOutlet: Int { ProcessInfo.processInfo.systemUptime >= line.moment ? outlet : outletBefore }
 
     // MARK: - Loading and playing
@@ -209,7 +203,7 @@ final class StemPlaybackEngine {
     /// on at the old speed until the new one takes over.
     func setRate(_ newRate: Float) {
         let exact = Self.exact(min(max(newRate, 0.25), 2))
-        guard exact != rate else { return }
+        guard exact != rate, feeder.canChangeSpeed else { return }
         rate = exact
         changeSpeed()
     }
@@ -236,61 +230,42 @@ final class StemPlaybackEngine {
         line = new
         lineBefore = before
         feeder.play(run, at: new.moment - delay(of: outlet), outlet: outlet)
-        for other in 0...stretchers.count where other != outlet {
+        for other in speeds.indices where other != outlet {
             feeder.end(outlet: other, at: new.moment - delay(of: other))
-        }
-        idleAlarm.set(in: Self.idleDelay) { [weak self] in
-            guard let self else { return }
-            for index in self.stretchers.indices where index + 1 != self.outlet { self.stretchers[index].bypass = true }
         }
     }
 
     // MARK: - Changing the speed
 
-    /// The way out for the speed that is set now. A new speed goes through the stretcher that isn't heard.
+    /// The outlet for the speed that is set now. A new speed begins at the stretcher that isn't heard.
     private func outletForRate() -> Int {
-        if Self.isPlain(rate) { return 0 }
+        if rate == 1 { return 0 }
         // The same speed goes on through the same one.
-        for candidate in [outlet, outletBefore] where candidate > 0 && isPlaying {
-            let stretcher = stretchers[candidate - 1]
-            if stretcher.rate == rate, !stretcher.bypass { return candidate }
-        }
-        let free = outletBefore == 1 && isPlaying ? 2 : 1, stretcher = stretchers[free - 1]
-        stretcher.rate = rate
-        // Slowed down, sound is stretched from short pieces. Few of them smear every note into an echo of
-        // itself; many keep it crisp. Faster than the song, few are enough and easier on the battery.
-        stretcher.overlap = rate < 1 ? 32 : 8
-        // Looking after the attack of each note keeps it crisp when it is stretched. Faster than the song it
-        // is as crisp without, but would come up to 80 ms late.
-        AudioUnitSetParameter(stretcher.audioUnit, kNewTimePitchParam_EnableTransientPreservation, kAudioUnitScope_Global,
-                              0, rate < 1 ? 1 : 0, 0)
-        stretcher.bypass = false
-        // Whatever is still in there would be heard, and make what follows late.
-        stretcher.reset()
-        feeder.setSpeed(Double(rate), store: Self.store(rate), ofOutlet: free)
+        if isPlaying, let same = [outlet, outletBefore].first(where: { speeds[$0] == rate }) { return same }
+        let free = outletBefore == 1 && isPlaying ? 2 : 1
+        speeds[free] = rate
+        feeder.setSpeed(Double(rate), ofOutlet: free)
         return free
     }
 
-    private static func isPlain(_ rate: Float) -> Bool { abs(rate - 1) < 0.001 }
-
-    /// A stretcher moves through the song by whole samples: for every 128 that it gives when it slows the song
-    /// down (a 32nd of the 4096 it works on), for every 512 when it speeds it up. Other speeds than these it
-    /// doesn't keep, and slips by up to two milliseconds a second. 0.9 becomes 0.898, which nobody hears.
+    /// The nearest speed that a stretcher keeps exactly: 0.9 becomes 0.898, which nobody hears. Between those it
+    /// would slip by up to two milliseconds a second.
     private static func exact(_ rate: Float) -> Float {
         let step: Float = rate < 1 ? 128 : 512
         return (rate * step).rounded() / step
     }
 
-    /// How long sound takes through an outlet.
-    private func delay(of outlet: Int) -> TimeInterval { outlet == 0 ? 0 : Self.stretchDelay(stretchers[outlet - 1].rate) }
+    /// How long sound takes from an outlet until it is heard.
+    private func delay(of outlet: Int) -> TimeInterval { Self.stretchDelay(speeds[outlet]) }
 
-    /// Half of a stretcher's 4096 samples are ahead in the song, and half are behind in what is heard.
     private static func stretchDelay(_ rate: Float) -> TimeInterval {
-        isPlain(rate) ? 0 : 2048 / TrackFeeder.format.sampleRate * (1 + 1 / Double(rate))
+        rate == 1 || rate == 0 ? 0 : track_stretcher_delay(Double(rate), TrackFeeder.format.sampleRate)
     }
 
-    /// Looking after an attack, a stretcher takes more samples to have all 4096 ahead. This is the most it takes.
-    private static func store(_ rate: Float) -> Int { rate < 1 ? Int(2048 * (1 - rate)) + 256 : 0 }
+    /// The same with all that a stretcher may be ahead.
+    private static func longestWay(_ rate: Float) -> TimeInterval {
+        rate == 1 || rate == 0 ? 0 : stretchDelay(rate) + track_stretcher_most_ahead(Double(rate), TrackFeeder.format.sampleRate)
+    }
 
     // MARK: - Levels
 

@@ -1,0 +1,19 @@
+name: Playback tests
+
+# Tests for what keeps the tracks of a song in time, at every speed (PlaybackTests). They run on a Mac, because
+# Apple's time-pitch unit does part of the work. "Transcription tests" runs those for the mixer on Linux, too.
+on:
+  push:
+    branches: ["measure/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests
+        run: swift test -c release -Xswiftc -enable-testing --filter PlaybackTests
