@@ -37,8 +37,8 @@ func write(_ name: String, rate: Double, aac: Bool = false, _ sound: (Double) ->
 
 /// The ideal: the song straight from the clock, in the right channel. The tracks only sound in the left one.
 final class Ideal: @unchecked Sendable {
-    let line = UnsafeMutablePointer<Double>.allocate(capacity: 7)   // ..., time expected next, hiccups, seconds lost
-    init() { for i in 0..<7 { line[i] = 0 } }
+    let line = UnsafeMutablePointer<Double>.allocate(capacity: 8)   // ..., time expected next, hiccups, seconds lost, hold up
+    init() { for i in 0..<8 { line[i] = 0 } }
     func node(_ rate: Double) -> AVAudioSourceNode {
         let line = self.line
         return AVAudioSourceNode(format: AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!) { _, stamp, count, list -> OSStatus in
@@ -46,6 +46,7 @@ final class Ideal: @unchecked Sendable {
             let left = buffers[0].mData!.assumingMemoryBound(to: Float.self), right = buffers[1].mData!.assumingMemoryBound(to: Float.self)
             if line[4] > 0, host - line[4] > 0.002 { line[5] += 1; line[6] += host - line[4] }
             line[4] = host + Double(count) / rate
+            if line[7] > 0 { usleep(UInt32(line[7] * 1e6)); line[7] = 0 }
             for i in 0..<Int(count) {
                 left[i] = 0
                 let t = host + Double(i) / rate
@@ -154,6 +155,23 @@ final class Ideal: @unchecked Sendable {
     try player.load(stems: six)
     let ears = Ears(player.engine)
     print("LAB length \(player.duration), tracks \(player.availableStems.count), sound card \(player.engine.outputNode.outputFormat(forBus: 0).sampleRate) Hz")
+    if ProcessInfo.processInfo.environment["LAB_ONLY"] == "hiccups" {
+        for speed in [Float(1), 0.5, 0.75, 0.9, 1.25, 1.5] {
+            player.setRate(speed); player.seek(to: 0); ears.clear(); player.play(); ears.follow(player); rest(1.2)
+            for length in [0.03, 0.07] {
+                let lost = ears.ideal.line[6], count = ears.ideal.line[5], from = Int(track_mixer_calls)
+                ears.ideal.line[7] = length
+                rest(0.3); let a = uptime(); rest(speed < 0.8 ? 2.4 : 1.8)
+                let log = (max(0, from)..<Int(track_mixer_calls)).map { ($0, track_mixer_log(Int32($0), 0), track_mixer_log(Int32($0), 1), track_mixer_log(Int32($0), 2), track_mixer_log(Int32($0), 3)) }.filter { Int($0.1) == player.outlet }
+                print("LAB hiccup at \(speed): held up for \(f(length * 1000)) ms, the sound card left out \(f((ears.ideal.line[6] - lost) * 1000)) ms in \(Int(ears.ideal.line[5] - count)) goes; notes after that off by \(notes(player, ears, from: a, to: uptime() - 0.4)) ms")
+                var line = "", before = log.first?.2 ?? 0
+                for (k, entry) in log.enumerated() where k < 45 { line += " \(f((entry.2 - before) * 1000))/\(Int(entry.3))/\(Int(entry.4))"; before = entry.2 }
+                print("LAB   time since the call before / frames / late:\(line)")
+            }
+            player.pause(); ears.follow(player); rest(0.3)
+        }
+        return
+    }
     for turn in 0..<3 {
         let asked = uptime(); player.play(); let took = uptime() - asked; ears.follow(player); rest(1.8)
         let first = ears.samples(from: asked, to: asked + 1.5).first { abs($0.1) > 1e-4 }?.0 ?? .nan
