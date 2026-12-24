@@ -17,9 +17,14 @@ extern "C" {
 /// writes every track into the run. The run starts at a moment on the host clock, and goes on until the
 /// next one takes over at its own moment, without a gap. The audio thread never waits for anything.
 ///
+/// The sound leaves through one of a few outlets: straight to the loudspeaker, or by way of something that
+/// changes its speed. A run can take over at one outlet at the moment that another ends at the other.
+///
 /// Everything but `track_mixer_render` belongs to one other thread at a time. Setting a gain and stopping
 /// may come from any thread.
 typedef struct TrackMixer TrackMixer;
+
+enum { kTrackMixerOutlets = 3 };
 
 /// Null when there is no memory for it.
 TrackMixer *track_mixer_create(double sample_rate);
@@ -47,16 +52,19 @@ void track_mixer_write(TrackMixer *mixer, int run, int track, int64_t from, cons
                        int frames);
 void track_mixer_commit(TrackMixer *mixer, int run, int64_t end);
 
-/// Lets a run take over at `host_time` (in seconds). If that has passed when the audio thread hears of it,
-/// it leaves out what is late. `speed` is how many seconds of the song go into one second.
-void track_mixer_start(TrackMixer *mixer, int run, double host_time, double speed);
+/// Lets a run take over an outlet at `host_time` (in seconds). If that has passed when the audio thread
+/// hears of it, it leaves out what is late. `speed` is how many seconds of the song go into one second.
+void track_mixer_start(TrackMixer *mixer, int outlet, int run, double host_time, double speed);
 
-/// Fades out what is heard and drops what is waiting.
+/// Ends what leaves through an outlet at `host_time`, and drops what is waiting there.
+void track_mixer_end(TrackMixer *mixer, int outlet, double host_time, double speed);
+
+/// Fades out what is heard and drops what is waiting, everywhere and now.
 void track_mixer_stop(TrackMixer *mixer);
 
-/// Audio thread: the next `frames` frames. `host_time` is when the first of them is heard, in seconds;
-/// not a number when that isn't known. False when all is silent.
-bool track_mixer_render(TrackMixer *mixer, float *left, float *right, int frames, double host_time);
+/// Audio thread: the next `frames` frames of an outlet. `host_time` is when the first of them is due, in
+/// seconds; not a number when that isn't known. False when all is silent.
+bool track_mixer_render(TrackMixer *mixer, int outlet, float *left, float *right, int frames, double host_time);
 
 #ifdef __cplusplus
 }
