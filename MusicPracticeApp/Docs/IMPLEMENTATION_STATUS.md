@@ -57,12 +57,12 @@ Implemented (details in GUITAR_SHEET_MUSIC.md):
 - On-device note detection on the guitar track with Spotify's Basic Pitch model (bundled, 230 KB) through ONNX Runtime, and a judge that keeps the real notes.
 - Playing techniques: hammer-ons and pull-offs, slides, bends and releases, vibrato, palm mutes, ringing notes, strumming directions.
 - Beats, bars and chords of the full song with two more bundled models (20 MB), key and tuning detection.
-- Score building: rhythm in halves, thirds and their divisions, swing, bars of any length, chord names, rests, ties across bar lines.
+- Score building: rhythm in halves, thirds and their divisions, swing, bars of any length, chord names, rests, ties across bar lines. The rhythm is read over the whole song, with an even pulse.
 - Chord shapes for strums, and string, fret and finger for every note (Viterbi search over playable positions).
-- Full-screen score drawn with alphaTab in notation, tab, or both, following playback with a cursor and highlighted notes. Tapping a note seeks there.
+- Full-screen score drawn with alphaTab in notation, tab, or both, following playback with an evenly moving line and highlighted notes. Tapping a note seeks there.
 - Score settings: time signature, tuning, bar-line shift, half/double tempo, key override, what to show and size, saved with the notes.
 - Unit tests for the transcription code (`swift test`, run in CI on Linux).
 
 Not yet validated:
 - Detection time, memory use and accuracy on a physical iPhone with real songs.
-- Cursor latency: the stem engine starts playback about 80 ms after its clock, so the cursor may run slightly ahead with stems.
+- Bluetooth headphones: they sound a moment later than the app reckons, so the line over the score may run slightly ahead.

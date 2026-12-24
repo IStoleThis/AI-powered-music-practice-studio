@@ -45,10 +45,10 @@ full song ──► mel spectrogram ──► Beat This! ──► BeatReader: b
 | Key | `Transcription/KeyDetector.swift` | The key in which the chords are most at home. Without chords: Krumhansl–Kessler profiles. When two keys score close together, the card says "Key (guess)". |
 | Tuning | `TuningFinder` in `Transcription/StrumShapes.swift` | The lowest notes say how far down the guitar goes, the chords whether only the lowest string is lower or all of them. |
 | Strums | `Transcription/StrumShapes.swift` | Strums get the frets of a chord shape: the app's chord library, its movable shapes and power chords. Strings the note model missed are filled in when the recording supports them. |
-| Rhythm | `Transcription/RhythmReader.swift` | 24 steps to a beat. Every beat is divided the way that fits what was played there: in halves, quarters or eighths, or in three or six. The pulse is first lined up with the guitar. Swung eighths are written even, with the swing sign. |
+| Rhythm | `Transcription/RhythmReader.swift`, `WrittenRhythm.swift`, `StrumTidying.swift`, `EvenPulse.swift` | 24 steps to a beat. Every beat is divided the way that fits what was played there: in halves, quarters or eighths, or in three or six. Swung eighths are written even, with the swing sign. See *A rhythm that doesn't rush*. |
 | Score | `Transcription/ScoreBuilder.swift` | Notes last until the next ones unless they clearly stopped early. Lengths split at bar lines with ties, and into values that keep the beats visible. |
 | Fingering | `Transcription/GuitarFingering.swift` | A Viterbi search over every playable string and fret. Slurs and slides stay on one string, bends avoid open strings, and lead lines sit in one position. |
-| Drawing | `ScoreWeb/score.js`, `Score/ScoreWebView.swift` | alphaTab 1.9 draws the score. The app sends it the playback clock, and alphaTab's external-media mode moves the cursor along the per-beat sync points. |
+| Drawing | `ScoreWeb/score.js`, `Score/ScoreWebView.swift` | alphaTab 1.9 draws the score. The app sends it the playback clock, and alphaTab's external-media mode lights up the notes along the per-beat sync points. See *The moving line*. |
 | Sound | `Learning/ScorePerformance.swift`, `Score/GuitarPartPlayer.swift` | The app's guitar plays the written notes, techniques included. |
 
 What was found is saved next to the song as `Songs/<song id>-guitar-notes.json`, so the score opens
@@ -85,6 +85,30 @@ whose notes are known:
 
 None of these recordings are in the app or in this repository; only the trees are.
 
+## A rhythm that doesn't rush
+
+A recording is never exactly on the beat, and the note model adds a few hundredths of a second. Written
+down as it stands, a crowded beat easily turns into a triplet or a run of thirty-seconds, and the app's
+guitar rushes through it. So `RhythmReader` reads the rhythm of the whole song at once:
+
+- **What the song usually does counts.** How likely each division of a beat is, is learned from the song
+  itself in three rounds. In a song of straight eighths a triplet needs much better evidence than in a
+  shuffle.
+- **A strum heard twice is one strum.** The model sometimes starts the notes of one strum a tenth of a
+  second apart. Two that close, with notes that go together, become one if that makes the rhythm plainer.
+  Real runs of sixteenths fall right on their places and stay. Notes the model itself doubted are left
+  out where they would need an odd place in the beat.
+- **The pulse is even.** Beats are found to within a few hundredths of a second, which makes the tempo
+  jump by 2 to 5% from beat to beat. `EvenPulse` keeps one tempo for as long as the music does and changes
+  it in one place. A real change of tempo still comes through.
+
+While it plays, `NotePlayer` watches the clock as well: when a busy phone leaves out a stretch of sound,
+the notes already lined up move up by as much. Otherwise they would all come late, and the ones after
+them on time.
+
+How sure the model was of each note is saved with the notes since this version. Songs saved before get
+the steadier rhythm as well, just without that last hint; finding the notes again adds it.
+
 ## How well it works
 
 Measured during development with the same code in Python (the Swift port gives the same scores).
@@ -96,7 +120,9 @@ No recording was tested with trees that had learned from it.
 | Notes in the two Guitar Pro pieces | 0.97 (0.90) |
 | Notes in guitar tracks split out of a mix | 0.78: nine in ten written notes are right, and about seven in ten played notes are found |
 | Chord names in made-up songs | root right 98.6%, major or minor right 97.4% |
-| Written rhythm in 108 made-up songs | 96% of notes on the right place, 96% of bars right |
+| Written rhythm in 108 made-up songs | 97% of notes on the right place, 96% of bars right |
+| Strums written twice in those songs | 5 of 5,324 (before the rhythm was read as a whole: 56) |
+| Triplets and other odd divisions in two real rock songs that have none | 0 (before: 30 and 11) |
 | Time signature | 4/4, 3/4 and 6/8: 99–100%; 12/8: 93%; 7/8: 86%; 5/4: 67% |
 | Same string and fret as played | strummed chords and arpeggios 84%; riffs 50%; lead lines 41% |
 
@@ -132,6 +158,19 @@ keeps what you chose.
 Like a lesson, a song has a **How to play it** card above the score, closed until it is needed: how to
 count it when it isn't plain 4/4, the chord shapes it uses most, and what the signs in its tab mean.
 When the song isn't in the tuning the guitar was in last, a card says how to retune.
+
+## The moving line
+
+Notes on a page aren't spaced by time. Four sixteenths take twice the room of the quarter note they are
+as long as, and bar lines, sharps and clefs push notes apart. alphaTab's own cursor goes straight from one
+note to the next, so it lurches: it speeds up to twice its pace and more, most of all where notes are
+crowded and at bar lines. The page moves a line of its own instead. Its way over a line of music is worked
+out as a whole, like a string pulled tight past all the notes: as straight as it can be while it is at
+most half a fret number beside each note when it sounds, with every change of speed spread over a moment.
+The browser runs it as one animation, so it stays smooth while the page is busy.
+
+In Low Power Mode, and while the phone is hot, the line takes the same way in 15 steps a second. With the
+notes hidden it goes from note to note, because an even motion would give the rhythm away.
 
 ## Zooming in while playing
 
@@ -181,8 +220,10 @@ the first bar again just before the music gets there.
   setting changes.
 - The note model was checked against Spotify's Python package on a 153-second guitar recording. The
   activations matched to within 2 × 10⁻⁷.
-- The cursor was checked on 19 song scores: of 957 beats, 954 light up at the right moment. The other
-  three are in a bar that starts before the recording does.
+- The moving line was checked on the scores of 114 made-up songs (5,995 notes) at phone size. When a note
+  sounds, the line is about 3 px from its middle, 13 at most. 99% of the time it moves at no more than 1.4
+  times its usual pace, and it never goes back. The notes light up on time in every one of them, also in
+  songs whose first bar starts before the recording does.
 - The **UI screenshots** workflow opens the score in the simulator in each layout, plays it, and runs the
   real detection on a piece played by the app's guitar.
 
