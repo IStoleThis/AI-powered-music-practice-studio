@@ -126,25 +126,25 @@ enum RiffGenerator {
         switch level {
         case 1:
             let pool = style == .folk ? notes("3:0 2:0 1:0") : notes("6:0 5:0 4:0")
-            return Plan(tab: melody(pool: pool, roots: [style == .folk ? 2 : 0], cells: [(.q, 3), (.h, 1)],
+            return Plan(tab: melody(style: style, pool: pool, roots: [style == .folk ? 2 : 0], cells: [(.q, 3), (.h, 1)],
                                     bars: 2, ending: 2, random: &random),
                         tempo: tempo(60, 70), key: .eMinor, kind: .riff,
                         hint: "Open strings only: pick each note with a down-stroke.")
         case 2:
             let folk = style == .folk
             let pool = folk ? notes("2:0 2:1 2:3 1:0 1:1 1:3") : notes("6:0 6:3 5:0 5:2")
-            return Plan(tab: melody(pool: pool, roots: folk ? [1] : [0], cells: [(.q, 4), (.h, 1), (.quarterRest, 0.6)],
+            return Plan(tab: melody(style: style, pool: pool, roots: folk ? [1] : [0], cells: [(.q, 4), (.h, 1), (.quarterRest, 0.6)],
                                     bars: 2, ending: 2, random: &random),
                         tempo: tempo(65, 80), key: folk ? .cMajor : .eMinor, kind: .riff,
                         hint: "One finger per fret: index on fret 1, middle on fret 2, ring on fret 3.")
         case 3:
             if style == .folk {
-                return Plan(tab: melody(pool: notes("3:0 3:2 2:0 2:1 2:3 1:0 1:1 1:3"), roots: [3],
+                return Plan(tab: melody(style: style, pool: notes("3:0 3:2 2:0 2:1 2:3 1:0 1:1 1:3"), roots: [3],
                                         cells: [(.q, 3), (.ee, 2), (.h, 1)], bars: 4, ending: 2, random: &random),
                             tempo: tempo(70, 90), key: .cMajor, kind: .riff,
                             hint: "Thin strings, first three frets: index on fret 1, middle on 2, ring on 3.")
             }
-            return Plan(tab: melody(pool: notes("6:0 6:3 5:0 5:2 4:0 4:2"), roots: [0, 5],
+            return Plan(tab: melody(style: style, pool: notes("6:0 6:3 5:0 5:2 4:0 4:2"), roots: [0, 5],
                                     cells: [(.q, 3), (.ee, 2), (.h, 1)], bars: 4, ending: 2, random: &random),
                         tempo: tempo(70, 90), key: .eMinor, kind: .riff,
                         hint: "Low strings, first three frets: middle finger on fret 2, ring finger on fret 3.")
@@ -192,7 +192,7 @@ enum RiffGenerator {
             return Plan(tab: powerRiff(heavy: style == .metal, random: &random), tempo: tempo(80, 100), key: .eMinor,
                         kind: .riff, hint: "Power chords: index finger on the low note, ring finger two frets higher on the next string.")
         case 7:
-            return Plan(tab: "@5 " + melody(pool: pentatonicBox, roots: [0, 5, 10], cells: [(.ee, 4), (.q, 2), (.offbeat, 1), (.dottedQuarterEighth, 1)],
+            return Plan(tab: "@5 " + melody(style: style, pool: pentatonicBox, roots: [0, 5, 10], cells: [(.ee, 4), (.q, 2), (.offbeat, 1), (.dottedQuarterEighth, 1)],
                                             bars: 4, ending: 2, random: &random),
                         tempo: tempo(70, 90), key: .aMinor, kind: .riff,
                         hint: "Pentatonic box at fret 5: index on 5, ring finger on 7, little finger on 8.")
@@ -205,7 +205,7 @@ enum RiffGenerator {
                 return Plan(tab: "@2 " + bars.joined(separator: " | "), tempo: tempo(80, 100), key: .aMajor, kind: .riff,
                             hint: "Keep your index finger on fret 2 and reach fret 4 with your ring finger.")
             }
-            return Plan(tab: "@5 " + melody(pool: bluesBox, roots: [0, 6, 12], cells: [(.ee, 4), (.q, 2), (.offbeat, 1)],
+            return Plan(tab: "@5 " + melody(style: style, pool: bluesBox, roots: [0, 6, 12], cells: [(.ee, 4), (.q, 2), (.offbeat, 1)],
                                             bars: 4, ending: 2, random: &random),
                         tempo: tempo(80, 100), key: .aMinor, kind: .riff,
                         hint: "The blue notes (fret 6 on string 5, fret 8 on string 3) are passing notes: don't stay on them.")
@@ -214,13 +214,13 @@ enum RiffGenerator {
             let waltz = random.chance(0.4)
             let pool = folk ? notes("6:3 5:0 5:2 5:3 4:0 4:2 4:4 3:0 3:2 2:0 2:1 2:3 1:0 1:2 1:3")
                             : notes("5:0 5:2 5:3 4:0 4:2 4:3 3:0 3:2 2:0 2:1 2:3 1:0 1:1 1:3")
-            return Plan(tab: melody(pool: pool, roots: folk ? [0, 7, 14] : [0, 7], cells: [(.ee, 3), (.q, 2), (.dottedQuarterEighth, 1)],
+            return Plan(tab: melody(style: style, pool: pool, roots: folk ? [0, 7, 14] : [0, 7], cells: [(.ee, 3), (.q, 2), (.dottedQuarterEighth, 1)],
                                     bars: 4, beatsPerBar: waltz ? 3 : 4, ending: waltz ? 3 : 2, random: &random),
                         tempo: tempo(80, 100), beatsPerBar: waltz ? 3 : 4, key: folk ? .gMajor : .aMinor, kind: .riff,
                         hint: "Stay in first position and alternate down and up strokes on the eighth notes.")
         default:
             if style == .blues || style == .folk {
-                return Plan(tab: "@5 " + melody(pool: pentatonicBox, roots: [0, 5, 10],
+                return Plan(tab: "@5 " + melody(style: style, pool: pentatonicBox, roots: [0, 5, 10],
                                                 cells: [(.sixteenths, 3), (.ee, 2), (.eighthTwoSixteenths, 1)],
                                                 bars: 4, ending: 2, random: &random),
                             tempo: tempo(85, 105), key: .aMinor, kind: .riff,
@@ -303,41 +303,65 @@ enum RiffGenerator {
     }
 
     /// Single-note riff: a motif, its variation, the motif again and an ending on a root.
-    private static func melody(pool: [Position], roots: [Int], cells: [(Cell, Double)], bars: Int,
+    private static func melody(style: RiffStyle, pool: [Position], roots: [Int], cells: [(Cell, Double)], bars: Int,
                                beatsPerBar: Int = 4, ending: Double, random: inout SeededRandom) -> String {
-        let bar = Double(beatsPerBar)
+        let barLength = Double(beatsPerBar)
         var index = roots[0]
-        func walk(_ steps: [Double]) -> [String] {
+
+        func walk(_ steps: [Double], contour: [Int]) -> [String] {
             var tokens: [String] = []
+            var noteNumber = 0
             var repeated = 0
             for step in steps {
                 if step < 0 {
                     tokens.append("-" + suffix(-step))
                     continue
                 }
-                var delta = random.weighted([(-2, 1), (-1, 3), (0, 1.5), (1, 3), (2, 1)])
-                if delta == 0 && repeated >= 2 { delta = index == 0 ? 1 : -1 }
+                let contourStep = contour.isEmpty ? 0 : contour[noteNumber % contour.count]
+                let randomStep = random.weighted([(-3, 0.7), (-2, 1.4), (-1, 2.5), (0, 1.0), (1, 2.5), (2, 1.4), (3, 0.7)])
+                var delta = random.chance(0.62) ? contourStep : randomStep
+                if delta == 0 && repeated >= 2 { delta = random.pick([-2, -1, 1, 2]) }
                 index = min(max(index + delta, 0), pool.count - 1)
                 repeated = delta == 0 ? repeated + 1 : 0
                 tokens.append(pool[index].token + suffix(step))
+                noteNumber += 1
             }
             return tokens
         }
-        let motifRhythm = rhythm(beats: bar, cells: cells, random: &random)
+
+        // Give each phrase its own rhythm and melodic contour. Earlier versions copied
+        // the first bar almost verbatim and changed only its final note, making generations
+        // feel like the same riff with a cosmetic ending change.
+        let motifRhythm = rhythm(beats: barLength, cells: cells, random: &random)
+        let contourSteps: [Int] = {
+            switch style {
+            case .folk: return [-2, -1, -1, 1, 1, 2]       // Mostly stepwise, singable movement.
+            case .blues: return [-3, -2, -1, 1, 2, 3]     // Wider bends and bluesy call/response.
+            case .rock: return [-3, -2, -1, 1, 2, 3, 4]   // Stronger leaps and hooks.
+            case .metal: return [-5, -3, -2, 2, 3, 5]     // Angular, wider-register phrases.
+            case .math: return [-4, -2, -1, 1, 3, 4]     // Less predictable directional changes.
+            }
+        }()
+        let motifContour = (0..<8).map { _ in random.pick(contourSteps) }
         index = roots[0]
-        let motif = walk(motifRhythm)
-        var answer = motif
-        if answer.count >= 2 {
-            // Same rhythm, a different last note.
-            let lastNote = answer.indices.last { !answer[$0].hasPrefix("-") }!
-            index = min(max(index + random.pick([-2, -1, 1, 2]), 0), pool.count - 1)
-            answer[lastNote] = pool[index].token + suffix(abs(motifRhythm[lastNote]))
-        }
+        let motif = walk(motifRhythm, contour: motifContour)
+
+        let answerRhythm = rhythm(beats: barLength, cells: cells, random: &random)
+        let answerContour = (0..<8).map { _ in random.pick(contourSteps) }
+        index = min(max(roots[0] + random.pick([-3, -1, 1, 3]), 0), pool.count - 1)
+        let answer = walk(answerRhythm, contour: answerContour)
+
+        let variationRhythm = rhythm(beats: barLength, cells: cells, random: &random)
+        let variationContour = (0..<8).map { _ in random.pick(contourSteps.reversed().map { -$0 }) }
+        index = min(max(index + random.pick([-2, 2, 3]), 0), pool.count - 1)
+        let variation = walk(variationRhythm, contour: variationContour)
+
         index = roots[0]
-        let leadIn = walk(rhythm(beats: bar - ending, cells: cells, random: &random))
+        let leadIn = walk(rhythm(beats: barLength - ending, cells: cells, random: &random),
+                          contour: (0..<8).map { _ in random.pick(contourSteps) })
         let nearestRoot = roots.min { abs($0 - index) < abs($1 - index) }!
         let close = leadIn + [pool[nearestRoot].token + suffix(ending)]
-        let body: [[String]] = bars <= 2 ? [motif] : [motif, answer, motif]
+        let body: [[String]] = bars <= 2 ? [motif] : [motif, answer, variation]
         return (body + [close]).map { $0.joined(separator: " ") }.joined(separator: " | ")
     }
 
