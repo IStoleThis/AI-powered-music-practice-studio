@@ -33,12 +33,31 @@ by where their sound comes from. That takes about a second per minute of audio.
    - candidates too small to stand alone (under 8% of the sound) join the one they sound most
      like, and there are at most four guitars.
 3. **Split.** Soft masks cut the track into one track per guitar: in-phase sound by position
-   (Gaussian weights around each guitar), out-of-phase sound by side. In every bin the masks add
-   up to one, so the guitars add back up to the guitar track exactly (better than 80 dB).
+   (Gaussian weights around each guitar), out-of-phase sound by side. What one guitar gets is taken
+   from the others, so together they are the guitar track again (better than 80 dB).
 
 The guitars are named by position: *Left guitar*, *Middle guitar*, *Right guitar*, or *Wide
 guitar* for one heard from both sides (numbered if two share a name). The sheet music then
 follows the loudest one; the picker on the sheet music card switches guitar.
+
+In the mixer, **All guitars** stands before them: one level, mute and solo for all of them together.
+That is the guitar track as it was isolated, and the most natural thing to listen to. Any one guitar
+on its own went through a mask.
+
+## Without the echo
+
+Masks leave marks, and on a guitar played alone they sound like an echo or a hollow room. Three things
+keep them down:
+
+- **A resting guitar is silent.** A fifth of what two takes at the sides play lines up in both channels
+  by chance, and used to go to the guitar in the middle: while that one rested, the others played on in
+  it, 12 dB softer. Now a panned guitar only gets sound while clearly more lines up in its place than
+  chance can explain, looking at the second around each moment. How much more depends on how many
+  tones there are, because chance evens out over many tones and not over a few.
+- **Masks follow the sound.** Each mask is averaged over five frames (0.1 seconds), louder ones counting
+  more. Bins that flicker between two guitars are what sounds watery.
+- **A panned guitar keeps its place.** It only gets what is in its place in both channels. The rest goes
+  back to the sides.
 
 ## Measured
 
@@ -48,19 +67,27 @@ strummed acoustic and the demo riff, mixed the way songs place guitars):
 
 | Mix | Found | Separation |
 |---|---|---|
-| Rhythm hard left, lead hard right | 2 | 29 dB, 29 dB |
-| Rhythm hard left, strummed acoustic hard right (overlapping all the time) | 2 | 26 dB, 26 dB |
-| Riff hard left, chords hard right | 2 | 17 dB, 14 dB |
-| The same riff and chords panned to ±0.8 | 2 | 14 dB, 11 dB |
-| Rhythm at −0.6, lead at +0.5 | 2 | 18 dB, 18 dB |
-| Rhythm at −0.4, lead at +0.4, with reverb | 2 | 15 dB, 14 dB |
-| Rhythm recorded twice (left and right), lead in the middle | 2 | 10 dB, 7 dB |
-| The same with reverb | 2 | 9 dB, 6 dB |
-| Rhythm left, lead at −0.3, acoustic right | 3 | 11 dB, 9 dB, 14 dB |
+| Rhythm hard left, lead hard right | 2 | 39 dB, 39 dB |
+| Rhythm hard left, strummed acoustic hard right (overlapping all the time) | 2 | 38 dB, 38 dB |
+| Riff hard left, chords hard right | 2 | 41 dB, 38 dB |
+| The same riff and chords panned to ±0.8 | 2 | 16 dB, 13 dB |
+| Rhythm at −0.6, lead at +0.5 | 2 | 22 dB, 22 dB |
+| Rhythm at −0.4, lead at +0.4, with reverb | 2 | 14 dB, 13 dB |
+| Rhythm recorded twice (left and right), lead in the middle | 2 | 11 dB, 8 dB |
+| The same with reverb | 2 | 10 dB, 7 dB |
+| Rhythm left, lead at −0.3, acoustic right | 3 | 11 dB, 9 dB, 15 dB |
 | Rhythm recorded twice (left and right) | 1 | – |
 | One guitar in the middle; one guitar widened with a 14 ms delay | 1 | – |
 
+A guitar track isolated from a full song is harder, because the isolation itself is not perfect. On five
+made-up band songs run through the real model, the guitar in the middle comes out at 4.0 dB on average
+(2.0 before the steps above) and the ones at the sides at 7.8 dB (7.4). While the middle guitar rests,
+what is left of the others in it is 31 dB down instead of 12.
+
 ## Known limits
+
+- One guitar on its own still sounds less natural than all of them together, most of all a quiet one in
+  the middle of a dense song. Echo and reverb that were played or mixed into the recording stay, too.
 
 - Guitars at the same position (two guitars both in the middle) stay together.
 - A guitar recorded with two spaced microphones, or with stereo chorus, can come out as two

@@ -45,6 +45,8 @@ struct SongProject: Identifiable, Codable, Equatable {
     /// The guitar track file last searched for separate guitars, so the app doesn't offer to
     /// search it again.
     var checkedGuitarFile: String?
+    /// The `GuitarPartSplitter.version` that made the separate guitars; nil for the first.
+    var guitarSplit: Int?
 
     init(id: UUID = UUID(), title: String, fileName: String, importedAt: Date = .now, stems: [StemAsset] = []) {
         self.id = id
@@ -55,7 +57,7 @@ struct SongProject: Identifiable, Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, fileName, importedAt, stems, tabPart, checkedGuitarFile
+        case id, title, fileName, importedAt, stems, tabPart, checkedGuitarFile, guitarSplit
     }
 
     init(from decoder: Decoder) throws {
@@ -67,6 +69,7 @@ struct SongProject: Identifiable, Codable, Equatable {
         stems = try values.decodeIfPresent([StemAsset].self, forKey: .stems) ?? []
         tabPart = try? values.decodeIfPresent(InstrumentStem.self, forKey: .tabPart)
         checkedGuitarFile = try values.decodeIfPresent(String.self, forKey: .checkedGuitarFile)
+        guitarSplit = try values.decodeIfPresent(Int.self, forKey: .guitarSplit)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -78,6 +81,7 @@ struct SongProject: Identifiable, Codable, Equatable {
         try values.encode(stems, forKey: .stems)
         try values.encodeIfPresent(tabPart, forKey: .tabPart)
         try values.encodeIfPresent(checkedGuitarFile, forKey: .checkedGuitarFile)
+        try values.encodeIfPresent(guitarSplit, forKey: .guitarSplit)
     }
 }
 

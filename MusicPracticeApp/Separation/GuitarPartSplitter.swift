@@ -43,6 +43,8 @@ enum GuitarPartSplitter {
     static let hop = 1024
     /// At most this many parts; any more are merged into the ones they sound most like.
     static let maximumParts = 4
+    /// Goes up when the same track would now be split clearly better, so the app can offer to do it again.
+    static let version = 2
 
     /// A place in the stereo field where guitar sound gathers.
     struct Region: Equatable {

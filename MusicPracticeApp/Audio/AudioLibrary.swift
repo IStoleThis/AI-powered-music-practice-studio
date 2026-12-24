@@ -649,9 +649,17 @@ final class AudioLibrary: ObservableObject {
         return song.checkedGuitarFile != guitar.fileName
     }
 
+    /// True when the separate guitars were split by an earlier version of the app, which left more of
+    /// each in the others.
+    var canSplitGuitarsCleaner: Bool {
+        !guitarParts.isEmpty && stemURL(for: .guitar) != nil
+            && (currentSong?.guitarSplit ?? 1) < GuitarPartSplitter.version
+    }
+
     /// Looks for separate guitars in the current song's guitar track and, when there are
     /// several, gives each its own track (replacing the guitar track in the mix) and points the
-    /// sheet music at the loudest. Returns what was found.
+    /// sheet music at the loudest. Splitting again keeps the sheet music where it is. Returns what
+    /// was found.
     @discardableResult
     func splitGuitarParts(using splitter: GuitarPartSplitService) async throws -> GuitarSplitResult {
         guard var project = currentSong else {
@@ -670,14 +678,18 @@ final class AudioLibrary: ObservableObject {
         }
         project = latest
         project.checkedGuitarFile = guitar.fileName
+        project.guitarSplit = GuitarPartSplitter.version
         guard result.foundSeveral else {
             update(project)
             return result
         }
         let originalProject = project
+        let followed = project.tabPart
         let previousParts = Self.removeGuitarParts(from: &project)
         project.stems.append(contentsOf: result.parts)
-        if let loudest = result.shares.indices.max(by: { result.shares[$0] < result.shares[$1] }) {
+        if !previousParts.isEmpty, followed == nil || result.parts.contains(where: { $0.instrument == followed }) {
+            project.tabPart = followed
+        } else if let loudest = result.shares.indices.max(by: { result.shares[$0] < result.shares[$1] }) {
             project.tabPart = result.parts[loudest].instrument
         }
         if currentSong?.id == project.id {
@@ -690,8 +702,13 @@ final class AudioLibrary: ObservableObject {
             }
         }
         update(project)
-        // Old notes for these track names belong to the old guitars: remove them before reading.
-        deleteGuitarParts(previousParts, of: project.id)
+        // Old notes for these track names belong to the old guitars: remove them before reading. A
+        // guitar that was found again keeps its notes until new ones are found.
+        let foundAgain = previousParts.filter { old in
+            result.parts.contains { $0.instrument == old.instrument && $0.label == old.label }
+        }
+        deleteFiles(of: foundAgain)
+        deleteGuitarParts(previousParts.filter { !foundAgain.contains($0) }, of: project.id)
         if currentSong?.id == project.id {
             tabPart = Self.resolvedTabPart(project.tabPart, in: project)
             guitarTranscription = readTranscription(for: project.id, part: tabPart)

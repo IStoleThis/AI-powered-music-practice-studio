@@ -182,8 +182,14 @@ struct PracticeView: View {
             if library.availableStems.isEmpty {
                 if !isSplitting { splitPrompt }
             } else {
-                if library.canLookForGuitarParts && !isSplitting && !sixStemSeparator.isBusy && !guitarSplitter.isBusy {
-                    guitarPartsPrompt
+                if !isSplitting && !guitarSplitter.isBusy {
+                    if library.canLookForGuitarParts {
+                        guitarPrompt("More than one guitar?", "Give each guitar its own track and tab.",
+                                     button: "Find each", label: "Find each guitar")
+                    } else if library.canSplitGuitarsCleaner {
+                        guitarPrompt("Cleaner guitars", "The app got better at splitting them.",
+                                     button: "Split again", label: "Split the guitars again")
+                    }
                 }
                 Picker("Play", selection: Binding(get: { library.playbackSource },
                                                   set: { library.setPlaybackSource($0) })) {
@@ -232,29 +238,30 @@ struct PracticeView: View {
         return nil
     }
 
-    /// Offered when the song has a guitar track that hasn't been searched for separate guitars.
-    private var guitarPartsPrompt: some View {
+    /// Offered when the song has a guitar track that hasn't been searched for separate guitars, or
+    /// guitars that were split before the app got better at it.
+    private func guitarPrompt(_ title: String, _ text: String, button: String, label: String) -> some View {
         HStack(spacing: 12) {
             InstrumentIcon(stem: .guitar, size: 15)
                 .frame(width: 34, height: 34)
                 .background(InstrumentStem.guitar.color.opacity(0.18), in: Circle())
             VStack(alignment: .leading, spacing: 2) {
-                Text("More than one guitar?")
+                Text(title)
                     .font(.rounded(.subheadline, weight: .bold))
-                Text("Give each guitar its own track and tab.")
+                Text(text)
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            Button("Find each") { findGuitars() }
+            Button(button) { findGuitars() }
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(Theme.accentGradient, in: Capsule())
                 .buttonStyle(.plain)
-                .accessibilityLabel("Find each guitar")
+                .accessibilityLabel(label)
         }
         .padding(12)
         .background(InstrumentStem.guitar.color.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -417,6 +424,7 @@ struct PracticeView: View {
             do {
                 let result = try await library.splitGuitarParts(using: guitarSplitter)
                 if result.foundSeveral {
+                    soloStem = nil   // new tracks, all of them on
                     Haptics.success()
                     if library.playbackSource != .mix { library.setPlaybackSource(.mix) }
                 }
