@@ -71,11 +71,17 @@ final class StemPlaybackEngine {
             }
     }
 
-    /// What leaves the mixer directly, and by way of each stretcher.
+    /// What leaves the mixer directly, and by way of each stretcher. They keep the feeder, so that the mixer is
+    /// there for as long as the audio thread may ask for sound.
     private nonisolated static func makeSources(_ feeder: TrackFeeder) -> [AVAudioSourceNode] {
         let mixer = feeder.mixer
-        return [makeSource { track_mixer_render(mixer, 0, $0, $1, $2, $3, 1) }] + feeder.stretchers.map { stretcher in
-            makeSource { track_stretcher_render(stretcher, $0, $1, $2, $3) }
+        let direct = makeSource { left, right, frames, moment in
+            withExtendedLifetime(feeder) { track_mixer_render(mixer, 0, left, right, frames, moment, 1) }
+        }
+        return [direct] + feeder.stretchers.map { stretcher in
+            makeSource { left, right, frames, moment in
+                withExtendedLifetime(feeder) { track_stretcher_render(stretcher, left, right, frames, moment) }
+            }
         }
     }
 
