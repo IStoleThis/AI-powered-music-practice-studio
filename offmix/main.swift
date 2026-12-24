@@ -40,6 +40,7 @@ final class Player {
         engine.attach(source); engine.attach(unit)
         engine.connect(source, to: unit, format: format); engine.connect(unit, to: engine.mainMixerNode, format: format)
         unit.rate = rate; set(unit)
+        track_mixer_set_speed(mixer, 1, Double(rate), rate < 1 ? Int32(2048 * (1 - rate)) + 256 : 0)
         try engine.start()
     }
     deinit { engine.stop(); track_mixer_destroy(mixer); left.deallocate() }
@@ -54,11 +55,11 @@ final class Player {
             }
         }
     }
-    func play(from place: Double, at moment: Double, speed: Double) {
+    func play(from place: Double, at moment: Double) {
         let run = track_mixer_new_run(mixer)
         guard run >= 0 else { print("LAB no run"); return }
         runs.append((run, Int((place * S).rounded()))); fill()
-        track_mixer_start(mixer, 1, run, moment, speed)
+        track_mixer_start(mixer, 1, run, moment)
     }
     func render(_ seconds: Double) throws {
         let end = out.count + Int(seconds * S)
@@ -82,6 +83,8 @@ final class Player {
 }
 func median(_ x: [Double]) -> Double { let s = x.filter { !$0.isNaN }.sorted(); return s.isEmpty ? .nan : s[s.count / 2] }
 func stretchDelay(_ rate: Double) -> Double { 2048 / S * (1 + 1 / rate) }
+/// As in the app.
+func exact(_ rate: Float) -> Float { let step: Float = rate < 1 ? 128 : 512; return (rate * step).rounded() / step }
 func setUp(_ unit: AVAudioUnitTimePitch) {
     let slow = unit.rate < 1
     unit.overlap = slow ? 32 : 8
@@ -90,11 +93,11 @@ func setUp(_ unit: AVAudioUnitTimePitch) {
 print("LAB begins")
 // Every speed of the app, straight on.
 for step in stride(from: 50, through: 150, by: 5) where step != 100 {
-    let rate = Float(step) / 100, r = Double(rate)
+    let rate = exact(Float(step) / 100), r = Double(rate)
     let p = try Player(rate, setUp)
     try p.render(0.3)
     let moment = 100.6, seconds = 90.0
-    p.play(from: 1, at: moment - stretchDelay(r), speed: r)
+    p.play(from: 1, at: moment - stretchDelay(r))
     try p.render(seconds)
     var line = "", from = 0.0
     for to in [3.0, 10, 20, 40, 60, 90] {
@@ -106,14 +109,14 @@ for step in stride(from: 50, through: 150, by: 5) where step != 100 {
     print("LAB \(rate): notes late by, ms:\(line)")
 }
 // Loops of two seconds of the song.
-for rate in [Float(0.5), 0.6, 0.75, 0.8, 0.9, 1.1] {
+for rate in [Float(0.5), 0.6, 0.75, 0.8, 0.9, 1.1].map(exact) {
     let r = Double(rate), p = try Player(rate, setUp)
     try p.render(0.3)
     var moment = 100.6, late: [Double] = []
     for _ in 0..<20 {
-        p.play(from: 1.25, at: moment - stretchDelay(r), speed: r)
+        p.play(from: 1.25, at: moment - stretchDelay(r))
         let end = moment + 2 / r
-        while p.now < end - 0.3 { try p.render(1024 / S) }
+        while p.now < end - 0.35 { try p.render(1024 / S) }
         moment = end
     }
     try p.render(1)
@@ -122,4 +125,23 @@ for rate in [Float(0.5), 0.6, 0.75, 0.8, 0.9, 1.1] {
     var line = ""
     for k in 0..<5 { line += " \(f0(median(Array(late[(k * 16)..<(k * 16 + 16)]))))" }
     print("LAB \(rate) twenty loops: notes late by, ms:\(line)")
+}
+
+// The phone is busy three times, and leaves out 60 ms each.
+for rate in [Float(0.5), 0.6, 0.75, 0.9, 1.25].map(exact) {
+    let r = Double(rate), p = try Player(rate, setUp)
+    try p.render(0.3)
+    let moment = 100.6
+    p.play(from: 1, at: moment - stretchDelay(r))
+    var line = "", lost = 0.0
+    for _ in 0..<4 {
+        let from = p.now
+        try p.render(6)
+        var late: [Double] = []
+        // What is in `out` comes that much later on the clock.
+        for k in 3..<60 { let due = moment + (0.5 * Double(k) - 1) / r; if due > from + 0.6, due < p.now - 0.5 { late.append(p.lateness(due - lost)) } }
+        line += " \(f0(median(late)))"
+        p.now += 0.06; lost += 0.06
+    }
+    print("LAB \(rate) with hiccups: notes late by, ms:\(line)")
 }

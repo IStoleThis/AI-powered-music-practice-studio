@@ -23,6 +23,8 @@ enum {
     // late that sound must have been left out, it skips that much at once.
     DRIFT = 4,
     HICCUP = 220,
+    // From block to block an outlet takes a frame more or less, by rounding. More than this is for its store.
+    ROUNDING = 8,
     // Longest block in which that can be done (longer ones wait for the next chance), and the frames around
     // it that are needed for it.
     LONGEST = 8192,
@@ -38,18 +40,26 @@ typedef struct {
     float *samples;
     // Frames written, and frames the audio thread is done with.
     atomic_llong written, played;
-    double start, speed;
+    double start;
     atomic_bool in_use;
 } Run;
 
 typedef struct {
     // From the other thread to the audio thread: the next run, or STOP.
     atomic_int mail;
+    _Atomic double speed;
+    // The most that what changes the speed there takes in store, and whether it is still as empty as it began.
+    atomic_int store;
+    atomic_bool is_new;
     // The audio thread's own: the run that is heard, the one that waits and the one that fades out; frames
     // left of fading in and out; and the gains as they are now.
     int current, next, leaving;
     int rising, falling;
     float heard[MAX_TRACKS];
+    // The time of the last block (0 when it wasn't known) and its frames, and how many frames are in store.
+    double last_time;
+    int last_frames;
+    double ahead;
 } Outlet;
 
 struct TrackMixer {
@@ -79,6 +89,7 @@ static void forget_runs(TrackMixer *mixer) {
         outlet->current = NOTHING;
         outlet->next = NOTHING;
         outlet->leaving = NOTHING;
+        outlet->last_time = 0;
     }
     for (int i = 0; i < RUNS + ENDS; i++) atomic_store(&mixer->runs[i].in_use, false);
 }
@@ -99,7 +110,12 @@ TrackMixer *track_mixer_create(double sample_rate) {
         atomic_init(&mixer->runs[i].in_use, false);
     }
     for (int t = 0; t < MAX_TRACKS; t++) atomic_init(&mixer->gain[t], 1);
-    for (int o = 0; o < kTrackMixerOutlets; o++) atomic_init(&mixer->outlets[o].mail, NOTHING);
+    for (int o = 0; o < kTrackMixerOutlets; o++) {
+        atomic_init(&mixer->outlets[o].mail, NOTHING);
+        atomic_init(&mixer->outlets[o].speed, 1);
+        atomic_init(&mixer->outlets[o].store, 0);
+        atomic_init(&mixer->outlets[o].is_new, true);
+    }
     atomic_init(&mixer->closed, false);
     atomic_init(&mixer->busy, false);
     forget_runs(mixer);
@@ -188,15 +204,20 @@ static void send(TrackMixer *mixer, int outlet, int news) {
     let_go(mixer, atomic_exchange_explicit(&mixer->outlets[outlet].mail, news, memory_order_acq_rel));
 }
 
-void track_mixer_start(TrackMixer *mixer, int outlet, int run, double host_time, double speed) {
+void track_mixer_set_speed(TrackMixer *mixer, int outlet, double speed, int store) {
+    atomic_store(&mixer->outlets[outlet].speed, speed);
+    atomic_store(&mixer->outlets[outlet].store, store);
+    atomic_store(&mixer->outlets[outlet].is_new, true);
+}
+
+void track_mixer_start(TrackMixer *mixer, int outlet, int run, double host_time) {
     mixer->runs[run].start = host_time;
-    mixer->runs[run].speed = speed;
     send(mixer, outlet, run);
 }
 
-void track_mixer_end(TrackMixer *mixer, int outlet, double host_time, double speed) {
+void track_mixer_end(TrackMixer *mixer, int outlet, double host_time) {
     int end = unused_run(mixer, RUNS, ENDS);
-    if (end >= 0) track_mixer_start(mixer, outlet, end, host_time, speed); else send(mixer, outlet, STOP);
+    if (end >= 0) track_mixer_start(mixer, outlet, end, host_time); else send(mixer, outlet, STOP);
 }
 
 void track_mixer_stop(TrackMixer *mixer) {
@@ -298,13 +319,35 @@ static void go_on(TrackMixer *mixer, Outlet *outlet, int at, int count, int more
     else add(mixer, run, block->left + at, block->right + at, at, count, block);
 }
 
-// Compares the run that is heard with the clock. Returns how many frames more than it gives it should take in
-// this block: -1, 0 or 1.
-static int keep_time(TrackMixer *mixer, Outlet *outlet, double host_time) {
+// How many frames of the song pass at an outlet from `from` to `to`.
+static double frames_between(const TrackMixer *mixer, const Outlet *outlet, double from, double to) {
+    return (to - from) * mixer->sample_rate * atomic_load_explicit(&outlet->speed, memory_order_relaxed);
+}
+
+// Finds out how many frames what comes after an outlet has in store, from what it took for the last block and
+// the time that block lasted. Sound that was left out isn't in store: `keep_time` sees to that. Returns how
+// many frames of this block it has taken already, because it can take one in parts.
+static int take_stock(TrackMixer *mixer, Outlet *outlet, int frames, double host_time) {
+    int before = host_time > 0 && host_time == outlet->last_time ? outlet->last_frames : 0;
+    if (atomic_load(&outlet->is_new)) {
+        outlet->ahead = 0;
+    } else if (outlet->last_time > 0 && host_time > outlet->last_time) {
+        double more = outlet->last_frames - frames_between(mixer, outlet, outlet->last_time, host_time);
+        double store = atomic_load_explicit(&outlet->store, memory_order_relaxed);
+        if (more > ROUNDING || (more < -ROUNDING && more > -HICCUP)) outlet->ahead = fmax(0, fmin(outlet->ahead + more, store));
+    }
+    outlet->last_time = host_time;
+    outlet->last_frames = before + frames;
+    return before;
+}
+
+// Compares the run that is heard with the clock. `before` frames of this block are played already. Returns how
+// many frames more than it gives it should take now: -1, 0 or 1.
+static int keep_time(TrackMixer *mixer, Outlet *outlet, double host_time, int before) {
     if (outlet->current == NOTHING) return 0;
     Run *run = &mixer->runs[outlet->current];
     long long played = atomic_load_explicit(&run->played, memory_order_relaxed);
-    double late = (host_time - run->start) * mixer->sample_rate * run->speed - (double)played;
+    double late = frames_between(mixer, outlet, run->start, host_time) + before + outlet->ahead - (double)played;
     if (late > HICCUP) {
         atomic_store_explicit(&run->played, played + llround(late), memory_order_release);
         outlet->rising = FADE_IN;
@@ -353,15 +396,15 @@ static bool render(TrackMixer *mixer, Outlet *outlet, float *left, float *right,
 
     // When the next run takes over, in frames from here.
     bool knows_time = isfinite(host_time) && host_time > 0;
+    int before = take_stock(mixer, outlet, frames, knows_time ? host_time : 0);
     double until = INFINITY;
     if (outlet->next != NOTHING && knows_time) {
-        const Run *next = &mixer->runs[outlet->next];
-        until = round((next->start - host_time) * mixer->sample_rate * next->speed);
+        until = round(frames_between(mixer, outlet, host_time, mixer->runs[outlet->next].start) - before - outlet->ahead);
     }
     int turn = until >= frames ? frames : until > 0 ? (int)until : 0;
 
     fade_out(mixer, outlet, 0, &block);
-    go_on(mixer, outlet, 0, turn, knows_time ? keep_time(mixer, outlet, host_time) : 0, &block);
+    go_on(mixer, outlet, 0, turn, knows_time ? keep_time(mixer, outlet, host_time, before) : 0, &block);
     if (until < frames) {
         if (outlet->current != NOTHING) {
             // The old run goes on for a moment while the new one starts.
@@ -373,6 +416,7 @@ static bool render(TrackMixer *mixer, Outlet *outlet, float *left, float *right,
             if (until < 0) atomic_store_explicit(&run->played, (long long)-until, memory_order_release);
             outlet->current = outlet->next;
             outlet->rising = FADE_IN;
+            atomic_store(&outlet->is_new, false);
             go_on(mixer, outlet, turn, frames - turn, 0, &block);
             sounds = true;
         } else {
