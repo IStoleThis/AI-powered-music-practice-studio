@@ -38,6 +38,9 @@ final class AudioLibrary: ObservableObject {
             stemEngine.setRate(playbackRate)
         }
     }
+    /// The speed at which the song goes on. When `playbackRate` changes, the separated tracks take a moment to
+    /// follow.
+    var heardRate: Float { isStemMixPlaying ? stemEngine.heardRate : playbackRate }
     /// What `togglePlayback()` plays. Every screen shares it, so the play buttons always agree.
     @Published private(set) var playbackSource: PlaybackSource = .original
 

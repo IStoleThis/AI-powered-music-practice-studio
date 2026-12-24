@@ -505,7 +505,7 @@ struct SheetMusicView: View {
         if library.isAnythingPlaying, let span = repeatSpan, span.turnsBack(from: time) {
             // Playing starts a moment after a jump, so jump that much early: the first beat comes
             // right after the last, in time.
-            let wait = (span.end - time) / Double(max(library.playbackRate, 0.01)) - library.jumpDelay
+            let wait = (span.end - time) / Double(max(library.heardRate, 0.01)) - library.jumpDelay
             if wait <= 0, time > span.start + 0.01 {
                 guitarPart.turnBack()
                 startNextRound()
@@ -519,7 +519,7 @@ struct SheetMusicView: View {
             }
         }
         let playsTab = effectiveSound == .tab && library.isAnythingPlaying
-        guitarPart.update(time: time, rate: Double(library.playbackRate),
+        guitarPart.update(time: time, rate: Double(library.heardRate),
                           heardAt: playsTab ? library.hostTime(atSongTime: time) : nil,
                           limit: limit)
     }
@@ -574,7 +574,7 @@ struct SheetMusicView: View {
         let turn = bar.end - bar.lastCount / 2
         library.duckStem(.drums, isSilent(time < turn ? count : count + 1))
         guard time < turn, isSilent(count) != isSilent(count + 1) else { return }
-        let wait = (turn - time) / Double(max(library.playbackRate, 0.01))
+        let wait = (turn - time) / Double(max(library.heardRate, 0.01))
         if wait < PlaybackClock.interval * 1.5 {
             clickAlarm.set(in: wait + 0.002) { gateClick(at: library.livePlaybackTime) }
         }
