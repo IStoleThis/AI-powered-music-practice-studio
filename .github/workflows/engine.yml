@@ -1,0 +1,19 @@
+name: Lab engine
+on:
+  push:
+    branches: ["measure/**"]
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run
+        run: |
+          mkdir work && cp MusicPracticeApp/Audio/StemPlaybackEngine.swift MusicPracticeApp/Audio/TrackFeeder.swift MusicPracticeApp/Audio/PlaybackClock.swift MusicPracticeApp/Models/SongProject.swift MusicPracticeApp/Audio/TrackMixer/TrackMixer.* enginelab/main.swift work/ && cd work
+          sed -i '' 's/try? AVAudioSession.sharedInstance().setCategory.*//; s/hardwareBuffer = AVAudioSession.sharedInstance().ioBufferDuration/hardwareBuffer = 1024 \/ 44100/; s/private let engine = /let engine = /' StemPlaybackEngine.swift
+          clang -O2 -Wall -Wextra -c TrackMixer.c -o TrackMixer.o
+          swiftc -O -swift-version 5 -import-objc-header TrackMixer.h *.swift TrackMixer.o -o lab 2>&1 | grep -E "error|warning" | sort -u | head -40 || true
+          ./lab || echo "LAB ended with $?"

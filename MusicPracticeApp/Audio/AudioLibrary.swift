@@ -58,7 +58,7 @@ final class AudioLibrary: ObservableObject {
 
     /// Seconds from asking for a jump while playing to hearing the new place. Jumping back this much
     /// before the end of a bar brings in the next beat exactly on time.
-    var jumpDelay: TimeInterval { isStemMixPlaying ? StemPlaybackEngine.startDelay : 0.02 }
+    var jumpDelay: TimeInterval { isStemMixPlaying ? stemEngine.startDelay : 0.02 }
 
     /// The song position at the last tick or jump.
     private(set) var currentTime: TimeInterval {

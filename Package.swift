@@ -1,7 +1,8 @@
 // swift-tools-version:5.9
 // Builds the app's plain-Swift code (no iOS frameworks) on its own so its unit tests run with
 // `swift test` on Linux or macOS: note, beat, key and score detection, the guitar synth,
-// finding and splitting the separate guitars in a guitar track, and the guitar course.
+// finding and splitting the separate guitars in a guitar track, the mixer that keeps a song's tracks in
+// step, and the guitar course.
 // The iOS app itself is built from MusicPracticeApp/MusicPracticeApp.xcodeproj.
 import PackageDescription
 
@@ -17,9 +18,12 @@ let package = Package(
                       "MusicPracticeApp.xcodeproj", "ONNXRuntime-Bridging-Header.h", "Score", "ScoreWeb", "Spotify", "app"],
             sources: ["Transcription", "Synth", "Separation", "Learning"]
         ),
+        .target(name: "TrackMixer", path: "MusicPracticeApp/Audio/TrackMixer", publicHeadersPath: ".",
+                linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux]))]),
         .testTarget(name: "TranscriptionTests", dependencies: ["MusicPracticeCore"], path: "TranscriptionTests", exclude: ["Fixtures"]),
         .testTarget(name: "SynthTests", dependencies: ["MusicPracticeCore"], path: "SynthTests"),
         .testTarget(name: "SeparationTests", dependencies: ["MusicPracticeCore"], path: "SeparationTests"),
-        .testTarget(name: "LearningTests", dependencies: ["MusicPracticeCore"], path: "LearningTests")
+        .testTarget(name: "LearningTests", dependencies: ["MusicPracticeCore"], path: "LearningTests"),
+        .testTarget(name: "PlaybackTests", dependencies: ["TrackMixer"], path: "PlaybackTests")
     ]
 )
