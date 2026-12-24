@@ -9,6 +9,8 @@ final class TrackFeeder: @unchecked Sendable {
 
     /// For the audio thread.
     let mixer: OpaquePointer
+    /// These play what leaves the mixer through outlets 1 and 2 at other speeds.
+    let stretchers: [OpaquePointer]
 
     /// Frames read at a time.
     fileprivate static let piece = 4096
@@ -38,12 +40,14 @@ final class TrackFeeder: @unchecked Sendable {
     init() {
         guard let mixer = track_mixer_create(Self.format.sampleRate) else { fatalError("Out of memory") }
         self.mixer = mixer
+        stretchers = [1, 2].compactMap { track_stretcher_create(mixer, $0, Self.format.sampleRate) }
         left.initialize(repeating: 0, count: Self.piece)
         right.initialize(repeating: 0, count: Self.piece)
     }
 
     deinit {
         timer?.cancel()
+        for stretcher in stretchers { track_stretcher_destroy(stretcher) }
         track_mixer_destroy(mixer)
         left.deallocate()
         right.deallocate()
@@ -90,11 +94,11 @@ final class TrackFeeder: @unchecked Sendable {
         }
     }
 
-    /// For an outlet with something behind it that changes the speed, and that has just been emptied. `store`:
-    /// how many frames more than the speed calls for it may come to take, to look ahead.
-    func setSpeed(_ speed: Double, store: Int, ofOutlet outlet: Int) {
-        track_mixer_set_speed(mixer, Int32(outlet), speed, Int32(store))
-    }
+    /// The time-pitch unit comes with iOS, so this has always been true.
+    var canChangeSpeed: Bool { stretchers.count == 2 }
+
+    /// Lets the stretcher at an outlet (1 or 2) begin anew at a speed.
+    func setSpeed(_ speed: Double, ofOutlet outlet: Int) { track_stretcher_set_speed(stretchers[outlet - 1], speed) }
 
     /// Lets what `prepare` has read leave through an outlet at `moment` on the host clock. What plays goes on
     /// until then.
