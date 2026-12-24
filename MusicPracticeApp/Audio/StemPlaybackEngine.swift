@@ -231,14 +231,13 @@ final class StemPlaybackEngine {
 
     /// Lets the song go on along `new` from its moment on. Whatever is heard now ends there.
     private func begin(_ run: Int32, _ new: Line, after before: Line?) {
+        let inUse = Set([outlet, outletBefore])
         outletBefore = soundingOutlet
         outlet = outletForRate()
         line = new
         lineBefore = before
         feeder.play(run, at: new.moment - delay(of: outlet), outlet: outlet)
-        for other in speeds.indices where other != outlet {
-            feeder.end(outlet: other, at: new.moment - delay(of: other))
-        }
+        for other in inUse where other != outlet { feeder.end(outlet: other, at: new.moment - delay(of: other)) }
     }
 
     // MARK: - Changing the speed
