@@ -5,6 +5,13 @@ import SwiftUI
 import UIKit
 
 /// What the play button plays.
+enum SheetMusicSource: String, CaseIterable, Identifiable {
+    case guitarPart
+    case wholeSong
+    var id: String { rawValue }
+    var title: String { self == .guitarPart ? "Guitar part" : "Whole song → guitar" }
+}
+
 enum PlaybackSource: String, CaseIterable, Identifiable {
     /// The song as imported.
     case original
@@ -27,6 +34,11 @@ final class AudioLibrary: ObservableObject {
     @Published private(set) var duration: TimeInterval = 0
     /// Notes, beat and key detected in the guitar the sheet music follows (`tabPart`), if any.
     @Published private(set) var guitarTranscription: GuitarTranscription?
+    @Published private(set) var wholeSongTranscription: GuitarTranscription?
+    @Published var sheetMusicSource: SheetMusicSource = .guitarPart
+    var sheetMusicTranscription: GuitarTranscription? {
+        sheetMusicSource == .wholeSong ? wholeSongTranscription : guitarTranscription
+    }
     /// The guitar the sheet music follows: `.guitar` (the whole guitar track) or, when the guitar
     /// track was split into separate guitars, one of them.
     @Published private(set) var tabPart: InstrumentStem = .guitar
@@ -358,6 +370,8 @@ final class AudioLibrary: ObservableObject {
         currentTime = 0
         tabPart = Self.resolvedTabPart(refreshed.tabPart, in: refreshed)
         guitarTranscription = readTranscription(for: refreshed.id, part: tabPart)
+        wholeSongTranscription = readWholeSongTranscription(for: refreshed.id)
+        sheetMusicSource = .guitarPart
         do {
             try loadStemFiles(for: refreshed)
         } catch {
@@ -418,6 +432,8 @@ final class AudioLibrary: ObservableObject {
         currentLesson = nil
         duration = 0
         guitarTranscription = nil
+        wholeSongTranscription = nil
+        sheetMusicSource = .guitarPart
         tabPart = .guitar
         try? stemEngine.load(stems: [:])
         availableStems = []
@@ -557,6 +573,7 @@ final class AudioLibrary: ObservableObject {
             mutedStems = []
             stemVolumes = [:]
             guitarTranscription = nil
+            wholeSongTranscription = nil
             tabPart = .guitar
             playbackSource = .original
         }
@@ -566,6 +583,7 @@ final class AudioLibrary: ObservableObject {
         for part in [InstrumentStem.guitar] + InstrumentStem.guitarParts {
             try? FileManager.default.removeItem(at: transcriptionURL(for: song.id, part: part))
         }
+        try? FileManager.default.removeItem(at: wholeSongTranscriptionURL(for: song.id))
         songs.removeAll { $0.id == song.id }
         saveLibrary()
     }
@@ -812,13 +830,39 @@ final class AudioLibrary: ObservableObject {
         if currentSong?.id == song.id && tabPart == part { guitarTranscription = result }
     }
 
-    /// Saves changes to how the score is laid out (time signature, bar lines, tempo, key).
+    /// Transcribes the original full mix, then writes the detected pitched material as a playable guitar arrangement.
+    func transcribeWholeSong(using transcriber: GuitarTranscriber) async throws {
+        guard let song = currentSong else {
+            throw NSError(domain: "MusicPractice", code: 5, userInfo: [NSLocalizedDescriptionKey: "Choose a song first."])
+        }
+        let sourceURL = songsDirectory.appendingPathComponent(song.fileName)
+        let result = try await transcriber.transcribeWholeSong(songURL: sourceURL)
+        guard currentSong?.id == song.id else { return }
+        var arranged = result
+        if let previous = readWholeSongTranscription(for: song.id) {
+            arranged.adoptSettings(of: previous, isSameGuitar: true)
+        } else if let previousGuitar = guitarTranscription {
+            arranged.adoptSettings(of: previousGuitar, isSameGuitar: false)
+        }
+        writeWholeSongTranscription(arranged, for: song.id)
+        wholeSongTranscription = arranged
+        sheetMusicSource = .wholeSong
+    }
+
+    /// Saves score settings to the currently selected arrangement without touching the other mode.
     func updateScoreSettings(_ settings: ScoreSettings) {
-        guard var transcription = guitarTranscription, let song = currentSong,
-              transcription.settings != settings else { return }
-        transcription.settings = settings
-        guitarTranscription = transcription
-        writeTranscription(transcription, for: song.id, part: tabPart)
+        guard let song = currentSong else { return }
+        if sheetMusicSource == .wholeSong {
+            guard var transcription = wholeSongTranscription, transcription.settings != settings else { return }
+            transcription.settings = settings
+            wholeSongTranscription = transcription
+            writeWholeSongTranscription(transcription, for: song.id)
+        } else {
+            guard var transcription = guitarTranscription, transcription.settings != settings else { return }
+            transcription.settings = settings
+            guitarTranscription = transcription
+            writeTranscription(transcription, for: song.id, part: tabPart)
+        }
     }
 
     /// The detected notes are kept next to the song's audio: one file for the guitar track and
@@ -829,6 +873,22 @@ final class AudioLibrary: ObservableObject {
 
     private func transcriptionURL(for songID: UUID, part: InstrumentStem) -> URL {
         songsDirectory.appendingPathComponent(Self.transcriptionFileName(for: songID, part: part))
+    }
+
+    private func wholeSongTranscriptionURL(for songID: UUID) -> URL {
+        songsDirectory.appendingPathComponent("\(songID.uuidString)-whole-song-guitar-notes.json")
+    }
+
+    private func readWholeSongTranscription(for songID: UUID) -> GuitarTranscription? {
+        guard let data = try? Data(contentsOf: wholeSongTranscriptionURL(for: songID)),
+              let decoded = try? JSONDecoder().decode(GuitarTranscription.self, from: data),
+              decoded.format <= GuitarTranscription.currentFormat else { return nil }
+        return decoded
+    }
+
+    private func writeWholeSongTranscription(_ transcription: GuitarTranscription, for songID: UUID) {
+        guard let data = try? JSONEncoder().encode(transcription) else { return }
+        try? data.write(to: wholeSongTranscriptionURL(for: songID), options: .atomic)
     }
 
     private func readTranscription(for songID: UUID, part: InstrumentStem) -> GuitarTranscription? {
