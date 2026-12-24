@@ -279,7 +279,7 @@ struct SheetMusicView: View {
                         library: library,
                         isPlaying: library.isAnythingPlaying,
                         rate: library.playbackRate,
-                        isCalm: power.shouldSaveEnergy || hidesNotes,
+                        motion: hidesNotes ? .step : power.shouldSaveEnergy ? .calm : .glide,
                         zoomsWhilePlaying: zoomsWhilePlaying,
                         markedBars: picker?.bars ?? repeats.barRange,
                         repeating: repeatSpan,

@@ -17,6 +17,16 @@ enum ScoreLayout: String, CaseIterable, Identifiable {
     }
 }
 
+/// How the line that shows the place in the music travels over the notes.
+enum CursorMotion: String {
+    /// Smoothly.
+    case glide
+    /// Nearly as smoothly, with far fewer redraws: in Low Power Mode, or on a hot phone.
+    case calm
+    /// From note to note: when the notes are hidden anyway.
+    case step
+}
+
 /// Shows the bundled score page (ScoreWeb/score.html), which draws the score with alphaTab
 /// and lights up the notes as the song plays. Playback stays in the app: this view reports the
 /// app's clock to the page and turns taps on notes into seeks.
@@ -29,8 +39,7 @@ struct ScoreWebView: UIViewRepresentable {
     let library: AudioLibrary
     var isPlaying: Bool
     var rate: Float
-    /// Step the cursor from note to note instead of gliding (Low Power Mode, or a hot phone).
-    var isCalm = false
+    var motion = CursorMotion.glide
     /// Draw the music larger while it plays.
     var zoomsWhilePlaying = false
     /// Bars to frame on the score, because they repeat (counted from 0).
@@ -86,7 +95,7 @@ struct ScoreWebView: UIViewRepresentable {
         private var shownDocument: ScoreDocument?
         private var shownLayout: ScoreLayout?
         private var shownZoom: Double?
-        private var shownCalm = false
+        private var shownMotion = CursorMotion.glide
         private var shownZooming = false
         private var shownMarks: ClosedRange<Int>?
         private var shownRepeat: RepeatSpan?
@@ -153,9 +162,9 @@ struct ScoreWebView: UIViewRepresentable {
                     evaluate("ScoreBridge.setZoom(\(parent.zoom))")
                 }
             }
-            if shownCalm != parent.isCalm {
-                shownCalm = parent.isCalm
-                evaluate("ScoreBridge.setCalm(\(parent.isCalm))")
+            if shownMotion != parent.motion {
+                shownMotion = parent.motion
+                evaluate("ScoreBridge.setMotion('\(parent.motion.rawValue)')")
             }
             if shownZooming != parent.zoomsWhilePlaying {
                 shownZooming = parent.zoomsWhilePlaying
