@@ -18,7 +18,16 @@ enum {
     FADE_IN = 64,
     FADE_OUT = 256,
     // Frames for a gain to go all the way from 0 to 1.
-    GLIDE = 441
+    GLIDE = 441,
+    // This many frames away from the clock a run starts to make up for it, one frame a block. When it is so
+    // late that sound must have been left out, it skips that much at once.
+    DRIFT = 4,
+    HICCUP = 220,
+    // Longest block in which that can be done (longer ones wait for the next chance), and the frames around
+    // it that are needed for it.
+    LONGEST = 8192,
+    BEFORE = 1,
+    AFTER = 2
 };
 
 // What can be in the mail besides the number of a run.
@@ -46,6 +55,8 @@ typedef struct {
 struct TrackMixer {
     double sample_rate;
     int tracks;
+    // The audio thread's scratch paper: the left channel, then the right.
+    float scratch[2][LONGEST + 1 + BEFORE + AFTER];
     Run runs[RUNS + ENDS];
     Outlet outlets[kTrackMixerOutlets];
     _Atomic float gain[MAX_TRACKS];
@@ -144,12 +155,16 @@ static int unused_run(TrackMixer *mixer, int first, int count) {
 
 int track_mixer_new_run(TrackMixer *mixer) { return mixer->tracks == 0 ? -1 : unused_run(mixer, 0, RUNS); }
 
+bool track_mixer_is_in_use(TrackMixer *mixer, int run) {
+    return atomic_load_explicit(&mixer->runs[run].in_use, memory_order_acquire);
+}
+
 int track_mixer_room(TrackMixer *mixer, int run, int64_t *from) {
     long long played = atomic_load_explicit(&mixer->runs[run].played, memory_order_acquire);
     long long written = atomic_load_explicit(&mixer->runs[run].written, memory_order_relaxed);
     if (written < played) written = played;
     *from = written;
-    return (int)(CAPACITY - (written - played));
+    return (int)(CAPACITY - BEFORE - (written - played));
 }
 
 void track_mixer_write(TrackMixer *mixer, int run, int track, int64_t from, const float *left, const float *right,
@@ -197,30 +212,63 @@ typedef struct {
     const float *start, *end;
 } Block;
 
-// Adds the next `count` frames of a run to the block, from frame `at` on. What isn't written yet stays
-// silent, but its time passes, so the run is in time when it goes on.
-static void add(TrackMixer *mixer, Run *run, float *left, float *right, int at, int count, const Block *block) {
-    long long played = atomic_load_explicit(&run->played, memory_order_relaxed);
-    long long ready = atomic_load_explicit(&run->written, memory_order_acquire) - played;
+// Adds `count` frames of a run, from its frame `first` on, to `left` and `right`. They belong to frame `at`
+// of the block and on. What isn't written yet stays silent.
+static void mix(TrackMixer *mixer, Run *run, long long first, float *left, float *right, int at, int count,
+                const Block *block) {
+    long long ready = atomic_load_explicit(&run->written, memory_order_acquire) - first;
     int heard = ready <= 0 ? 0 : ready < count ? (int)ready : count;
+    int skipped = first < 0 ? smaller((int)-first, heard) : 0;   // before the run there is nothing
     for (int t = 0; t < mixer->tracks; t++) {
         float level = block->start[t], step = (block->end[t] - level) / (float)block->frames;
         if (level == 0 && step == 0) continue;
         const float *lane = run->samples + (size_t)t * 2 * CAPACITY;
-        for (int done = 0; done < heard;) {
-            int from = (int)((played + done) & (CAPACITY - 1)), n = smaller(heard - done, CAPACITY - from);
+        for (int done = skipped; done < heard;) {
+            int from = (int)((first + done) & (CAPACITY - 1)), n = smaller(heard - done, CAPACITY - from);
             const float *in_left = lane + from, *in_right = lane + CAPACITY + from;
             float *out_left = left + done, *out_right = right + done;
-            float first = level + step * (float)(at + done);
+            float start = level + step * (float)(at + done);
             for (int i = 0; i < n; i++) {
-                float gain = first + step * (float)i;
+                float gain = start + step * (float)i;
                 out_left[i] += gain * in_left[i];
                 out_right[i] += gain * in_right[i];
             }
             done += n;
         }
     }
+}
+
+// Adds the next `count` frames of a run to the block, from frame `at` on. Their time passes even if they
+// aren't written yet, so the run is in time when it goes on.
+static void add(TrackMixer *mixer, Run *run, float *left, float *right, int at, int count, const Block *block) {
+    long long played = atomic_load_explicit(&run->played, memory_order_relaxed);
+    mix(mixer, run, played, left, right, at, count, block);
     atomic_store_explicit(&run->played, played + count, memory_order_release);
+}
+
+// The value `x` of the way from b to c, on a smooth curve through all four.
+static float between(float a, float b, float c, float d, float x) {
+    return b + 0.5f * x * (c - a + x * (2 * a - 5 * b + 4 * c - d + x * (3 * (b - c) + d - a)));
+}
+
+// Plays `count` frames in the time of `count + more`, from frame `at` of the block on. For one frame more or
+// less nobody hears that it is a hair higher or lower.
+static void add_bent(TrackMixer *mixer, Run *run, int at, int count, int more, const Block *block) {
+    long long played = atomic_load_explicit(&run->played, memory_order_relaxed);
+    int taken = count + more, length = BEFORE + taken + AFTER;
+    float *left = mixer->scratch[0], *right = mixer->scratch[1];
+    memset(left, 0, (size_t)length * sizeof(float));
+    memset(right, 0, (size_t)length * sizeof(float));
+    mix(mixer, run, played - BEFORE, left, right, at, length, block);
+    double step = (double)taken / count;
+    for (int i = 0; i < count; i++) {
+        double place = i * step;
+        int k = (int)place + BEFORE;
+        float x = (float)(place - (int)place);
+        block->left[at + i] += between(left[k - 1], left[k], left[k + 1], left[k + 2], x);
+        block->right[at + i] += between(right[k - 1], right[k], right[k + 1], right[k + 2], x);
+    }
+    atomic_store_explicit(&run->played, played + taken, memory_order_release);
 }
 
 // The same for up to FADE_OUT frames, while the run gets louder or softer: from `level` by `step` a frame.
@@ -234,16 +282,35 @@ static void add_fading(TrackMixer *mixer, Run *run, int at, int count, float lev
     }
 }
 
-// Plays the current run for `count` frames from frame `at` of the block on.
-static void go_on(TrackMixer *mixer, Outlet *outlet, int at, int count, const Block *block) {
-    if (outlet->current == NOTHING) return;
+// Plays the current run for `count` frames from frame `at` of the block on, taking `more` frames than that.
+static void go_on(TrackMixer *mixer, Outlet *outlet, int at, int count, int more, const Block *block) {
+    if (outlet->current == NOTHING || count <= 0) return;
     Run *run = &mixer->runs[outlet->current];
     int soft = smaller(outlet->rising, count);
     if (soft > 0) {
         add_fading(mixer, run, at, soft, (float)(FADE_IN - outlet->rising + 1) / FADE_IN, 1.f / FADE_IN, block);
         outlet->rising -= soft;
+        at += soft;
+        count -= soft;
     }
-    if (count > soft) add(mixer, run, block->left + at + soft, block->right + at + soft, at + soft, count - soft, block);
+    if (count <= 0) return;
+    if (more != 0 && count > FADE_IN && count <= LONGEST) add_bent(mixer, run, at, count, more, block);
+    else add(mixer, run, block->left + at, block->right + at, at, count, block);
+}
+
+// Compares the run that is heard with the clock. Returns how many frames more than it gives it should take in
+// this block: -1, 0 or 1.
+static int keep_time(TrackMixer *mixer, Outlet *outlet, double host_time) {
+    if (outlet->current == NOTHING) return 0;
+    Run *run = &mixer->runs[outlet->current];
+    long long played = atomic_load_explicit(&run->played, memory_order_relaxed);
+    double late = (host_time - run->start) * mixer->sample_rate * run->speed - (double)played;
+    if (late > HICCUP) {
+        atomic_store_explicit(&run->played, played + llround(late), memory_order_release);
+        outlet->rising = FADE_IN;
+        return 0;
+    }
+    return late > DRIFT ? 1 : late < -DRIFT ? -1 : 0;
 }
 
 // The current run gives way: `fade_out` takes care of it from now on.
@@ -285,15 +352,16 @@ static bool render(TrackMixer *mixer, Outlet *outlet, float *left, float *right,
     Block block = {left, right, frames, outlet->heard, goal};
 
     // When the next run takes over, in frames from here.
+    bool knows_time = isfinite(host_time) && host_time > 0;
     double until = INFINITY;
-    if (outlet->next != NOTHING) {
+    if (outlet->next != NOTHING && knows_time) {
         const Run *next = &mixer->runs[outlet->next];
-        until = isfinite(host_time) ? round((next->start - host_time) * mixer->sample_rate * next->speed) : 0;
+        until = round((next->start - host_time) * mixer->sample_rate * next->speed);
     }
     int turn = until >= frames ? frames : until > 0 ? (int)until : 0;
 
     fade_out(mixer, outlet, 0, &block);
-    go_on(mixer, outlet, 0, turn, &block);
+    go_on(mixer, outlet, 0, turn, knows_time ? keep_time(mixer, outlet, host_time) : 0, &block);
     if (until < frames) {
         if (outlet->current != NOTHING) {
             // The old run goes on for a moment while the new one starts.
@@ -305,7 +373,7 @@ static bool render(TrackMixer *mixer, Outlet *outlet, float *left, float *right,
             if (until < 0) atomic_store_explicit(&run->played, (long long)-until, memory_order_release);
             outlet->current = outlet->next;
             outlet->rising = FADE_IN;
-            go_on(mixer, outlet, turn, frames - turn, &block);
+            go_on(mixer, outlet, turn, frames - turn, 0, &block);
             sounds = true;
         } else {
             let_go(mixer, outlet->next);
