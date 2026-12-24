@@ -352,7 +352,7 @@ enum RiffGenerator {
                           contour: (0..<8).map { _ in random.pick([-2, -1, 1, 2]) })
         let nearestRoot = roots.min { abs($0 - index) < abs($1 - index) }!
         let close = leadIn + [pool[nearestRoot].token + suffix(ending)]
-        let body: [[String]] = bars <= 2 ? [motif, answer] : [motif, answer, variation]
+        let body: [[String]] = bars <= 2 ? [motif] : [motif, answer, variation]
         return (body + [close]).map { $0.joined(separator: " ") }.joined(separator: " | ")
     }
 
