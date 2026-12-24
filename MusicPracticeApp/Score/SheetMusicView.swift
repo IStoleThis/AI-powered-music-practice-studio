@@ -119,7 +119,7 @@ struct SheetMusicView: View {
         }
         .background(AppBackground())
         .preferredColorScheme(.dark)
-        .task(id: library.guitarTranscription) { rebuild() }
+        .task(id: library.sheetMusicTranscription) { rebuild() }
         // A lesson's screen changes lessons itself; a song's closes when another song opens.
         .onChange(of: library.currentSong?.id) { _ in if lesson == nil { dismiss() } }
         .onReceive(library.clock.changes) { _ in tick() }
@@ -189,7 +189,7 @@ struct SheetMusicView: View {
     /// The tuning this music needs, and the one the guitar most likely has now, if they differ.
     private var retuning: (to: Tuning, from: Tuning)? {
         if let lesson { return lesson.lesson.retuning.map { (lesson.lesson.tuning, $0) } }
-        guard let transcription = library.guitarTranscription else { return nil }
+        guard let transcription = library.sheetMusicTranscription else { return nil }
         let now = GuitarInHand.tuning ?? .standard
         return transcription.tuning.midi == now.midi ? nil : (transcription.tuning, now)
     }
@@ -246,7 +246,7 @@ struct SheetMusicView: View {
         guard lesson != nil else { return }
         if DemoContent.flag("screenshotLessonFingers") {
             // Paused on a fretted note, scrolled to where the fingers go.
-            if let note = library.guitarTranscription?.notes.first(where: { ($0.fret ?? 0) > 0 }) {
+            if let note = library.sheetMusicTranscription?.notes.first(where: { ($0.fret ?? 0) > 0 }) {
                 library.seek(to: note.start + 0.05)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
@@ -305,7 +305,7 @@ struct SheetMusicView: View {
                 }
                 if let renderError {
                     messageView(renderError, systemImage: "exclamationmark.triangle")
-                } else if library.guitarTranscription == nil {
+                } else if library.sheetMusicTranscription == nil {
                     messageView("Find the guitar's notes on the Practice screen first.", systemImage: "music.note")
                 } else if !isRendered {
                     ProgressView("Writing out the score…").tint(Theme.accent).foregroundStyle(Theme.secondaryText)
@@ -317,7 +317,7 @@ struct SheetMusicView: View {
     }
 
     private func rebuild() {
-        guard let transcription = library.guitarTranscription, let song = library.currentSong else {
+        guard let transcription = library.sheetMusicTranscription, let song = library.currentSong else {
             document = nil
             guitarPart.load(nil)
             documentVersion += 1
@@ -686,14 +686,14 @@ struct SheetMusicView: View {
     }
 
     private var summary: String? {
-        guard let transcription = library.guitarTranscription else { return nil }
+        guard let transcription = library.sheetMusicTranscription else { return nil }
         return "\(transcription.key.name) · \(Int(transcription.tempoBPM.rounded())) BPM · \(transcription.meterName)"
     }
 
     // MARK: - Settings
 
     private var settings: ScoreSettings {
-        library.guitarTranscription?.settings ?? ScoreSettings()
+        library.sheetMusicTranscription?.settings ?? ScoreSettings()
     }
 
     private func change(_ edit: (inout ScoreSettings) -> Void) {
@@ -705,7 +705,7 @@ struct SheetMusicView: View {
 
     private var settingsMenu: some View {
         Menu {
-            if lesson == nil, let transcription = library.guitarTranscription { songSettings(transcription) }
+            if lesson == nil, let transcription = library.sheetMusicTranscription { songSettings(transcription) }
             Section("Size") {
                 Button {
                     zoom = zoomSteps.last(where: { $0 < zoom - 0.001 }) ?? zoom
