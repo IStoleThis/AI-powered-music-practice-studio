@@ -46,7 +46,7 @@ Other speeds go through `AVAudioUnitTimePitch`, which has three catches:
 
 A new speed starts in a second unit while the old speed still sounds from the first, so the song goes on
 without a gap. Measured with six tracks of plucked notes, on a Mac and in the iPhone simulator: at normal speed
-every track comes within 4 ms of the clock, at 0.5× to 1.5× within 10 ms.
+every track comes within 4 ms of the clock, at other speeds nearly every note within 10 ms.
 
 ## Local-first constraints
 
