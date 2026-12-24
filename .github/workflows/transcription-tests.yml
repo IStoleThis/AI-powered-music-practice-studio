@@ -1,9 +1,9 @@
 name: Transcription tests
 
 # Unit tests for the note, beat, key and score code in MusicPracticeApp/Transcription, the
-# guitar synth in MusicPracticeApp/Synth, the guitar splitter in MusicPracticeApp/Separation and
-# the guitar course in MusicPracticeApp/Learning.
-# That code is plain Swift (no iOS frameworks), so it builds and tests on Linux with
+# guitar synth in MusicPracticeApp/Synth, the guitar splitter in MusicPracticeApp/Separation, the
+# guitar course in MusicPracticeApp/Learning and the mixer in MusicPracticeApp/Audio/TrackMixer.
+# That code is plain Swift and C (no iOS frameworks), so it builds and tests on Linux with
 # Package.swift. The tests run an optimized build, as the app does: the splitter and synth tests
 # process whole minutes of audio.
 on:
@@ -16,9 +16,11 @@ on:
       - "MusicPracticeApp/Synth/**"
       - "MusicPracticeApp/Separation/**"
       - "MusicPracticeApp/Learning/**"
+      - "MusicPracticeApp/Audio/TrackMixer/**"
       - "SynthTests/**"
       - "SeparationTests/**"
       - "LearningTests/**"
+      - "PlaybackTests/**"
       - "TranscriptionTests/**"
       - "Package.swift"
       - ".github/workflows/transcription-tests.yml"
@@ -31,9 +33,11 @@ on:
       - "MusicPracticeApp/Synth/**"
       - "MusicPracticeApp/Separation/**"
       - "MusicPracticeApp/Learning/**"
+      - "MusicPracticeApp/Audio/TrackMixer/**"
       - "SynthTests/**"
       - "SeparationTests/**"
       - "LearningTests/**"
+      - "PlaybackTests/**"
       - "TranscriptionTests/**"
       - "Package.swift"
       - ".github/workflows/transcription-tests.yml"

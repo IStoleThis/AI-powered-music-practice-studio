@@ -2,7 +2,11 @@ import AVFoundation
 import AudioToolbox
 import Foundation
 
-/// Synchronized multi-track playback for stems produced by an on-device separator.
+/// Plays the separated tracks of a song, exactly in step.
+///
+/// The tracks come from a single source, `TrackMixer`, which reads all of them from the same place in the
+/// song. A player for each track can't do that: iOS takes up to a fortieth of a second to start one, one
+/// after the other, so of six tracks the last came in a tenth of a second behind the first. That is an echo.
 ///
 /// The audio engine only runs while tracks play. A running engine keeps the phone's audio hardware
 /// and part of the processor awake even when every track is paused.
@@ -13,47 +17,73 @@ final class StemPlaybackEngine {
     private(set) var duration: TimeInterval = 0
     /// Where playback last started, paused or jumped to; `livePosition` moves on while playing.
     private(set) var currentTime: TimeInterval = 0
+    private(set) var rate: Float = 1
 
     private let engine = AVAudioEngine()
-    /// All stems are mixed here, then pass through one time-pitch unit so speed
-    /// changes keep every track in sync and keep the original pitch.
-    private let stemMixer = AVAudioMixerNode()
+    private let feeder = TrackFeeder()
+    /// The mixed tracks pass through one time-pitch unit, so speed changes keep the original pitch.
     private let timePitch = AVAudioUnitTimePitch()
-    private(set) var rate: Float = 1
-    private var players: [InstrumentStem: AVAudioPlayerNode] = [:]
-    private var files: [InstrumentStem: AVAudioFile] = [:]
     private var volumes: [InstrumentStem: Float] = [:]
     private var mutedStems: Set<InstrumentStem> = []
     /// Silenced for a moment by the practice screen, whatever the player has set.
     private var duckedStems: Set<InstrumentStem> = []
     private var playbackAnchor: TimeInterval = 0
     private var uptimeAnchor: TimeInterval = 0
-    private var needsScheduling = true
     /// Turns the engine off a moment after the tracks stop, so pausing and playing on is instant.
     private let restAlarm = Alarm()
     private static let restDelay: TimeInterval = 2
-    /// Playing starts this long after it is asked for, so that all tracks can start together.
-    static let startDelay: TimeInterval = 0.08
+    /// Lines the sound up with the clock again once the speed has settled.
+    private let speedAlarm = Alarm()
+    private static let speedDelay: TimeInterval = 0.15
+    /// Seconds of sound the audio hardware takes at a time.
+    private var hardwareBuffer: TimeInterval = 0.023
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
-        engine.attach(stemMixer)
+        let source = Self.makeSource(feeder)
+        engine.attach(source)
         engine.attach(timePitch)
-        let format = engine.mainMixerNode.outputFormat(forBus: 0)
-        let graphFormat = format.sampleRate > 0 ? format : nil
-        engine.connect(stemMixer, to: timePitch, format: graphFormat)
-        engine.connect(timePitch, to: engine.mainMixerNode, format: graphFormat)
+        engine.connect(source, to: timePitch, format: TrackFeeder.format)
+        engine.connect(timePitch, to: engine.mainMixerNode, format: TrackFeeder.format)
         timePitch.bypass = true
+    }
+
+    /// The render callback runs on the real-time audio thread, so it is built outside the main actor and
+    /// touches nothing but the mixer.
+    private nonisolated static func makeSource(_ feeder: TrackFeeder) -> AVAudioSourceNode {
+        _ = HostClock.now   // sets up the clock conversion here, not on the audio thread
+        let mixer = feeder.mixer
+        return AVAudioSourceNode(format: TrackFeeder.format) { isSilence, timestamp, frameCount, audioBufferList -> OSStatus in
+            let buffers = UnsafeMutableAudioBufferListPointer(audioBufferList)
+            guard buffers.count == 2, let left = buffers[0].mData?.assumingMemoryBound(to: Float.self),
+                  let right = buffers[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+            let stamp = timestamp.pointee
+            let moment = stamp.mFlags.contains(.hostTimeValid) ? HostClock.seconds(stamp.mHostTime) : .nan
+            isSilence.pointee = ObjCBool(!track_mixer_render(mixer, left, right, Int32(frameCount), moment))
+            return noErr
+        }
+    }
+
+    /// Playing starts, and a jump is heard, this long after it is asked for: time to read the start of every
+    /// track and to get it to the audio hardware. Until then what was playing goes on.
+    var startDelay: TimeInterval { max(0.08, 2 * hardwareBuffer + 0.03) + max(0, lag) }
+
+    /// The time-pitch unit looks this many seconds into the song around each moment. So slowed down, sound
+    /// comes out a little later than its place in the song would have it, and faster a little earlier.
+    private var lag: TimeInterval {
+        timePitch.bypass ? 0 : 1536 / TrackFeeder.format.sampleRate * (1 / Double(rate) - 1)
     }
 
     /// Playback speed for the stem mix (0.5x-1.5x in the UI); pitch is preserved.
     func setRate(_ newRate: Float) {
         let bounded = min(max(newRate, 0.25), 2)
+        guard bounded != rate else { return }
         if isPlaying {
             // Re-anchor the clock so the position stays continuous across the change.
             let now = ProcessInfo.processInfo.systemUptime
             playbackAnchor = livePosition
             uptimeAnchor = max(now, uptimeAnchor)
+            speedAlarm.set(in: Self.speedDelay) { [weak self] in self?.lineUp() }
         }
         rate = bounded
         timePitch.rate = bounded
@@ -81,65 +111,50 @@ final class StemPlaybackEngine {
         stop()
         restAlarm.cancel()
         engine.stop()
-        detachPlayers()
-        files.removeAll()
         volumes.removeAll()
         mutedStems.removeAll()
         duckedStems.removeAll()
         availableStems = []
-
-        for instrument in InstrumentStem.allCases {
-            guard let url = stems[instrument] else { continue }
-            let file = try AVAudioFile(forReading: url)
-            let player = AVAudioPlayerNode()
-            engine.attach(player)
-            engine.connect(player, to: stemMixer, format: file.processingFormat)
-            files[instrument] = file
-            players[instrument] = player
-            volumes[instrument] = 1
-            availableStems.append(instrument)
-            duration = max(duration, Double(file.length) / file.processingFormat.sampleRate)
-        }
-
-        currentTime = 0
+        duration = 0
+        let found = InstrumentStem.allCases.filter { stems[$0] != nil }
+        duration = try feeder.load(found.compactMap { stems[$0] })
+        availableStems = found
         // Sets everything up so the first play starts quickly, without turning the engine on yet.
-        if !players.isEmpty { engine.prepare() }
+        if !found.isEmpty { engine.prepare() }
     }
 
     func play() {
-        guard !players.isEmpty else { return }
+        guard !availableStems.isEmpty else { return }
         restAlarm.cancel()
         if !engine.isRunning {
+            feeder.reset()
             do { try engine.start() } catch { return }
+            hardwareBuffer = AVAudioSession.sharedInstance().ioBufferDuration
         }
-        if needsScheduling {
-            scheduleAll(from: currentTime)
-            needsScheduling = false
-        }
-        // Every track starts on the same host time, a moment from now. The clock is anchored to
-        // that moment (not to now) so the reported position matches what is actually heard.
-        let startUptime = ProcessInfo.processInfo.systemUptime + Self.startDelay
-        let startTime = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: startUptime))
-        players.values.forEach { $0.play(at: startTime) }
+        // The clock is anchored to the moment the sound starts (not to now), so the reported position
+        // matches what is actually heard.
+        let start = ProcessInfo.processInfo.systemUptime + startDelay
+        setOff(from: currentTime, at: start)
         playbackAnchor = currentTime
-        uptimeAnchor = startUptime
+        uptimeAnchor = start
         isPlaying = true
     }
 
     func pause() {
         guard isPlaying else { return }
         currentTime = livePosition
-        players.values.forEach { $0.pause() }
         isPlaying = false
+        speedAlarm.cancel()
+        feeder.stop()
         restSoon()
     }
 
     func stop() {
-        players.values.forEach { $0.stop() }
-        needsScheduling = true
         currentTime = 0
         playbackAnchor = 0
         isPlaying = false
+        speedAlarm.cancel()
+        feeder.stop()
         restSoon()
     }
 
@@ -147,9 +162,6 @@ final class StemPlaybackEngine {
     func rest() {
         restAlarm.cancel()
         guard engine.isRunning, !isPlaying else { return }
-        // Start from a clean slate next time rather than from what the players still hold.
-        players.values.forEach { $0.stop() }
-        needsScheduling = true
         engine.pause()
     }
 
@@ -158,33 +170,45 @@ final class StemPlaybackEngine {
         restAlarm.set(in: Self.restDelay) { [weak self] in self?.rest() }
     }
 
+    /// While playing, what is heard goes on until the new place takes over, so a loop has no gap.
     func seek(to time: TimeInterval) {
-        let wasPlaying = isPlaying
-        players.values.forEach { $0.stop() }
-        needsScheduling = true
         currentTime = min(max(0, time), duration)
-        isPlaying = false
-        if wasPlaying { play() }
+        if isPlaying { play() }
+    }
+
+    /// Has song position `time` heard at `moment` (system uptime).
+    private func setOff(from time: TimeInterval, at moment: TimeInterval) {
+        speedAlarm.cancel()
+        feeder.play(from: time, at: moment - lag, speed: Double(rate))
+    }
+
+    /// Puts the sound where the clock says it is, without moving the clock.
+    private func lineUp() {
+        guard isPlaying, engine.isRunning else { return }
+        let moment = max(uptimeAnchor, ProcessInfo.processInfo.systemUptime + startDelay)
+        setOff(from: playbackAnchor + (moment - uptimeAnchor) * Double(rate), at: moment)
     }
 
     /// While the separate guitars play instead of the guitar track, `.guitar` is the level of all of
     /// them together, on top of each one's own.
     func setVolume(_ volume: Float, for instrument: InstrumentStem) {
         volumes[instrument] = min(max(volume, 0), 1)
-        for (stem, player) in players where stem == instrument || (instrument == .guitar && stem.isGuitarPart) {
-            player.volume = audibleVolume(of: stem)
-        }
+        updateLevels()
     }
 
     func setMuted(_ muted: Bool, for instrument: InstrumentStem) {
         if muted { mutedStems.insert(instrument) } else { mutedStems.remove(instrument) }
-        players[instrument]?.volume = audibleVolume(of: instrument)
+        updateLevels()
     }
 
     func setDucked(_ ducked: Bool, for instrument: InstrumentStem) {
         guard duckedStems.contains(instrument) != ducked else { return }
         if ducked { duckedStems.insert(instrument) } else { duckedStems.remove(instrument) }
-        players[instrument]?.volume = audibleVolume(of: instrument)
+        updateLevels()
+    }
+
+    private func updateLevels() {
+        for (index, stem) in availableStems.enumerated() { feeder.setGain(audibleVolume(of: stem), ofTrack: index) }
     }
 
     private func audibleVolume(of instrument: InstrumentStem) -> Float {
@@ -194,25 +218,5 @@ final class StemPlaybackEngine {
 
     func volume(for instrument: InstrumentStem) -> Float {
         volumes[instrument] ?? 1
-    }
-
-    private func scheduleAll(from time: TimeInterval) {
-        for (instrument, player) in players {
-            guard let file = files[instrument] else { continue }
-            let sampleRate = file.processingFormat.sampleRate
-            let requestedFrame = AVAudioFramePosition(time * sampleRate)
-            let startFrame = min(max(0, requestedFrame), file.length)
-            let remainingFrames = file.length - startFrame
-            guard remainingFrames > 0 else { continue }
-            let frameCount = AVAudioFrameCount(min(remainingFrames, AVAudioFramePosition(UInt32.max)))
-            player.volume = audibleVolume(of: instrument)
-            player.scheduleSegment(file, startingFrame: startFrame, frameCount: frameCount, at: nil)
-        }
-    }
-
-    private func detachPlayers() {
-        for player in players.values { engine.detach(player) }
-        players.removeAll()
-        duration = 0
     }
 }

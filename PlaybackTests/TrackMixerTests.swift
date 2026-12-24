@@ -1,0 +1,199 @@
+import XCTest
+import TrackMixer
+
+/// Tests for the mixer that plays a song's tracks: every track from the same place, at the right moment,
+/// from one place to the next without a gap.
+final class TrackMixerTests: XCTestCase {
+    private let rate = 44_100.0
+
+    /// A song whose every sample says where in the song it is. Even tracks are heard on the left, odd
+    /// ones on the right.
+    private final class Song {
+        let mixer: OpaquePointer
+        let tracks: Int
+
+        init(tracks: Int) {
+            self.tracks = tracks
+            mixer = track_mixer_create(44_100)
+            XCTAssertTrue(track_mixer_set_tracks(mixer, Int32(tracks)))
+        }
+
+        deinit { track_mixer_destroy(mixer) }
+
+        static func sample(_ frame: Int64) -> Float { 0.1 + Float(frame % 50_000) / 100_000 }
+
+        /// Writes `count` more frames of the run that starts at `first` in the song.
+        func write(_ run: Int32, first: Int64, count: Int) {
+            var from: Int64 = 0
+            XCTAssertGreaterThanOrEqual(Int(track_mixer_room(mixer, run, &from)), count)
+            let sound = (0..<count).map { Self.sample(first + from + Int64($0)) }
+            let silence = [Float](repeating: 0, count: count)
+            for track in 0..<tracks {
+                let isLeft = track % 2 == 0
+                track_mixer_write(mixer, run, Int32(track), from, isLeft ? sound : silence, isLeft ? silence : sound, Int32(count))
+            }
+            track_mixer_commit(mixer, run, from + Int64(count))
+        }
+
+        func play(from first: Int64, at moment: Double, speed: Double = 1, ahead: Int = 8192) -> Int32 {
+            let run = track_mixer_new_run(mixer)
+            XCTAssertGreaterThanOrEqual(run, 0)
+            write(run, first: first, count: ahead)
+            track_mixer_start(mixer, run, moment, speed)
+            return run
+        }
+
+        /// The next frames, in blocks as they come from the audio hardware.
+        func render(_ count: Int, at moment: Double, block: Int = 512, speed: Double = 1) -> (left: [Float], right: [Float]) {
+            var left = [Float](repeating: 9, count: count), right = left
+            left.withUnsafeMutableBufferPointer { l in
+                right.withUnsafeMutableBufferPointer { r in
+                    var done = 0
+                    while done < count {
+                        let n = min(block, count - done)
+                        _ = track_mixer_render(mixer, l.baseAddress! + done, r.baseAddress! + done, Int32(n),
+                                               moment + Double(done) / 44_100 / speed)
+                        done += n
+                    }
+                }
+            }
+            return (left, right)
+        }
+    }
+
+    func testARunStartsOnItsSample() {
+        for block in [64, 512, 1024, 3000] {
+            let song = Song(tracks: 2)
+            _ = song.play(from: 20_000, at: 5 + 1000 / rate)
+            let sound = song.render(3000, at: 5, block: block)
+            XCTAssertEqual(sound.left.firstIndex { $0 != 0 }, 1000, "blocks of \(block)")
+            XCTAssertEqual(sound.left, sound.right, "both tracks are in step")
+            for i in stride(from: 1064, to: 3000, by: 7) {
+                XCTAssertEqual(sound.left[i], Song.sample(20_000 + Int64(i) - 1000), accuracy: 1e-6)
+            }
+            // A short fade instead of a click.
+            XCTAssertLessThan(sound.left[1000], 0.01)
+            XCTAssertLessThan(sound.left[1030], sound.left[1064])
+        }
+    }
+
+    func testALateRunLeavesOutWhatIsLate() {
+        let song = Song(tracks: 4)
+        _ = song.play(from: 0, at: 5 - 700 / rate)
+        let sound = song.render(2000, at: 5)
+        XCTAssertEqual(sound.left[100], 2 * Song.sample(800), accuracy: 1e-5, "two tracks on each side")
+        XCTAssertEqual(sound.left, sound.right)
+    }
+
+    func testAJumpHasNoGap() {
+        let song = Song(tracks: 2)
+        let old = song.play(from: 0, at: 1, ahead: 16_384)
+        _ = song.render(4000, at: 1)
+        _ = song.play(from: 30_000, at: 1 + 5500 / rate)
+        let sound = song.render(4000, at: 1 + 4000 / rate)
+        XCTAssertEqual(sound.left[1000], Song.sample(5000), accuracy: 1e-6, "the old place goes on until then")
+        XCTAssertEqual(sound.left[1500 + 100], Song.sample(30_100), accuracy: 1e-6, "and the new one is on time")
+        XCTAssertFalse(sound.left[0..<1490].contains(0))
+        XCTAssertFalse(sound.left[1500...].contains(0))
+        XCTAssertEqual(sound.left, sound.right)
+        XCTAssertEqual(track_mixer_new_run(song.mixer), old, "the old run can be used again")
+    }
+
+    func testTheNewestJumpCounts() {
+        let song = Song(tracks: 2)
+        _ = song.play(from: 0, at: 1)
+        _ = song.render(512, at: 1)
+        // Somebody drags the slider: many jumps before the audio hardware asks again, and some after.
+        for jump in 0..<40 {
+            _ = song.play(from: Int64(1000 * jump), at: 1.05)
+            if jump % 7 == 0 { _ = song.render(64, at: 1.012 + Double(jump) * 0.0002) }
+        }
+        let sound = song.render(4096, at: 1.05)
+        XCTAssertEqual(sound.left[500], Song.sample(39_500), accuracy: 1e-6)
+    }
+
+    func testStoppingFadesOut() {
+        let song = Song(tracks: 2)
+        let run = song.play(from: 0, at: 1)
+        _ = song.render(2048, at: 1)
+        track_mixer_stop(song.mixer)
+        let sound = song.render(1024, at: 1 + 2048 / rate)
+        XCTAssertGreaterThan(sound.left[10], 0.05)
+        XCTAssertLessThan(sound.left[200], sound.left[10])
+        XCTAssertTrue(sound.left[256...].allSatisfy { $0 == 0 })
+        XCTAssertEqual(track_mixer_new_run(song.mixer), run)
+        var left = [Float](repeating: 1, count: 64), right = left
+        XCTAssertFalse(track_mixer_render(song.mixer, &left, &right, 64, 2), "silent")
+        XCTAssertEqual(left, [Float](repeating: 0, count: 64))
+    }
+
+    func testLevelsGlide() {
+        let song = Song(tracks: 2)
+        track_mixer_set_gain(song.mixer, 1, 0)
+        _ = song.play(from: 0, at: 1, ahead: 16_384)
+        let first = song.render(2048, at: 1)
+        XCTAssertTrue(first.right.allSatisfy { $0 == 0 }, "a muted track is silent from the start")
+        track_mixer_set_gain(song.mixer, 0, 0.5)
+        track_mixer_set_gain(song.mixer, 1, 1)
+        let then = song.render(2048, at: 1 + 2048 / rate)
+        XCTAssertEqual(then.left[1500], 0.5 * Song.sample(3548), accuracy: 1e-5)
+        XCTAssertEqual(then.right[1500], Song.sample(3548), accuracy: 1e-5)
+        for i in 1..<2048 { XCTAssertLessThan(abs(then.right[i] - then.right[i - 1]), 0.02, "no jump at \(i)") }
+    }
+
+    func testTimePassesWhenTheReaderIsLate() {
+        let song = Song(tracks: 2)
+        let run = song.play(from: 0, at: 1, ahead: 1000)
+        let sound = song.render(3072, at: 1)
+        XCTAssertTrue(sound.left[1000...].allSatisfy { $0 == 0 })
+        var from: Int64 = 0
+        XCTAssertEqual(track_mixer_room(song.mixer, run, &from), 32_768)
+        XCTAssertEqual(from, 3072, "reading goes on where the sound is now")
+        song.write(run, first: 0, count: 2000)
+        let after = song.render(512, at: 1 + 3072 / rate)
+        XCTAssertEqual(after.left[300], Song.sample(3372), accuracy: 1e-6)
+    }
+
+    func testSlowedDownItStillStartsOnTime() {
+        let song = Song(tracks: 2)
+        // At half speed the time-pitch unit takes half as many samples in the same time.
+        _ = song.play(from: 0, at: 1.02, speed: 0.5)
+        let sound = song.render(2000, at: 1, speed: 0.5)
+        XCTAssertEqual(sound.left.firstIndex { $0 != 0 }, 441)
+    }
+
+    func testAWholeSongComesOutAsItWentIn() {
+        let song = Song(tracks: 6)
+        let run = song.play(from: 123, at: 1)
+        var played = 0, worst: Float = 0
+        while played < 400_000 {
+            var from: Int64 = 0
+            while track_mixer_room(song.mixer, run, &from) >= 4096 { song.write(run, first: 123, count: 4096) }
+            let sound = song.render(9000, at: 1 + Double(played) / rate, block: 471)
+            for i in 0..<9000 where played + i >= 64 {
+                worst = max(worst, abs(sound.left[i] - 3 * Song.sample(123 + Int64(played + i))), abs(sound.left[i] - sound.right[i]))
+            }
+            played += 9000
+        }
+        XCTAssertLessThan(worst, 1e-5)
+    }
+
+    func testStartsAtOnceWithoutAClock() {
+        let song = Song(tracks: 1)
+        _ = song.play(from: 0, at: 99)
+        var left = [Float](repeating: 0, count: 512), right = left
+        XCTAssertTrue(track_mixer_render(song.mixer, &left, &right, 512, .nan))
+        XCTAssertEqual(left[200], Song.sample(200), accuracy: 1e-6)
+    }
+
+    func testANewSongForgetsTheOld() {
+        let song = Song(tracks: 3)
+        _ = song.play(from: 0, at: 1)
+        _ = song.render(512, at: 1)
+        XCTAssertTrue(track_mixer_set_tracks(song.mixer, 2))
+        XCTAssertTrue(song.render(512, at: 1.01).left.allSatisfy { $0 == 0 })
+        XCTAssertFalse(track_mixer_set_tracks(song.mixer, 99))
+        XCTAssertEqual(track_mixer_new_run(song.mixer), -1, "nothing plays without tracks")
+        XCTAssertTrue(track_mixer_set_tracks(song.mixer, 0))
+    }
+}
