@@ -37,6 +37,8 @@ final class GuitarSynth {
         case vibrato(string: Int, halfSteps: Float)
         /// Damps one plucked note, like lifting the fretting finger.
         case release(id: Int)
+        /// Damps every note that sounds, like a hand laid on the strings. What is scheduled for later comes.
+        case dampAll
         /// Quickly damps everything and drops whatever is still scheduled.
         case stopAll
     }
@@ -201,6 +203,10 @@ final class GuitarSynth {
             if let index = ringingVoice(on: string) { voices[index].motion.vibratoTarget = Double(halfSteps) }
         case let .release(id):
             for index in 0..<voiceCount where voices[index].isActive && voices[index].noteID == id {
+                damp(index, t60: Self.releaseTime)
+            }
+        case .dampAll:
+            for index in 0..<voiceCount where voices[index].isActive && !voices[index].isReleased {
                 damp(index, t60: Self.releaseTime)
             }
         case .stopAll:

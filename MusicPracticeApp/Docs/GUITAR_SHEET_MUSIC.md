@@ -189,9 +189,10 @@ hand the page doesn't pull you back for three seconds.
 The repeat button offers the bar you're in, bars you choose, or the whole song. To choose bars, tap
 the first and the last on the score, or set them with the buttons. They stay framed on the score.
 The rules are in `Transcription/PracticeRepeat.swift` and the controls in
-`Score/PracticeTransport.swift`. The separated tracks need 0.08 seconds to start together after a
-jump, so the app jumps back that much before the end, and the first beat arrives on time. The page
-knows what repeats as well: it holds still when all of it fits on the screen, and otherwise shows
+`Score/PracticeTransport.swift`. A jump takes a moment to be heard (0.08 seconds, up to 0.2 at slow
+speeds), so the app asks for it that much before the end. Until then the music plays on, and the first beat
+arrives exactly where the last bar ends, for the tracks, the app's guitar and the line alike. The page knows
+what repeats as well: it holds still when all of it fits on the screen, and otherwise shows
 the first bar again just before the music gets there.
 
 ## Limits

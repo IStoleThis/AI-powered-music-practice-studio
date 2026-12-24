@@ -98,6 +98,14 @@ final class Ideal: @unchecked Sendable {
         // Only what is near the note itself.
         return best.0
     }
+    /// How loud both are around `t`, every 5 ms.
+    func curve(around t: Double) {
+        lock.lock(); defer { lock.unlock() }
+        var a = [Double](repeating: 0, count: 50), b = a
+        for (start, x, y) in heard { for i in x.indices { let k = Int(floor((start + Double(i) / rate - t) / 0.005)) + 16; if k >= 0, k < 50 { a[k] += Double(x[i] * x[i]); b[k] += Double(y[i] * y[i]) } } }
+        func show(_ v: [Double]) -> String { v.map { String(Int(($0 / 220).squareRoot() * 1000)) }.joined(separator: " ") }
+        print("LAB    tracks", show(a)); print("LAB    ideal ", show(b))
+    }
     func samples(from a: Double, to b: Double) -> [(Double, Float)] {
         lock.lock(); defer { lock.unlock() }
         return heard.flatMap { start, data, _ in data.enumerated().map { (start + Double($0.offset) / rate, $0.element) } }.filter { $0.0 >= a && $0.0 < b }
@@ -149,10 +157,11 @@ final class Ideal: @unchecked Sendable {
         player.setRate(speed); player.seek(to: 1.2); ears.clear()
         let a = uptime(); player.play(); ears.follow(player); rest(speed < 0.7 ? 4.6 : 2.9)
         print("LAB speed \(speed): start delay \(f(player.startDelay * 1000)) ms, unit says \(player.outlet > 0 ? f(player.stretchers[player.outlet - 1].latency * 1000) : "0"), notes off by \(notes(player, ears, from: a, to: uptime() - 0.4)) ms")
+        if [0.5, 0.75, 1.25, 1.5].contains(speed) { for k in [4, 6] { if let t = player.uptime(atPosition: 0.5 * Double(k)) { ears.curve(around: t) } } }
         player.pause(); ears.follow(player); rest(0.3)
     }
     player.setRate(1); player.seek(to: 0); player.play(); ears.follow(player); rest(0.8)
-    for speed in [Float(0.7), 1, 0.5, 1.3, 0.75, 0.5, 1] {
+    for speed in [Float(0.7), 1, 0.5, 1.3, 0.75, 0.5, 1.2, 0.8, 1] {
         let before = player.livePosition, t = uptime()
         player.setRate(speed); ears.follow(player)
         let jump = player.livePosition - before - (uptime() - t) * 1
@@ -194,14 +203,6 @@ final class Ideal: @unchecked Sendable {
     let t = uptime()
     for _ in 0..<6 { player.setRate(player.rate + 0.05); player.seek(to: 1); rest(0.6) }
     rest(0.3); ears.smoothness(from: t, to: uptime() - 0.2, "six loops, each a little faster, up to \(player.rate)")
-    player.pause(); rest(0.3)
-    // Does emptying a unit that isn't heard disturb the sound?
-    player.setRate(1); player.seek(to: 0); player.play(); rest(0.5)
-    for round in 0..<4 {
-        let empties = round % 2 == 1, h = (ears.ideal.line[5], ears.ideal.line[6]), t = uptime()
-        for _ in 0..<50 { if empties { player.stretchers[1].bypass = false; player.stretchers[1].rate = 0.75; player.stretchers[1].reset() }; rest(0.06) }
-        print("LAB \(empties ? "emptying an idle unit 50 times" : "leaving it alone"): \(Int(ears.ideal.line[5] - h.0)) hiccups, \(f((ears.ideal.line[6] - h.1) * 1000)) ms lost in \(f(uptime() - t)) s")
-    }
     player.pause(); rest(0.3)
     // A busy main thread, and the end of the song.
     player.setRate(1); try player.load(stems: six)

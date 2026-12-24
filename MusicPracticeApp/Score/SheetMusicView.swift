@@ -506,10 +506,10 @@ struct SheetMusicView: View {
             // Playing starts a moment after a jump, so jump that much early: the first beat comes
             // right after the last, in time.
             let wait = (span.end - time) / Double(max(library.playbackRate, 0.01)) - library.jumpDelay
-            if wait <= 0 {
-                guitarPart.stop()
+            if wait <= 0, time > span.start + 0.01 {
+                guitarPart.turnBack()
                 startNextRound()
-                library.seek(to: span.start)
+                library.seek(to: span.start, after: span.end)
                 return
             }
             limit = span.end

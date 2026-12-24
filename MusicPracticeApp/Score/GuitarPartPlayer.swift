@@ -13,6 +13,7 @@ final class GuitarPartPlayer: ObservableObject {
     private var lastTime: Double?
     private var lastRate: Double = 1
     private var isSounding = false
+    private var isTurningBack = false
     /// Seconds. A few ticks of the playback clock, so a late one doesn't cost a note.
     private let lookahead = 0.4
     /// Far from the numbers `NotePlayer` gives to notes that are tapped.
@@ -23,6 +24,9 @@ final class GuitarPartPlayer: ObservableObject {
         stop()
         steps = document.map { ScorePerformance.steps(for: $0, firstID: Self.firstID) } ?? []
     }
+
+    /// Call right before the song goes back to the start of what repeats. The notes before that play out.
+    func turnBack() { isTurningBack = true }
 
     /// Call on every playback tick. `time` is the song position now, `heardAt` the host-clock
     /// moment that position is heard (nil when paused), and `limit` an optional point not to play
@@ -36,10 +40,16 @@ final class GuitarPartPlayer: ObservableObject {
             && abs(rate - lastRate) < 0.001
         if !carryingOn {
             // Just started, jumped somewhere or changed speed: start again from here.
-            if isSounding { NotePlayer.shared.stopAll() }
+            if isSounding, isTurningBack {
+                // A moment early, as the first note may be a little ahead of the beat.
+                NotePlayer.shared.perform(.dampAll, at: heardAt - 0.02)
+            } else if isSounding {
+                NotePlayer.shared.stopAll()
+            }
             next = firstStep(startingAfter: time - 0.02)
             isSounding = true
         }
+        isTurningBack = false
         var horizon = time + lookahead * rate
         if let limit { horizon = min(horizon, limit) }
         while next < steps.count, steps[next].time < horizon {
@@ -72,6 +82,7 @@ final class GuitarPartPlayer: ObservableObject {
     func stop() {
         if isSounding { NotePlayer.shared.stopAll() }
         isSounding = false
+        isTurningBack = false
         lastTime = nil
     }
 

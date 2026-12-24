@@ -32,4 +32,4 @@ jobs:
           UDID="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for k in sorted(d) if "iOS" in k for x in d[k] if "iPhone" in x["name"]][-1])')"
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b >/dev/null 2>&1 || true
-          perl -e 'alarm 300; exec @ARGV' xcrun simctl spawn "$UDID" "$PWD/labios" 2>&1 | grep "LAB" | sed 's/^LAB/LAB iOS/' || true
+          perl -e 'alarm 420; exec @ARGV' xcrun simctl spawn "$UDID" "$PWD/labios" 2>&1 | grep "LAB" | sed 's/^LAB/LAB iOS/' || true
