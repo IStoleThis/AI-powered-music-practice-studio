@@ -1,6 +1,6 @@
 #if canImport(AudioToolbox)
 import XCTest
-import TrackMixer
+import TrackPlayback
 
 /// Tests for what plays a song at another speed: every note at its moment, also after minutes, whatever the audio
 /// hardware asks for at a time. They run on a Mac, because Apple's time-pitch unit does the work.

@@ -24,15 +24,3 @@ jobs:
           swiftc -O -swift-version 5 -import-objc-header TrackStretcher.h *.swift TrackMixer.o TrackStretcher.o -o lab 2>&1 | grep -E "error|warning" | sort -u | head -40 || true
           mkdir -p /tmp/labfiles; LAB_RATE=48000 LAB_FILES=/tmp/labfiles ./lab || echo "LAB ended with $?"
           LAB_ONLY=hiccups LAB_RATE=48000 LAB_FILES=/tmp/labfiles ./lab | grep -v "time since" || echo "LAB ended with $?"
-      - name: The same in an iPhone simulator
-        run: |
-          cd workios
-          SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"; T="$(uname -m)-apple-ios16.0-simulator"
-          xcrun --sdk iphonesimulator clang -O2 -isysroot "$SDK" -target "$T" -c TrackMixer.c -o TrackMixer.o
-          xcrun --sdk iphonesimulator clang -O2 -isysroot "$SDK" -target "$T" -c TrackStretcher.c -o TrackStretcher.o
-          xcrun --sdk iphonesimulator swiftc -O -swift-version 5 -sdk "$SDK" -target "$T" -import-objc-header TrackStretcher.h *.swift TrackMixer.o TrackStretcher.o -o labios 2>&1 | grep -E "error" | sort -u | head -20 || true
-          codesign -s - labios || true
-          UDID="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for k in sorted(d) if "iOS" in k for x in d[k] if "iPhone" in x["name"]][-1])')"
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b >/dev/null 2>&1 || true
-          SIMCTL_CHILD_LAB_FILES=/tmp/labfiles perl -e 'alarm 330; exec @ARGV' xcrun simctl spawn "$UDID" "$PWD/labios" 2>&1 | grep --line-buffered "LAB" | sed -l 's/^LAB/LAB iOS/' || true

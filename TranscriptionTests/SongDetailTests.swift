@@ -307,7 +307,10 @@ final class EvenPulseTests: XCTestCase {
 
     func testUntidyBeatsGetOneTempo() {
         // 144 beats a minute, found in steps of 20 ms as the beat model does.
-        let found = (0..<200).map { ((0.7 + Double($0) * 60 / 144) * 50).rounded() / 50 }
+        let found = (0..<200).map { (beat: Int) -> Double in
+            let exact = 0.7 + Double(beat) * 60 / 144
+            return (exact * 50).rounded() / 50
+        }
         XCTAssertGreaterThan(tempos(found).max()! - tempos(found).min()!, 5)
         let even = EvenPulse.level(found)
         for tempo in tempos(even) { XCTAssertEqual(tempo, 144, accuracy: 1) }
