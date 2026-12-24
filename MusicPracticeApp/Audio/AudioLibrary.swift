@@ -574,6 +574,7 @@ final class AudioLibrary: ObservableObject {
             stemVolumes = [:]
             guitarTranscription = nil
             wholeSongTranscription = nil
+            sheetMusicSource = .guitarPart
             tabPart = .guitar
             playbackSource = .original
         }
