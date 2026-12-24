@@ -111,8 +111,8 @@ enum ScoreBuilder {
         let rhythm = RhythmReader.read(strums.map(heard), beats: transcription.effectiveBeats, feel: feel)
         let grid = BeatGrid(beats: rhythm.beats)
         var events: [Event] = []
-        let written = zip(strums, rhythm.ticks).compactMap { strum, tick in tick.map { (strum, $0) } }
-        for (strum, tick) in written.sorted(by: { $0.1 < $1.1 }) {
+        let kept = zip(strums, rhythm.ticks).compactMap { strum, tick in tick.map { (strum, $0) } }
+        for (strum, tick) in kept.sorted(by: { $0.1 < $1.1 }) {
             if events.last?.tick == tick { events[events.count - 1].add(strum) } else { events.append(Event(tick: tick, notes: strum)) }
         }
         for index in events.indices { events[index].notes.sort { ($0.start, $0.midi) < ($1.start, $1.midi) } }
