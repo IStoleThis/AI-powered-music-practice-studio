@@ -15,7 +15,7 @@ func pluck(_ t: Double) -> Float {
     }
     return Float(0.25 * x / Double(notes.count).squareRoot())
 }
-let song: [Float] = (0..<Int(70 * S)).map { pluck(Double($0) / S) }
+let song: [Float] = (0..<Int(34 * S)).map { pluck(Double($0) / S) }
 struct Result { var out: [Float]; var pulls: [(at: Int, frames: Int)] }
 /// `content` says which frame of the song input frame `n` is.
 func render(_ rate: Float, seconds: Double, _ set: (AVAudioUnitTimePitch) -> Void, content: @escaping (Int) -> Int) throws -> Result {
@@ -44,34 +44,54 @@ func lateness(_ out: [Float], due: Double) -> Double {
     return (Double((a - 8 + best.1 - 3) * hop) / S - due) * 1000
 }
 func median(_ x: [Double]) -> Double { let s = x.filter { !$0.isNaN }.sorted(); return s.isEmpty ? .nan : s[s.count / 2] }
+func quarters(_ x: [Double]) -> String {
+    var parts: [String] = []
+    let q = x.count / 4
+    for k in 0..<4 { let piece = Array(x[(k * q)..<((k + 1) * q)]); parts.append(f0(median(piece))) }
+    return parts.joined(separator: " ")
+}
 func gulps(_ r: Result, _ rate: Double) -> String {
     // The input taken, against the output it was taken for.
-    var taken = 0, at = 0, events: [String] = [], extra = 0.0, last = 0.0, shown = 0
     var perBlock: [Int: Int] = [:]
     for p in r.pulls { perBlock[p.at, default: 0] += p.frames }
-    let blocks = perBlock.keys.sorted()
-    for b in blocks { taken += perBlock[b]!; at = b + 1024; extra = Double(taken) - Double(at) * rate
-        if abs(extra - last) > 12 { shown += 1; if shown <= 30 { events.append("\(String(format: "%.2f", Double(b) / S))s:\(f0(extra - last))") } }
-        last = extra }
-    return "input taken beyond the speed: after 1 s \(f0(value(blocks, perBlock, rate, 1))), 5 s \(f0(value(blocks, perBlock, rate, 5))), 20 s \(f0(value(blocks, perBlock, rate, 20))), at the end \(f0(extra)); \(shown) jumps: \(events.joined(separator: " "))"
+    var taken = 0, last = 0.0, shown = 0, events = "", marks = "", next = 1.0
+    for b in perBlock.keys.sorted() {
+        taken += perBlock[b]!
+        let given: Double = Double(b + 1024) * rate
+        let extra: Double = Double(taken) - given
+        let jump: Double = extra - last
+        let seconds: Double = Double(b) / S
+        if abs(jump) > 12 { shown += 1; if shown <= 24 { events += String(format: " %.2f:%.0f", seconds, jump) } }
+        if seconds >= next { marks += String(format: " %.0fs:%.0f", next, extra); next *= 2 }
+        last = extra
+    }
+    return "input taken beyond the speed:\(marks), at the end \(f0(last)); \(shown) jumps:\(events)"
 }
-func value(_ blocks: [Int], _ per: [Int: Int], _ rate: Double, _ t: Double) -> Double { var taken = 0, at = 0; for b in blocks where Double(b) < t * S { taken += per[b]!; at = b + 1024 }; return Double(taken) - Double(at) * rate }
-for rate in [Float(0.5), 0.6, 0.7, 0.75, 0.8, 0.9, 1.25] {
-    for (name, transients) in [("transients on", Float(1)), ("off", 0)] {
+print("LAB begins")
+let started = Date()
+for rate in [Float(0.5), 0.75, 0.9, 0.6, 1.25] {
+    for transients in [Float(1), 0] {
         if rate > 1, transients == 1 { continue }
-        let r = Double(rate), set: (AVAudioUnitTimePitch) -> Void = { $0.overlap = rate < 1 ? 32 : 8; AudioUnitSetParameter($0.audioUnit, 7, kAudioUnitScope_Global, 0, transients, 0) }
+        let r = Double(rate), name = "\(rate) transients \(transients)"
+        func set(_ unit: AVAudioUnitTimePitch) {
+            unit.overlap = rate < 1 ? 32 : 8
+            AudioUnitSetParameter(unit.audioUnit, 7, kAudioUnitScope_Global, 0, transients, 0)
+        }
         do {
             // Straight on.
-            let one = try render(rate, seconds: 40, set) { $0 }
-            let late = (2..<Int(39 * r / 0.5)).map { lateness(one.out, due: 0.5 * Double($0) / r) }, q = late.count / 4
-            print("LAB \(rate) \(name), straight on: notes late by \(f0(median(Array(late[0..<q])))) \(f0(median(Array(late[q..<2 * q])))) \(f0(median(Array(late[2 * q..<3 * q])))) \(f0(median(Array(late[(3 * q)...])))) ms (quarters of 40 s), from \(f0(late.filter { !$0.isNaN }.min()!)) to \(f0(late.filter { !$0.isNaN }.max()!)); \(gulps(one, r))")
+            let one = try render(rate, seconds: 24, set) { $0 }
+            var late: [Double] = []
+            for k in 2..<Int(23 * r / 0.5) { late.append(lateness(one.out, due: 0.5 * Double(k) / r)) }
+            print("LAB \(name), straight on: notes late by \(quarters(late)) ms; \(gulps(one, r))")
             // Going round and round 1.5 seconds of the song, from the middle of a note.
             let loop = Int(1.5 * S), first = Int(1.75 * S)
-            let two = try render(rate, seconds: 40, set) { first + $0 % loop }
+            let two = try render(rate, seconds: 24, set) { first + $0 % loop }
             var offs: [Double] = []
-            for k in 0..<Int(39 * r / 1.5) { for note in [0.25, 0.75, 1.25] { offs.append(lateness(two.out, due: (1.5 * Double(k) + note) / r)) } }
-            let p = offs.count / 4
-            print("LAB \(rate) \(name), loops: notes late by \(f0(median(Array(offs[1..<p])))) \(f0(median(Array(offs[p..<2 * p])))) \(f0(median(Array(offs[2 * p..<3 * p])))) \(f0(median(Array(offs[(3 * p)...])))) ms; \(gulps(two, r))")
+            for k in 1..<Int(23 * r / 1.5) {
+                for note in [0.25, 0.75, 1.25] { let due: Double = (1.5 * Double(k) + note) / r; offs.append(lateness(two.out, due: due)) }
+            }
+            print("LAB \(name), loops: notes late by \(quarters(offs)) ms; \(gulps(two, r))")
+            print("LAB  after \(f0(Date().timeIntervalSince(started))) s")
         } catch { print("LAB \(error)") }
     }
 }
