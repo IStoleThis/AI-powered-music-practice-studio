@@ -37,7 +37,7 @@ def _candidate_title(raw_title: str, artists: list[str]) -> str:
     value = raw_title.casefold()
     # Remove common upload labels without discarding meaningful title words.
     value = re.sub(
-        r"\\s*[-|]\\s*(official\\s+)?(music\\s+)?(video|audio|lyrics?|visuali[sz]er)(\\s+video)?\\s*$",
+        r"\s*[-|]\s*(official\s+)?(music\s+)?(video|audio|lyrics?|visuali[sz]er)(\s+video)?\s*$",
         " ",
         value,
         flags=re.IGNORECASE,
