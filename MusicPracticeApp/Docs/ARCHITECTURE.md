@@ -35,18 +35,24 @@ itself with the phone's clock in every block: it takes one sample more or less w
 little fast or slow, and leaves out what a busy phone left out. The app's guitar (`NotePlayer`) does the same,
 and the line over the score goes by that clock, so all three stay together.
 
-Other speeds go through `AVAudioUnitTimePitch`, which has three catches:
+Other speeds go through `AVAudioUnitTimePitch`, which has its catches:
 
 - Sound comes out of it late, by 93 ms even when it changes nothing. So at normal speed the tracks don't go
   through it, and at other speeds they start that much earlier.
 - The few overlapping pieces it works with by default blur every note at slow speeds. With 32 instead of 8 a
   click stays a click down to 0.75×.
-- It looks after the attack of each note. Above normal speed that makes the notes 60 to 85 ms late and no
-  crisper, so there it is off.
+- It moves through the song by whole samples, 128 at a time when it slows the song down. Between those steps it
+  slips, by up to two milliseconds a second: half a second by the end of a song. So the app only uses speeds that
+  fit, for the clock as well: 0.9× is 0.898×.
+- To look after the attack of a note it takes up to 1,000 samples more now and then, and everything after that is
+  heard later by as much, 50 ms at half speed. The mixer notices from the time between two blocks, and keeps that
+  much ahead.
+- Above normal speed, looking after attacks makes notes 60 to 85 ms late and no crisper, so there it is off.
 
 A new speed starts in a second unit while the old speed still sounds from the first, so the song goes on
 without a gap. Measured with six tracks of plucked notes, on a Mac and in the iPhone simulator: at normal speed
-every track comes within 4 ms of the clock, at other speeds nearly every note within 10 ms.
+every track comes within 4 ms of the clock, at other speeds nearly every note within 10 ms. That holds after
+minutes, after many loops, and after the phone has left out some sound.
 
 ## Local-first constraints
 

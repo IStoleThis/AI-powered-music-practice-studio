@@ -1,0 +1,18 @@
+name: Lab audio start
+on:
+  push:
+    branches: ["measure/**"]
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run
+        run: |
+          T=MusicPracticeApp/Audio/TrackMixer
+          clang -O2 -Wall -Wextra -I$T stretchlab/main.c $T/TrackMixer.c $T/TrackStretcher.c -framework AudioToolbox -framework CoreAudio -o lab 2>&1 | grep -E "error|warning" || true
+          date; perl -e 'alarm 420; exec @ARGV' ./lab || true
+          date

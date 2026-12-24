@@ -24,10 +24,7 @@ extern "C" {
 /// The sound leaves through one of a few outlets: straight to the loudspeaker, or by way of something that
 /// changes its speed. A run can take over at one outlet at the moment that another ends at the other.
 ///
-/// What changes the speed looks ahead, and takes more frames than the speed calls for when it wants to look
-/// further. From then on everything is heard that much later. The mixer notices, and keeps that much ahead.
-///
-/// Everything but `track_mixer_render` belongs to one other thread at a time. Setting a gain and stopping
+/// Everything but what says "audio thread" belongs to one other thread at a time. Setting a gain and stopping
 /// may come from any thread.
 typedef struct TrackMixer TrackMixer;
 
@@ -62,10 +59,6 @@ void track_mixer_write(TrackMixer *mixer, int run, int track, int64_t from, cons
                        int frames);
 void track_mixer_commit(TrackMixer *mixer, int run, int64_t end);
 
-/// How many seconds of the song go into one second at an outlet (1 to begin with). What changes the speed
-/// there must have been emptied just now. It may come to take up to `store` frames more than that calls for.
-void track_mixer_set_speed(TrackMixer *mixer, int outlet, double speed, int store);
-
 /// Lets a run take over an outlet at `host_time` (in seconds). If that has passed when the audio thread
 /// hears of it, it leaves out what is late.
 void track_mixer_start(TrackMixer *mixer, int outlet, int run, double host_time);
@@ -77,9 +70,13 @@ void track_mixer_end(TrackMixer *mixer, int outlet, double host_time);
 void track_mixer_stop(TrackMixer *mixer);
 
 /// Audio thread: the next `frames` frames of an outlet. `host_time` is when the first of them is due, in
-/// seconds. When that isn't known for once (0 or not a number), a run that waits goes on waiting. False when
-/// all is silent.
-bool track_mixer_render(TrackMixer *mixer, int outlet, float *left, float *right, int frames, double host_time);
+/// seconds. When that isn't known for once (0 or not a number), a run that waits goes on waiting. `speed` is
+/// how many seconds of the song go into one second there. False when all is silent.
+bool track_mixer_render(TrackMixer *mixer, int outlet, float *left, float *right, int frames, double host_time,
+                        double speed);
+
+/// Audio thread: whether nothing sounds or waits at an outlet, so that it needn't be asked for sound.
+bool track_mixer_has_nothing(TrackMixer *mixer, int outlet);
 
 #ifdef __cplusplus
 }
