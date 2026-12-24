@@ -35,23 +35,23 @@ final class TrackMixerTests: XCTestCase {
             track_mixer_commit(mixer, run, from + Int64(count))
         }
 
-        func play(from first: Int64, at moment: Double, speed: Double = 1, ahead: Int = 8192) -> Int32 {
+        func play(from first: Int64, at moment: Double, speed: Double = 1, ahead: Int = 8192, outlet: Int32 = 0) -> Int32 {
             let run = track_mixer_new_run(mixer)
             XCTAssertGreaterThanOrEqual(run, 0)
             write(run, first: first, count: ahead)
-            track_mixer_start(mixer, run, moment, speed)
+            track_mixer_start(mixer, outlet, run, moment, speed)
             return run
         }
 
         /// The next frames, in blocks as they come from the audio hardware.
-        func render(_ count: Int, at moment: Double, block: Int = 512, speed: Double = 1) -> (left: [Float], right: [Float]) {
+        func render(_ count: Int, at moment: Double, block: Int = 512, speed: Double = 1, outlet: Int32 = 0) -> (left: [Float], right: [Float]) {
             var left = [Float](repeating: 9, count: count), right = left
             left.withUnsafeMutableBufferPointer { l in
                 right.withUnsafeMutableBufferPointer { r in
                     var done = 0
                     while done < count {
                         let n = min(block, count - done)
-                        _ = track_mixer_render(mixer, l.baseAddress! + done, r.baseAddress! + done, Int32(n),
+                        _ = track_mixer_render(mixer, outlet, l.baseAddress! + done, r.baseAddress! + done, Int32(n),
                                                moment + Double(done) / 44_100 / speed)
                         done += n
                     }
@@ -86,17 +86,43 @@ final class TrackMixerTests: XCTestCase {
     }
 
     func testAJumpHasNoGap() {
+        // The new place takes over in the middle of a block, near its end and right at it.
+        for (turn, block) in [(5500, 512), (5516, 512), (5536, 512), (5500, 100), (5500, 4000)] {
+            let song = Song(tracks: 2)
+            let old = song.play(from: 0, at: 1, ahead: 16_384)
+            _ = song.render(4000, at: 1)
+            _ = song.play(from: 30_000, at: 1 + Double(turn) / rate)
+            let sound = song.render(4000, at: 1 + 4000 / rate, block: block), at = turn - 4000
+            XCTAssertEqual(sound.left[1000], Song.sample(5000), accuracy: 1e-6, "the old place goes on until then")
+            XCTAssertEqual(sound.left[at - 1], Song.sample(Int64(turn) - 1), accuracy: 1e-6)
+            XCTAssertEqual(sound.left[at + 300], Song.sample(30_300), accuracy: 1e-6, "and the new one is on time")
+            for i in at..<(at + 256) {
+                // The one fades out while the other fades in: neither silent nor much louder, and no click.
+                XCTAssertGreaterThan(sound.left[i], 0.15)
+                XCTAssertLessThan(abs(sound.left[i] - sound.left[i - 1]), 0.01, "at \(i - at) of \(turn), \(block)")
+            }
+            XCTAssertEqual(sound.left, sound.right)
+            XCTAssertEqual(track_mixer_new_run(song.mixer), old, "the old run can be used again")
+        }
+    }
+
+    func testAnotherOutletTakesOver() {
+        // The song goes on at another speed: it ends at one outlet and begins at the other.
         let song = Song(tracks: 2)
-        let old = song.play(from: 0, at: 1, ahead: 16_384)
-        _ = song.render(4000, at: 1)
-        _ = song.play(from: 30_000, at: 1 + 5500 / rate)
-        let sound = song.render(4000, at: 1 + 4000 / rate)
-        XCTAssertEqual(sound.left[1000], Song.sample(5000), accuracy: 1e-6, "the old place goes on until then")
-        XCTAssertEqual(sound.left[1500 + 100], Song.sample(30_100), accuracy: 1e-6, "and the new one is on time")
-        XCTAssertFalse(sound.left[0..<1490].contains(0))
-        XCTAssertFalse(sound.left[1500...].contains(0))
-        XCTAssertEqual(sound.left, sound.right)
-        XCTAssertEqual(track_mixer_new_run(song.mixer), old, "the old run can be used again")
+        _ = song.play(from: 0, at: 1, ahead: 16_384)
+        _ = song.render(3000, at: 1)
+        XCTAssertTrue(song.render(3000, at: 1, outlet: 1).left.allSatisfy { $0 == 0 })
+        _ = song.play(from: 5000, at: 1 + 5000 / rate, outlet: 1)
+        track_mixer_end(song.mixer, 0, 1 + 5000 / rate, 1)
+        track_mixer_end(song.mixer, 2, 1 + 5000 / rate, 1)
+        let old = song.render(5000, at: 1 + 3000 / rate), new = song.render(5000, at: 1 + 3000 / rate, outlet: 1)
+        XCTAssertTrue(song.render(5000, at: 1 + 3000 / rate, outlet: 2).left.allSatisfy { $0 == 0 })
+        XCTAssertEqual(old.left[1999], Song.sample(4999), accuracy: 1e-6)
+        XCTAssertTrue(old.left[2256...].allSatisfy { $0 == 0 })
+        XCTAssertTrue(new.left[..<2000].allSatisfy { $0 == 0 })
+        XCTAssertEqual(new.left[2100], Song.sample(5100), accuracy: 1e-6)
+        var left = [Float](repeating: 1, count: 64), right = left
+        XCTAssertFalse(track_mixer_render(song.mixer, 0, &left, &right, 64, 2), "nothing leaves there any more")
     }
 
     func testTheNewestJumpCounts() {
@@ -117,13 +143,13 @@ final class TrackMixerTests: XCTestCase {
         let run = song.play(from: 0, at: 1)
         _ = song.render(2048, at: 1)
         track_mixer_stop(song.mixer)
-        let sound = song.render(1024, at: 1 + 2048 / rate)
+        let sound = song.render(1024, at: 1 + 2048 / rate, block: 100)
         XCTAssertGreaterThan(sound.left[10], 0.05)
         XCTAssertLessThan(sound.left[200], sound.left[10])
         XCTAssertTrue(sound.left[256...].allSatisfy { $0 == 0 })
         XCTAssertEqual(track_mixer_new_run(song.mixer), run)
         var left = [Float](repeating: 1, count: 64), right = left
-        XCTAssertFalse(track_mixer_render(song.mixer, &left, &right, 64, 2), "silent")
+        XCTAssertFalse(track_mixer_render(song.mixer, 0, &left, &right, 64, 2), "silent")
         XCTAssertEqual(left, [Float](repeating: 0, count: 64))
     }
 
@@ -182,7 +208,7 @@ final class TrackMixerTests: XCTestCase {
         let song = Song(tracks: 1)
         _ = song.play(from: 0, at: 99)
         var left = [Float](repeating: 0, count: 512), right = left
-        XCTAssertTrue(track_mixer_render(song.mixer, &left, &right, 512, .nan))
+        XCTAssertTrue(track_mixer_render(song.mixer, 0, &left, &right, 512, .nan))
         XCTAssertEqual(left[200], Song.sample(200), accuracy: 1e-6)
     }
 
@@ -193,7 +219,7 @@ final class TrackMixerTests: XCTestCase {
         XCTAssertTrue(track_mixer_set_tracks(song.mixer, 2))
         XCTAssertTrue(song.render(512, at: 1.01).left.allSatisfy { $0 == 0 })
         XCTAssertFalse(track_mixer_set_tracks(song.mixer, 99))
-        XCTAssertEqual(track_mixer_new_run(song.mixer), -1, "nothing plays without tracks")
         XCTAssertTrue(track_mixer_set_tracks(song.mixer, 0))
+        XCTAssertEqual(track_mixer_new_run(song.mixer), -1, "nothing plays without tracks")
     }
 }

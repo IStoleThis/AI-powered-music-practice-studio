@@ -59,13 +59,19 @@ final class TrackFeeder: @unchecked Sendable {
         }
     }
 
-    /// Lets song position `time` be heard at `moment` on the host clock. What plays until then goes on
-    /// until then.
-    func play(from time: TimeInterval, at moment: TimeInterval, speed: Double) {
+    /// Lets song position `time` leave through an outlet at `moment` on the host clock. What plays there goes
+    /// on until then.
+    func play(from time: TimeInterval, at moment: TimeInterval, speed: Double, outlet: Int) {
         queue.sync {
-            var next = track_mixer_new_run(mixer)
+            var next = track_mixer_new_run(mixer), patience = 20
+            while next < 0, patience > 0 {
+                // After many jumps in a row. The audio thread lets go of the old ones within a moment...
+                Thread.sleep(forTimeInterval: 0.003)
+                next = track_mixer_new_run(mixer)
+                patience -= 1
+            }
             if next < 0 {
-                // The audio thread stands still and lets nothing go.
+                // ...unless it stands still.
                 track_mixer_reset(mixer)
                 next = track_mixer_new_run(mixer)
             }
@@ -74,7 +80,7 @@ final class TrackFeeder: @unchecked Sendable {
             first = Int64((max(0, time) * Self.format.sampleRate).rounded())
             turn += 1
             for _ in 0..<(Self.headStart / Int64(Self.piece)) { readPiece() }
-            track_mixer_start(mixer, run, moment, speed)
+            track_mixer_start(mixer, Int32(outlet), run, moment, speed)
             readOn(turn)
             if timer == nil {
                 let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -89,7 +95,12 @@ final class TrackFeeder: @unchecked Sendable {
         }
     }
 
-    /// Fades out.
+    /// Ends what leaves through an outlet, at `moment`.
+    func end(outlet: Int, at moment: TimeInterval, speed: Double) {
+        track_mixer_end(mixer, Int32(outlet), moment, speed)
+    }
+
+    /// Fades out everywhere, now.
     func stop() {
         track_mixer_stop(mixer)
         queue.async { [weak self] in self?.finishRun() }
