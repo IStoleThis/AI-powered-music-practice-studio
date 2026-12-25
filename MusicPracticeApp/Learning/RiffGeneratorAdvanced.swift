@@ -556,9 +556,8 @@ extension RiffGenerator {
             let box = Box.open
             let melodyA = sequence(box.notes, beats: 4, random: &random)
             let melodyB = sequence(box.notes, beats: 4, random: &random)
-            let melodyC = sequence(box.notes.reversed(), beats: 4, random: &random)
             let tab = bars(accompaniment.tab.components(separatedBy: " | ")
-                + [melodyA, melodyB, melodyC, "4:2q 3:0q 2:0q 1:0q"])
+                + [melodyA, melodyB, "4:2q 3:0q 2:0q 1:0q"])
             return Plan(tab: tab, tempo: tempo(76...104, &random), key: accompaniment.key,
                         kind: .riff, hint: "Let the arpeggiated chords ring, then bring out the picked melody.", position: 1)
 
@@ -591,7 +590,7 @@ extension RiffGenerator {
         case .metal:
             // Low-string palm-muted attacks, chromatic-feeling runs and changing accent groups.
             let box = Box.at(12)
-            let runs = (0..<3).map { _ in sequence(box.notes.reversed(), beats: 4, random: &random) }
+            let runs = (0..<3).map { _ in sequence(Array(box.notes.reversed()), beats: 4, random: &random) }
             func chugBar(_ random: inout SeededRandom) -> String {
                 let groups = random.pick(oddSplits)
                 let attacks = groups.map { count in
@@ -617,4 +616,5 @@ extension RiffGenerator {
             return Plan(tab: tab, tempo: tempo(76...112, &random), key: .eMinor, kind: .riff,
                         hint: "Treat each bar as a new puzzle: count its grouping, then coordinate the two hands.")
         }
-    }}
+    }
+}
