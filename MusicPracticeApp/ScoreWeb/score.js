@@ -476,7 +476,7 @@
         settings.player.enableSeekToClick = false;
         settings.player.enablePlaybackRangeSelection = false;
         settings.player.scrollMode = at.ScrollMode.Continuous;
-        settings.player.scrollElement = scroller();
+        settings.player.scrollElement = horizontalScroller() || scroller();
         return settings;
     }
 
@@ -543,17 +543,15 @@
     // Horizontal alphaTab layout scrolls inside its own viewport, not the document. Keep this
     // separate from scroller(), which is still responsible for vertical page positioning.
     function horizontalScroller() {
-        var score = document.getElementById('score');
-        return score && score.querySelector('.at-viewport');
+        return document.getElementById('score-viewport');
     }
 
     function configureHorizontalScrolling(api) {
         var viewport = horizontalScroller();
         if (!api || !viewport) return false;
-        if (api.settings.player.scrollElement !== viewport) {
-            api.settings.player.scrollElement = viewport;
-            api.updateSettings();
-        }
+        // Set this before AlphaTabApi is constructed. AlphaTab caches its scroll container,
+        // so changing scrollElement after initialization does not replace the cached element.
+        if (api.settings.player.scrollElement !== viewport) return false;
         return true;
     }
 
