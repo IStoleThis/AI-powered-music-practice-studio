@@ -545,17 +545,76 @@ extension RiffGenerator {
                     hint: "Harmonic minor wheels, arpeggios and chromatic dives. Learn it a beat at a time.", position: 4 + shift)
     }
 
-    private static func godMode(random: inout SeededRandom) -> Plan {
-        let low = lowBar(random.pick(sixteenthMeters), random: &random)
-        let chords = random.pick([["Em", "C"], ["Am", "Em"], ["C", "G"], ["G", "Em"]])
-        let taps = chords.flatMap { [$0, $0] }.map { tappedBeat($0, order: random.int(0...1)) }.joined(separator: " ")
-        let run = sixteenths(moved(random.pick(virtuosoBars), by: 7))   // E minor
-        var showOff = ["4/4 " + taps, "4/4 " + run, "2/4 " + sweep(chords[0], length: "s6") + " " + sweep(chords[1], length: "s6"),
-                       "2/4 @7 " + fives(random: &random)]
-        let first = showOff.remove(at: random.int(0...(showOff.count - 1)))
-        let second = showOff.remove(at: random.int(0...(showOff.count - 1)))
-        let tab = bars([low, first, low, second, lowBar(random.pick(sixteenthMeters), random: &random), "4/4 a{E5}e a{E5}e a{G5} a{E5}h"])
-        return Plan(tab: tab, tempo: tempo(80...100, &random), key: .eMinor, kind: .riff,
-                    hint: "Odd bars, and something impossible in between. This is what you came for.")
-    }
-}
+    private static func godMode(style: RiffStyle, random: inout SeededRandom) -> Plan {
+        // Level 25 is a composition, not one template with a few randomized decorations.
+        // Each genre gets a different musical vocabulary and section order. Avoid copying
+        // a bar verbatim: every phrase is independently generated from the current seed.
+        switch style {
+        case .folk:
+            // A rolling chord progression, then a picked open-position melody and a cadence.
+            let accompaniment = colors(.folk, random: &random)
+            let box = Box.open
+            let melodyA = sequence(box.notes, beats: 4, random: &random)
+            let melodyB = sequence(box.notes, beats: 4, random: &random)
+            let melodyC = sequence(box.notes.reversed(), beats: 4, random: &random)
+            let tab = bars(accompaniment.tab.components(separatedBy: " | ")
+                + [melodyA, melodyB, melodyC, "4:2q 3:0q 2:0q 1:0q"])
+            return Plan(tab: tab, tempo: tempo(76...104, &random), key: accompaniment.key,
+                        kind: .riff, hint: "Let the arpeggiated chords ring, then bring out the picked melody.", position: 1)
+
+        case .blues:
+            // Bend-led call and response over a triplet bass/melody conversation.
+            let lickSection = bends(.blues, random: &random)
+            let grooveSection = polyrhythm(.blues, random: &random)
+            let lickBars = lickSection.tab.components(separatedBy: " | ")
+            let grooveBars = grooveSection.tab.components(separatedBy: " | ")
+            let selectedGroove = random.pick([
+                Array(grooveBars.prefix(4)),
+                Array(grooveBars.suffix(4)),
+                [grooveBars[1], grooveBars[3], grooveBars[0], grooveBars[2]]
+            ])
+            let tab = bars(lickBars + selectedGroove)
+            return Plan(tab: tab, tempo: tempo(72...108, &random), key: lickSection.key,
+                        kind: .riff, hint: "Make the bends sing; answer each phrase with the rolling triplet groove.", position: lickSection.position)
+
+        case .rock:
+            // Hook-driven single-note runs, power-chord punches and a syncopated finish.
+            let box = Box.at(random.pick([3, 5, 7, 9]))
+            let runs = (0..<4).map { _ in sequence(box.notes, beats: 4, random: &random) }
+            let accentsA = accents(random.pick(oddSplits), opening: random.pick(["a{E5}s", "a{G5}s", "a{A5}s"]), random: &random)
+            let accentsB = accents(random.pick(oddSplits), opening: random.pick(["a{D5}s", "a{C5}s", "a{E5}s"]), random: &random)
+            let ending = random.pick(["a{E5}q 6:0e 5:2e {G5}h", "a{A5}q 6:0e 6:3e {E5}h", "a{D5}h a{A5}h"])
+            let tab = bars(runs + [accentsA, accentsB, ending])
+            return Plan(tab: tab, tempo: tempo(96...124, &random), key: box.key, kind: .riff,
+                        hint: "Make the lead runs punchy, then hit the power-chord accents hard.", position: box.position)
+
+        case .metal:
+            // Low-string palm-muted attacks, chromatic-feeling runs and changing accent groups.
+            let box = Box.at(12)
+            let runs = (0..<3).map { _ in sequence(box.notes.reversed(), beats: 4, random: &random) }
+            func chugBar(_ random: inout SeededRandom) -> String {
+                let groups = random.pick(oddSplits)
+                let attacks = groups.map { count in
+                    (0..<count).map { offset in
+                        offset == 0
+                            ? random.pick(["a{E5}s", "a{G5}s", "a{D5}s"])
+                            : random.pick(["m6:0s", "m6:3s", "m5:0s", "m5:2s"])
+                    }
+                }.flatMap { $0 }
+                return "4/4 " + attacks.joined(separator: " ")
+            }
+            let chugs = (0..<3).map { _ in chugBar(&random) }
+            let tab = bars(chugs + runs + ["a{E5}q m6:0e m6:0e a{G5}q a{E5}q"])
+            return Plan(tab: tab, tempo: tempo(108...132, &random), key: .eMinor, kind: .riff,
+                        hint: "Keep the low chugs tight and muted; open up for the high-register runs.", position: 12)
+
+        case .math:
+            // No stable four-bar loop: independently chosen meters, accents and two-hand taps.
+            let oddBars = (0..<4).map { _ in lowBar(random.pick(sixteenthMeters), random: &random) }
+            let tapped = twoHands(random: &random).tab.components(separatedBy: " | ")
+            let extra = lowBar(random.pick(sixteenthMeters), random: &random)
+            let tab = bars(oddBars + Array(tapped.prefix(2)) + [extra, tapped.last ?? "4/4 a{E5}h"])
+            return Plan(tab: tab, tempo: tempo(76...112, &random), key: .eMinor, kind: .riff,
+                        hint: "Treat each bar as a new puzzle: count its grouping, then coordinate the two hands.")
+        }
+    }}
