@@ -215,26 +215,36 @@ def download_spotify_track(
         "continuedl": True,
     }
 
-    # A 403 can be caused by a YouTube player client returning stream URLs
-    # that the media CDN will not serve. Retry once using yt-dlp's maintained
-    # default client set while explicitly excluding the known problematic
-    # ios_downgraded client. Do not disable TLS checks or weaken certificate
-    # validation to work around a media authorization response.
+    # The default set changes over time. In yt-dlp 2026.12.12 it is
+    # tv_samsung + visionos; excluding ios_downgraded from "default" simply
+    # repeats the same clients and is not a real retry. Try genuinely distinct
+    # clients instead. ios_producer is useful here because it exposes H.264 /
+    # AAC formats and does not depend on the same JS challenge path. The
+    # web_embedded client is a final fallback for videos that permit embedding.
+    # Never weaken TLS validation to work around a media authorization error.
     download_error = None
     info = None
     ydl = None
     attempts = [
         ("default player clients", {}),
         (
-            "alternate YouTube player clients",
-            {"extractor_args": {"youtube": {"player_client": ["default", "-ios_downgraded"]}}},
+            "iOS producer player",
+            {"extractor_args": {"youtube": {"player_client": ["ios_producer"]}}},
+        ),
+        (
+            "embedded web player",
+            {"extractor_args": {"youtube": {"player_client": ["web_embedded"]}}},
         ),
     ]
+    attempt_errors = []
     for attempt_index, (label, extra_options) in enumerate(attempts):
-        write_status(
-            "Downloading audio…" if attempt_index == 0
-            else "YouTube refused the first stream (403). Retrying with alternate player clients…"
-        )
+        if attempt_index == 0:
+            write_status("Downloading audio…")
+        else:
+            write_status(
+                "The previous YouTube stream was rejected. Retrying with "
+                + label + "…"
+            )
         try:
             attempt_options = {**base_options, **extra_options}
             with YoutubeDL(attempt_options) as attempt_ydl:
@@ -244,12 +254,26 @@ def download_spotify_track(
             break
         except Exception as exc:
             download_error = exc
-            if "403" not in str(exc) or attempt_index == len(attempts) - 1:
-                raise
-            write_status("Retrying YouTube media request with a different player client…")
+            attempt_errors.append(label + ": " + str(exc))
+            message = str(exc).casefold()
+            retryable = any(
+                marker in message
+                for marker in (
+                    "403",
+                    "requested format is not available",
+                    "no video formats found",
+                    "no suitable formats",
+                )
+            )
+            if not retryable or attempt_index == len(attempts) - 1:
+                break
 
     if download_error is not None:
-        raise download_error
+        details = " | ".join(attempt_errors)
+        raise RuntimeError(
+            "YouTube rejected the audio download with every available player "
+            "fallback. " + details
+        ) from download_error
 
     filepath = None
     if info:
