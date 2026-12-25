@@ -499,6 +499,9 @@
         });
         api.postRenderFinished.on(function () {
             state.rendered = true;
+            // The viewport does not exist until alphaTab has rendered the score. Attach the
+            // player to it now so alphaTab and our measure-follow code scroll the same element.
+            syncScoreScroller();
             showMessage('');
             if (!state.closeUp) measure();
             traveler.trace();
@@ -540,6 +543,21 @@
     // MARK: - Where things are
 
     function scroller() { return document.scrollingElement || document.documentElement; }
+
+    // Horizontal layout owns a nested viewport. Keep vertical page scrolling on the document,
+    // but follow the active measure inside alphaTab's viewport.
+    function scoreScroller() {
+        var element = document.getElementById('score');
+        return element && element.querySelector('.at-viewport') || scroller();
+    }
+
+    function syncScoreScroller() {
+        var viewport = scoreScroller();
+        if (state.api && viewport && state.api.settings.player.scrollElement !== viewport) {
+            state.api.settings.player.scrollElement = viewport;
+            state.api.updateSettings();
+        }
+    }
 
     function bounds() {
         return state.api && state.rendered && state.api.renderer ? state.api.renderer.boundsLookup : null;
@@ -609,7 +627,7 @@
         var top = topFor(line);
         if (state.horizontal) {
             var activeBar = barBounds(barNow());
-            var horizontalScroller = scroller();
+            var horizontalScroller = scoreScroller();
             if (activeBar && horizontalScroller) {
                 var box = activeBar.visualBounds;
                 var left = horizontalScroller.scrollLeft;
