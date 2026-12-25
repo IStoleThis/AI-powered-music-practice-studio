@@ -512,7 +512,7 @@ extension RiffGenerator {
     ]
 
     private static func twoHands(_ style: RiffStyle, random: inout SeededRandom) -> Plan {
-        let starts: [String] = style == .folk ? ["C", "G", "Am"] : style == .blues ? ["Am", "Dm", "Em"] : style == .metal ? ["Em", "G"] : style == .rock ? ["Em", "G", "D"] : ["Em", "Am", "C"]
+        let starts: [String] = style == .folk ? ["C", "G", "Am"] : style == .blues ? ["Am", "Em", "C"] : style == .metal ? ["Em", "G"] : style == .rock ? ["Em", "G", "D"] : ["Em", "Am", "C"]
         let chords = progression(4, starts: starts, moves: twoHandMoves, random: &random)
         // Bass on the first, fourth and seventh sixteenth; taps in between.
         let taps = random.pick([[2, 3, 4, 3, 2], [4, 3, 2, 3, 4], [2, 4, 3, 2, 4], [3, 2, 4, 2, 3]])
