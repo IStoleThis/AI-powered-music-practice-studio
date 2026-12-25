@@ -486,11 +486,7 @@
         var api = new at.AlphaTabApi(element, makeSettings());
         // Horizontal layout creates its own viewport. Give alphaTab and our cursor-follow code
         // the same scroll element so the active measure stays in view as the row moves sideways.
-        var horizontalViewport = element.querySelector('.at-viewport');
-        if (horizontalViewport) {
-            api.settings.player.scrollElement = horizontalViewport;
-            api.updateSettings();
-        }
+        configureHorizontalScrolling(api);
         api.error.on(function (error) {
             post({ type: 'error', message: String((error && error.message) || error) });
         });
@@ -499,6 +495,9 @@
         });
         api.postRenderFinished.on(function () {
             state.rendered = true;
+            // alphaTab can recreate its viewport when it renders or changes scale. Rebind the
+            // player to the current element rather than retaining a detached scroll container.
+            configureHorizontalScrolling(api);
             showMessage('');
             if (!state.closeUp) measure();
             traveler.trace();
@@ -546,6 +545,16 @@
     function horizontalScroller() {
         var score = document.getElementById('score');
         return score && score.querySelector('.at-viewport');
+    }
+
+    function configureHorizontalScrolling(api) {
+        var viewport = horizontalScroller();
+        if (!api || !viewport) return false;
+        if (api.settings.player.scrollElement !== viewport) {
+            api.settings.player.scrollElement = viewport;
+            api.updateSettings();
+        }
+        return true;
     }
 
     function bounds() {
@@ -613,24 +622,26 @@
 
     function showLine(line, behavior) {
         if (!line) return;
-        var top = topFor(line);
         if (state.horizontal) {
+            configureHorizontalScrolling(state.api);
             var activeBar = barBounds(barNow());
             var viewport = horizontalScroller();
             if (activeBar && viewport) {
-                // visualBounds.x is in the score's content coordinates; scrollLeft belongs to
-                // alphaTab's inner viewport, not document.scrollingElement.
+                // Compare the active bar's rendered bounds with the visible content window.
                 var box = activeBar.visualBounds;
                 var left = viewport.scrollLeft;
                 var width = viewport.clientWidth || window.innerWidth;
+                var right = left + width;
                 var target = left;
-                if (box.x + box.w > left + width - 28) target = Math.max(0, box.x - width * 0.25);
+                if (box.x + box.w > right - 28) target = Math.max(0, box.x + box.w - width * 0.72);
                 else if (box.x < left + 20) target = Math.max(0, box.x - 20);
                 if (Math.abs(target - left) > 3) {
                     viewport.scrollTo({ left: target, behavior: calmMotion ? 'auto' : behavior });
                 }
             }
+            return;
         }
+        var top = topFor(line);
         if (top === state.lineTop) return;
         state.lineTop = top;
         // Rolling past half the song is no help to anyone.
