@@ -493,8 +493,8 @@ extension RiffGenerator {
         if random.chance(0.5) {
             // One meter, looped until it grooves.
             let meter = random.pick(sixteenthMeters)
-            let riff = lowBar(meter, random: &random)
-            list = [riff, lowBar(meter, random: &random), riff, lowBar(meter, random: &random)]
+            let riff = lowBar(meter, style: style, random: &random)
+            list = [riff, lowBar(meter, style: style, random: &random), riff, lowBar(meter, style: style, random: &random)]
         } else {
             list = (0..<4).map { _ in lowBar(random.pick(sixteenthMeters), style: style, random: &random) }
         }
@@ -620,9 +620,9 @@ extension RiffGenerator {
 
         case .math:
             // No stable four-bar loop: independently chosen meters, accents and two-hand taps.
-            let oddBars = (0..<4).map { _ in lowBar(random.pick(sixteenthMeters), random: &random) }
-            let tapped = twoHands(random: &random).tab.components(separatedBy: " | ")
-            let extra = lowBar(random.pick(sixteenthMeters), random: &random)
+            let oddBars = (0..<4).map { _ in lowBar(random.pick(sixteenthMeters), style: .math, random: &random) }
+            let tapped = twoHands(.math, random: &random).tab.components(separatedBy: " | ")
+            let extra = lowBar(random.pick(sixteenthMeters), style: .math, random: &random)
             let tab = bars(oddBars + Array(tapped.prefix(2)) + [extra, tapped.last ?? "4/4 a{E5}h"])
             return Plan(tab: tab, tempo: tempo(76...112, &random), key: .eMinor, kind: .riff,
                         hint: "Treat each bar as a new puzzle: count its grouping, then coordinate the two hands.")
