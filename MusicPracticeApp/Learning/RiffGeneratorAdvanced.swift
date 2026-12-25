@@ -580,8 +580,12 @@ extension RiffGenerator {
             // Hook-driven single-note runs, power-chord punches and a syncopated finish.
             let box = Box.at(random.pick([3, 5, 7, 9]))
             let runs = (0..<4).map { _ in sequence(box.notes, beats: 4, random: &random) }
-            let accentsA = accents(random.pick(oddSplits), opening: random.pick(["a{E5}s", "a{G5}s", "a{A5}s"]), random: &random)
-            let accentsB = accents(random.pick(oddSplits), opening: random.pick(["a{D5}s", "a{C5}s", "a{E5}s"]), random: &random)
+            let groupsA = random.pick(oddSplits)
+            let openingA = random.pick(["a{E5}s", "a{G5}s", "a{A5}s"])
+            let groupsB = random.pick(oddSplits)
+            let openingB = random.pick(["a{D5}s", "a{C5}s", "a{E5}s"])
+            let accentsA = accents(groupsA, opening: openingA, random: &random)
+            let accentsB = accents(groupsB, opening: openingB, random: &random)
             let ending = random.pick(["a{E5}q 6:0e 5:2e {G5}h", "a{A5}q 6:0e 6:3e {E5}h", "a{D5}h a{A5}h"])
             let tab = bars(runs + [accentsA, accentsB, ending])
             return Plan(tab: tab, tempo: tempo(96...124, &random), key: box.key, kind: .riff,
