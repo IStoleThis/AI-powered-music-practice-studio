@@ -132,10 +132,18 @@ enum RiffGenerator {
                         hint: "Open strings only: pick each note with a down-stroke.")
         case 2:
             let folk = style == .folk
-            let pool = folk ? notes("2:0 2:1 2:3 1:0 1:1 1:3") : notes("6:0 6:3 5:0 5:2")
+            let pool: [Position] = {
+                switch style {
+                case .folk: return notes("2:0 2:1 2:3 1:0 1:1 1:3")
+                case .blues: return notes("5:0 5:2 5:3 4:0")
+                case .rock: return notes("6:0 6:3 5:0 5:2")
+                case .metal: return notes("6:0 6:2 6:3 5:0")
+                case .math: return notes("4:2 4:3 3:0 3:2")
+                }
+            }()
             return Plan(tab: melody(style: style, pool: pool, roots: folk ? [1] : [0], cells: [(.q, 4), (.h, 1), (.quarterRest, 0.6)],
                                     bars: 2, ending: 2, random: &random),
-                        tempo: tempo(65, 80), key: folk ? .cMajor : .eMinor, kind: .riff,
+                        tempo: tempo(65, 80), key: folk ? .cMajor : style == .blues ? .aMinor : .eMinor, kind: .riff,
                         hint: "One finger per fret: index on fret 1, middle on fret 2, ring on fret 3.")
         case 3:
             if style == .folk {
@@ -144,9 +152,18 @@ enum RiffGenerator {
                             tempo: tempo(70, 90), key: .cMajor, kind: .riff,
                             hint: "Thin strings, first three frets: index on fret 1, middle on 2, ring on 3.")
             }
-            return Plan(tab: melody(style: style, pool: notes("6:0 6:3 5:0 5:2 4:0 4:2"), roots: [0, 5],
+            let pool: [Position] = {
+                switch style {
+                case .folk: return notes("3:0 3:2 2:0 2:1 2:3 1:0 1:1 1:3")
+                case .blues: return notes("5:0 5:2 5:3 4:0 4:2 4:3")
+                case .rock: return notes("6:0 6:3 5:0 5:2 4:0 4:2")
+                case .metal: return notes("6:0 6:2 6:3 5:0 5:2 4:0")
+                case .math: return notes("4:0 4:2 4:3 3:0 3:2 2:0")
+                }
+            }()
+            return Plan(tab: melody(style: style, pool: pool, roots: [0],
                                     cells: [(.q, 3), (.ee, 2), (.h, 1)], bars: 4, ending: 2, random: &random),
-                        tempo: tempo(70, 90), key: .eMinor, kind: .riff,
+                        tempo: tempo(70, 90), key: style == .blues ? .aMinor : .eMinor, kind: .riff,
                         hint: "Low strings, first three frets: middle finger on fret 2, ring finger on fret 3.")
         case 4:
             let progressions: [[String]] = {
@@ -189,7 +206,7 @@ enum RiffGenerator {
                         key: key(of: order[0]), kind: .chords,
                         hint: "Keep your strumming hand moving down and up, even when you skip a strum.")
         case 6:
-            return Plan(tab: powerRiff(heavy: style == .metal, random: &random), tempo: tempo(80, 100), key: .eMinor,
+            return Plan(tab: powerRiff(style: style, heavy: style == .metal, random: &random), tempo: tempo(80, 100), key: .eMinor,
                         kind: .riff, hint: "Power chords: index finger on the low note, ring finger two frets higher on the next string.")
         case 7:
             return Plan(tab: "@5 " + melody(style: style, pool: pentatonicBox, roots: [0, 5, 10], cells: [(.ee, 4), (.q, 2), (.offbeat, 1), (.dottedQuarterEighth, 1)],
@@ -226,7 +243,7 @@ enum RiffGenerator {
                             tempo: tempo(85, 105), key: .aMinor, kind: .riff,
                             hint: "Alternate picking strictly: down, up, down, up.")
             }
-            return Plan(tab: powerRiff(heavy: true, sixteenths: true, random: &random), tempo: tempo(95, 120), key: .eMinor,
+            return Plan(tab: powerRiff(style: style, heavy: true, sixteenths: true, random: &random), tempo: tempo(95, 120), key: .eMinor,
                         kind: .riff, hint: "Gallops are long-short-short: down, down, up. Keep the picking hand loose.")
         }
     }
@@ -366,15 +383,25 @@ enum RiffGenerator {
     }
 
     /// Chugs on the low E and power chords; with `sixteenths`, gallops and fast runs too.
-    private static func powerRiff(heavy: Bool, sixteenths: Bool = false, random: inout SeededRandom) -> String {
-        let chords = ["{G5}", "@5 [6:5 5:7]x @1", "{D5}", "{E5}"]
+    private static func powerRiff(style: RiffStyle, heavy: Bool, sixteenths: Bool = false, random: inout SeededRandom) -> String {
+        let chords: [String] = {
+            switch style {
+            case .folk: return ["{G5}", "{C5}", "{D5}", "{G5}"]
+            case .blues: return ["{A5}", "{D5}", "{E5}", "{A5}"]
+            case .rock: return ["{G5}", "@5 [6:5 5:7]x @1", "{D5}", "{E5}"]
+            case .metal: return ["{E5}", "{G5}", "{D5}", "{E5}"]
+            case .math: return ["{A5}", "{C5}", "{D5}", "{E5}"]
+            }
+        }()
         func chord(_ value: String, _ length: String) -> String {
             value.contains("x") ? value.replacingOccurrences(of: "]x", with: "]\(length)") : value + length
         }
+        let lowString = style == .folk || style == .blues ? 5 : style == .math ? 4 : 6
+        let root = style == .blues ? 5 : style == .folk ? 3 : 0
         var beats: [(String, Double)] = [
-            ("6:0e 6:0e", heavy ? 4 : 2),
-            ("6:0e 6:3e", 1.5),
-            ("6:0e 5:2e", 1),
+            ("\(lowString):\(root)e \(lowString):\(root)e", heavy ? 4 : 2),
+            ("\(lowString):\(root)e \(lowString):\(root + 2)e", 1.5),
+            ("\(lowString):\(root)e \(lowString - 1):2e", 1),
         ]
         if sixteenths {
             beats += [("6:0e 6:0s 6:0s", 4), ("6:0s 6:0s 6:3s 6:0s", 2), ("5:0s 6:0s 5:2s 6:0s", 1)]

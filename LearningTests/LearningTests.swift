@@ -521,6 +521,26 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(RiffGenerator.make(level: 99, style: .folk, seed: 1).level, 25)
     }
 
+    func testLevel25UsesDistinctGenreNotePatterns() throws {
+        let signatures = try RiffStyle.allCases.map { style -> String in
+            let riff = RiffGenerator.make(level: 25, style: style, seed: 20261224)
+            let piece = try riff.lesson.piece()
+            return piece.events.flatMap { $0.notes.map(\.midi) }.map(String.init).joined(separator: ",")
+        }
+        XCTAssertEqual(Set(signatures).count, RiffStyle.allCases.count,
+                       "level 25 should compose a different note pattern for every genre")
+    }
+
+    func testLevel25ChangesItsNotePatternForNewSeeds() throws {
+        let signatures = try (1...40).map { seed -> String in
+            let riff = RiffGenerator.make(level: 25, style: .rock, seed: UInt64(seed))
+            let piece = try riff.lesson.piece()
+            return piece.events.flatMap { $0.notes.map(\.midi) }.map(String.init).joined(separator: ",")
+        }
+        XCTAssertGreaterThan(Set(signatures).count, 35,
+                             "new generations should produce genuinely different note sequences")
+    }
+
     // MARK: - Daily challenge
 
     func testTheDailyChallengeChangesOncePerDay() {
