@@ -28,7 +28,7 @@ extension RiffGenerator {
         case 22: return sixteenthMeters(random: &random)
         case 23: return twoHands(random: &random)
         case 24: return virtuoso(random: &random)
-        default: return godMode(random: &random)
+        default: return godMode(style: style, random: &random)
         }
     }
 
