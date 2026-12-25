@@ -424,7 +424,7 @@ extension RiffGenerator {
 
     private static func showpiece(_ style: RiffStyle, random: inout SeededRandom) -> Plan {
         let first = accents(random.pick(oddSplits), opening: style == .folk ? "a{C5}s" : style == .blues ? "a{A5}s" : style == .metal ? "a{E5}s" : "a{G5}s", random: &random)
-        let tapOptions: [[String]] = style == .folk ? [["C", "G"], ["F", "C"], ["G", "Am"]] : style == .blues ? [["Am", "Dm"], ["Am", "E"], ["Dm", "Am"]] : style == .metal ? [["Em", "Am"], ["Em", "C"]] : [["Em", "C"], ["Am", "Em"], ["G", "Em"], ["C", "G"]]
+        let tapOptions: [[String]] = style == .folk ? [["C", "G"], ["F", "C"], ["G", "Am"]] : style == .blues ? [["Am", "Dm"], ["Am", "Em"], ["Dm", "Am"]] : style == .metal ? [["Em", "Am"], ["Em", "C"]] : [["Em", "C"], ["Am", "Em"], ["G", "Em"], ["C", "G"]]
         let taps = random.pick(tapOptions)
         let tapped = taps.flatMap { [$0, $0] }.map { tappedBeat($0, order: 0) }.joined(separator: " ")
         let chords = random.pick([["Em", "C"], ["Am", "Em"], ["C", "G"], ["G", "Em"]])
