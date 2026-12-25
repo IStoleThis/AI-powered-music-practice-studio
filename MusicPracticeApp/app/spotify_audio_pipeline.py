@@ -255,17 +255,14 @@ def download_spotify_track(
         except Exception as exc:
             download_error = exc
             attempt_errors.append(label + ": " + str(exc))
-            message = str(exc).casefold()
-            retryable = any(
-                marker in message
-                for marker in (
-                    "403",
-                    "requested format is not available",
-                    "no video formats found",
-                    "no suitable formats",
-                )
-            )
-            if not retryable or attempt_index == len(attempts) - 1:
+            # YouTube errors are not consistently worded across player
+            # clients or yt-dlp releases. Restricting retries to a short list
+            # of message fragments caused every other extraction failure to
+            # abort after the first client, even though the remaining clients
+            # could still expose a usable audio stream. The fallback list is
+            # small and bounded, so try each distinct client for any ordinary
+            # extraction/download exception before giving up.
+            if attempt_index == len(attempts) - 1:
                 break
 
     if download_error is not None:
