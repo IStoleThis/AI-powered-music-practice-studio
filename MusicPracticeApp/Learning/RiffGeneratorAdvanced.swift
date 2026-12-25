@@ -622,8 +622,12 @@ extension RiffGenerator {
             // No stable four-bar loop: independently chosen meters, accents and two-hand taps.
             let oddBars = (0..<4).map { _ in lowBar(random.pick(sixteenthMeters), style: .math, random: &random) }
             let tapped = twoHands(.math, random: &random).tab.components(separatedBy: " | ")
+            // The odd-time bars above leave their meter active in the parser. Mark every
+            // two-hand bar explicitly as 4/4 so its eight sixteenth-note attacks are not
+            // accidentally interpreted using the preceding 7/16–15/16 signature.
+            let tappedFourFour = tapped.map { "4/4 " + $0 }
             let extra = lowBar(random.pick(sixteenthMeters), style: .math, random: &random)
-            let tab = bars(oddBars + Array(tapped.prefix(2)) + [extra, tapped.last ?? "4/4 a{E5}h"])
+            let tab = bars(oddBars + Array(tappedFourFour.prefix(2)) + [extra, tappedFourFour.last ?? "4/4 a{E5}h"])
             return Plan(tab: tab, tempo: tempo(76...112, &random), key: .eMinor, kind: .riff,
                         hint: "Treat each bar as a new puzzle: count its grouping, then coordinate the two hands.")
         }
