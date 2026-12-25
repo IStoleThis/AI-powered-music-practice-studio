@@ -19,15 +19,15 @@ extension RiffGenerator {
         case 13: return fastPicking(style, random: &random)
         case 14: return oddTime(style, random: &random)
         case 15: return colors(style, random: &random)
-        case 16: return tapping(random: &random)
+        case 16: return tapping(style, random: &random)
         case 17: return changingBars(style, random: &random)
-        case 18: return sweeps(random: &random)
+        case 18: return sweeps(style, random: &random)
         case 19: return polyrhythm(style, random: &random)
-        case 20: return showpiece(random: &random)
+        case 20: return showpiece(style, random: &random)
         case 21: return shred(style, random: &random)
-        case 22: return sixteenthMeters(random: &random)
-        case 23: return twoHands(random: &random)
-        case 24: return virtuoso(random: &random)
+        case 22: return sixteenthMeters(style, random: &random)
+        case 23: return twoHands(style, random: &random)
+        case 24: return virtuoso(style, random: &random)
         default: return godMode(style: style, random: &random)
         }
     }
@@ -303,8 +303,9 @@ extension RiffGenerator {
         return order == 0 ? "\(tap) \(low) \(high)" : "\(tap) \(high) \(low)"
     }
 
-    private static func tapping(random: inout SeededRandom) -> Plan {
-        let chords = progression(4, starts: ["Am", "Am", "Dm", "F", "Em"], moves: tapMoves, random: &random)
+    private static func tapping(_ style: RiffStyle, random: inout SeededRandom) -> Plan {
+        let starts: [String] = style == .folk ? ["C", "C", "F", "G"] : style == .blues ? ["Am", "Dm", "Em"] : style == .metal ? ["Em", "Am"] : style == .rock ? ["Am", "Em", "G"] : ["Am", "Dm", "F"]
+        let chords = progression(4, starts: starts, moves: tapMoves, random: &random)
         let order = random.int(0...1)
         let half = random.chance(0.4)
         var list = chords.enumerated().map { index, name -> String in
@@ -364,8 +365,9 @@ extension RiffGenerator {
         "Dm": ["E", "Am", "F", "G"], "Em": ["F", "Am", "C", "G"], "E": ["Am", "F"],
     ]
 
-    private static func sweeps(random: inout SeededRandom) -> Plan {
-        let chords = progression(6, starts: ["Am", "Am", "Dm", "F"], moves: sweepMoves, random: &random) + ["E"]
+    private static func sweeps(_ style: RiffStyle, random: inout SeededRandom) -> Plan {
+        let starts: [String] = style == .folk ? ["C", "F", "G"] : style == .blues ? ["Am", "Dm", "E"] : style == .metal ? ["Em", "E"] : style == .rock ? ["Am", "G", "Em"] : ["Dm", "Am", "F"]
+        let chords = progression(6, starts: starts, moves: sweepMoves, random: &random) + ["E"]
         let list = chords.map { sweep($0, length: "s6") + " " + sweep($0, length: "s6") }
         return Plan(tab: "2/4 " + bars(list + ["v1:5/1h"]), tempo: tempo(56...72, &random), key: .aMinor, kind: .riff,
                     hint: "One down-stroke through three strings, hammer, pull, one up-stroke. Never let two notes ring together.",
@@ -420,9 +422,10 @@ extension RiffGenerator {
                     hint: "The sixteenths never stop. Only the chords jump around: threes, fives and sevens against the beat.")
     }
 
-    private static func showpiece(random: inout SeededRandom) -> Plan {
-        let first = accents(random.pick(oddSplits), random: &random)
-        let taps = random.pick([["Em", "C"], ["Am", "Em"], ["G", "Em"], ["C", "G"]])
+    private static func showpiece(_ style: RiffStyle, random: inout SeededRandom) -> Plan {
+        let first = accents(random.pick(oddSplits), opening: style == .folk ? "a{C5}s" : style == .blues ? "a{A5}s" : style == .metal ? "a{E5}s" : "a{G5}s", random: &random)
+        let tapOptions: [[String]] = style == .folk ? [["C", "G"], ["F", "C"], ["G", "Am"]] : style == .blues ? [["Am", "Dm"], ["Am", "E"], ["Dm", "Am"]] : style == .metal ? [["Em", "Am"], ["Em", "C"]] : [["Em", "C"], ["Am", "Em"], ["G", "Em"], ["C", "G"]]
+        let taps = random.pick(tapOptions)
         let tapped = taps.flatMap { [$0, $0] }.map { tappedBeat($0, order: 0) }.joined(separator: " ")
         let chords = random.pick([["Em", "C"], ["Am", "Em"], ["C", "G"], ["G", "Em"]])
         let swept = chords.map { sweep($0, length: "s6") + " " + sweep($0, length: "s6") }
@@ -478,12 +481,14 @@ extension RiffGenerator {
         ("10/16", [3, 3, 2, 2]), ("13/16", [3, 3, 3, 2, 2]),
     ]
 
-    private static func lowBar(_ meter: (name: String, groups: [Int]), random: inout SeededRandom) -> String {
-        "@1 " + written(meter) + " " + groupedBar(meter.groups, anchor: "6:0", pool: ["6:3", "5:0", "5:2", "5:2", "5:3", "4:0", "4:2"], length: "s", random: &random)
+    private static func lowBar(_ meter: (name: String, groups: [Int]), style: RiffStyle, random: inout SeededRandom) -> String {
+        let anchor = style == .folk ? "5:3" : style == .blues ? "5:0" : style == .metal ? "6:0" : style == .rock ? "6:3" : "6:0"
+        let pool = style == .folk ? ["5:3", "4:0", "4:2", "3:0"] : style == .blues ? ["5:0", "5:3", "4:0", "4:2"] : style == .metal ? ["6:0", "6:3", "5:0", "5:2", "4:0"] : ["6:0", "6:3", "5:0", "5:2", "5:3", "4:0", "4:2"]
+        return "@1 " + written(meter) + " " + groupedBar(meter.groups, anchor: anchor, pool: pool, length: "s", random: &random)
             .joined(separator: " ")
     }
 
-    private static func sixteenthMeters(random: inout SeededRandom) -> Plan {
+    private static func sixteenthMeters(_ style: RiffStyle, random: inout SeededRandom) -> Plan {
         let list: [String]
         if random.chance(0.5) {
             // One meter, looped until it grooves.
@@ -491,7 +496,7 @@ extension RiffGenerator {
             let riff = lowBar(meter, random: &random)
             list = [riff, lowBar(meter, random: &random), riff, lowBar(meter, random: &random)]
         } else {
-            list = (0..<4).map { _ in lowBar(random.pick(sixteenthMeters), random: &random) }
+            list = (0..<4).map { _ in lowBar(random.pick(sixteenthMeters), style: style, random: &random) }
         }
         return Plan(tab: bars(list + ["4/4 a{E5}e a{E5}e a{G5} a{E5}h"]), tempo: tempo(76...96, &random), key: .eMinor, kind: .riff,
                     hint: "The sixteenth note is your clock. Follow the orange notes and let the bar lines fall where they want.")
@@ -506,8 +511,9 @@ extension RiffGenerator {
         "Em": ["C", "G", "D", "Am"], "C": ["G", "D", "Em", "Am"], "G": ["D", "Em", "C"], "D": ["Em", "G", "C"], "Am": ["Em", "C", "D"],
     ]
 
-    private static func twoHands(random: inout SeededRandom) -> Plan {
-        let chords = progression(4, starts: ["Em", "Em", "Am", "C"], moves: twoHandMoves, random: &random)
+    private static func twoHands(_ style: RiffStyle, random: inout SeededRandom) -> Plan {
+        let starts: [String] = style == .folk ? ["C", "G", "Am"] : style == .blues ? ["Am", "Dm", "Em"] : style == .metal ? ["Em", "G"] : style == .rock ? ["Em", "G", "D"] : ["Em", "Am", "C"]
+        let chords = progression(4, starts: starts, moves: twoHandMoves, random: &random)
         // Bass on the first, fourth and seventh sixteenth; taps in between.
         let taps = random.pick([[2, 3, 4, 3, 2], [4, 3, 2, 3, 4], [2, 4, 3, 2, 4], [3, 2, 4, 2, 3]])
         let list = chords.map { name -> String in
@@ -532,8 +538,9 @@ extension RiffGenerator {
         "4:7/1 4:8/2 4:9/3 4:10/4 3:6/1 3:7/2 3:8/3 3:9/4 2:6/1 2:7/2 2:8/3 2:9/4 1:5/1 1:6/2 1:7/3 1:8/4",
     ]
 
-    private static func virtuoso(random: inout SeededRandom) -> Plan {
-        let shift = random.pick([0, 0, 2, 3, 5, 7])
+    private static func virtuoso(_ style: RiffStyle, random: inout SeededRandom) -> Plan {
+        let shifts: [Int] = style == .folk ? [0, 2, 5] : style == .blues ? [0, 3, 5] : style == .metal ? [0, 2, 7] : style == .rock ? [0, 2, 3, 5] : [0, 0, 2, 3, 5, 7]
+        let shift = random.pick(shifts)
         var order: [Int] = []
         while order.count < 3 {
             let next = random.int(0...(virtuosoBars.count - 1))
