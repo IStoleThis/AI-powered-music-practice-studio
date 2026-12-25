@@ -43,6 +43,17 @@ final class PracticeRepeatTests: XCTestCase {
         XCTAssertEqual(RepeatMode.off.limited(toBars: 3), .off)
     }
 
+    func testExtendingARepeatByTappingAnAdjacentBar() {
+        XCTAssertEqual(RepeatMode.bars(2...4).extended(to: 5, count: 8), .bars(2...5))
+        XCTAssertEqual(RepeatMode.bars(2...4).extended(to: 1, count: 8), .bars(1...4))
+        XCTAssertEqual(RepeatMode.bar(3).extended(to: 4, count: 8), .bars(3...4))
+        XCTAssertEqual(RepeatMode.bar(3).extended(to: 2, count: 8), .bars(2...3))
+        XCTAssertEqual(RepeatMode.bars(2...4).extended(to: 3, count: 8), .bars(2...4), "tapping inside the range does not change it")
+        XCTAssertEqual(RepeatMode.bars(2...4).extended(to: 6, count: 8), .bars(2...4), "only the immediately adjacent bar is added")
+        XCTAssertEqual(RepeatMode.off.extended(to: 2, count: 8), .off)
+        XCTAssertEqual(RepeatMode.bars(2...4).extended(to: 8, count: 8), .bars(2...4), "out-of-range taps are ignored")
+    }
+
     func testPreviousBar() {
         for mode in [RepeatMode.off, .bar(3), .song, .bars(2...4)] {
             XCTAssertEqual(mode.previousBar(from: 3, secondsIn: 1), 3, "back to the start of this bar first")
