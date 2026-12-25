@@ -75,6 +75,7 @@
         paths: [],         // the way of the traveling line over every line of music
         closeUpOn: false,  // the app wants the music large while it plays
         closeUp: false,    // it is drawn large right now
+        horizontal: true,   // every measure stays on one scrollable system
         sizeTimer: 0,
         lineHeight: 0,     // how tall a line of this score is at scale 1; 0 until it has been drawn
         tallest: 0,        // the same for its tallest lines
@@ -444,7 +445,9 @@
         settings.core.enableLazyLoading = true;
         settings.core.logLevel = at.LogLevel.Warning;
 
-        settings.display.layoutMode = at.LayoutMode.Page;
+        // Practice follows one continuous row; the score scrolls sideways instead of wrapping
+        // the next measure onto a lower system when zoomed in.
+        settings.display.layoutMode = at.LayoutMode.Horizontal;
         settings.display.scale = drawScale();
         settings.display.padding = [PADDING, 16];
         settings.display.justifyLastSystem = false;
@@ -481,6 +484,13 @@
         if (state.api) return state.api;
         var element = document.getElementById('score');
         var api = new at.AlphaTabApi(element, makeSettings());
+        // Horizontal layout creates its own viewport. Give alphaTab and our cursor-follow code
+        // the same scroll element so the active measure stays in view as the row moves sideways.
+        var horizontalViewport = element.querySelector('.at-viewport');
+        if (horizontalViewport) {
+            api.settings.player.scrollElement = horizontalViewport;
+            api.updateSettings();
+        }
         api.error.on(function (error) {
             post({ type: 'error', message: String((error && error.message) || error) });
         });
@@ -597,6 +607,21 @@
     function showLine(line, behavior) {
         if (!line) return;
         var top = topFor(line);
+        if (state.horizontal) {
+            var activeBar = barBounds(barNow());
+            var horizontalScroller = scroller();
+            if (activeBar && horizontalScroller) {
+                var box = activeBar.visualBounds;
+                var left = horizontalScroller.scrollLeft;
+                var width = horizontalScroller.clientWidth || window.innerWidth;
+                var target = left;
+                if (box.x + box.w > left + width - 28) target = Math.max(0, box.x - width * 0.25);
+                else if (box.x < left + 20) target = Math.max(0, box.x - 20);
+                if (Math.abs(target - left) > 3) {
+                    horizontalScroller.scrollTo({ left: target, behavior: calmMotion ? 'auto' : behavior });
+                }
+            }
+        }
         if (top === state.lineTop) return;
         state.lineTop = top;
         // Rolling past half the song is no help to anyone.

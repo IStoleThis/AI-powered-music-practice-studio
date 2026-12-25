@@ -283,11 +283,15 @@ struct SheetMusicView: View {
                         zoomsWhilePlaying: zoomsWhilePlaying,
                         markedBars: picker?.bars ?? repeats.barRange,
                         repeating: repeatSpan,
-                        isPickingBars: picker != nil,
+                        isPickingBars: picker != nil || repeats.barRange != nil,
                         onSeek: { library.seek(to: $0) },
                         onPickBar: { bar in
                             Haptics.selection()
-                            picker?.tap(bar)
+                            if picker != nil {
+                                picker?.tap(bar)
+                            } else {
+                                repeats = repeats.extended(to: bar, count: bars.count)
+                            }
                         },
                         onRendered: {
                             withAnimation(.easeOut(duration: 0.2)) { isRendered = true }

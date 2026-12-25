@@ -19,6 +19,7 @@ html, body {
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
+    overflow-x: auto;
 }
 
 /* A browser opening the page directly (development) gets the app's background colour. */
@@ -29,6 +30,8 @@ body.standalone {
 
 #score {
     min-height: 60vh;
+    width: max-content;
+    min-width: 100%;
     padding-bottom: 40vh; /* room to scroll the last system up to the reading position */
 }
 
@@ -97,4 +100,13 @@ body.standalone {
 
 .at-selection div {
     background: rgba(255, 120, 69, 0.2);
+}
+
+
+/* Horizontal alphaTab layout keeps every measure on one row. Let the long system extend
+   beyond the phone width so it can be swiped through instead of wrapping below. */
+.at-viewport {
+    overflow-x: auto !important;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
 }

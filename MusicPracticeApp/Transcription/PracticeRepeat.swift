@@ -25,6 +25,15 @@ enum RepeatMode: Equatable, Sendable {
         return range.upperBound < count ? self : .off
     }
 
+    /// Extends an active one-bar or multi-bar repeat when the player taps the immediately
+    /// adjacent measure. The current range stays selected and playback is not interrupted.
+    func extended(to bar: Int, count: Int) -> RepeatMode {
+        guard (0..<count).contains(bar), let range = barRange else { return self }
+        if bar == range.lowerBound - 1 { return .bars(bar...range.upperBound) }
+        if bar == range.upperBound + 1 { return .bars(range.lowerBound...bar) }
+        return self
+    }
+
     /// Where the "previous bar" button goes. Like in a music player: back to the start of this bar,
     /// or to the bar before when it has only just started. Chosen bars aren't left this way.
     func previousBar(from bar: Int, secondsIn: Double) -> Int {
