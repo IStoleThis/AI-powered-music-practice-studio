@@ -380,6 +380,13 @@ struct SheetMusicView: View {
                         .font(.caption)
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
+                } else if library.sheetMusicSource == .wholeSong {
+                    Text("Generated guitar notes")
+                        .font(.rounded(.subheadline, weight: .semibold))
+                    Text("The original recording is hidden. The notes written in this whole-song guitar arrangement play with the app's guitar sound.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Picker("Guitar", selection: $guitarSound) {
                         ForEach(GuitarSound.allCases) { sound in
@@ -394,7 +401,7 @@ struct SheetMusicView: View {
                 }
             }
 
-            if !bandStems.isEmpty {
+            if !bandStems.isEmpty && library.sheetMusicSource != .wholeSong {
                 Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(lesson == nil ? "Band" : "Metronome")
@@ -450,6 +457,17 @@ struct SheetMusicView: View {
         guard savedMutes == nil else { return }
         savedMutes = library.mutedStems
         savedSource = library.playbackSource
+        if library.sheetMusicSource == .wholeSong {
+            // Keep the song transport running for timing, repeats and the live fretboard,
+            // but silence every recorded source. The generated tab notes are the audio.
+            library.setOriginalAudioMuted(true)
+            for stem in library.availableStems {
+                library.setStemMuted(true, for: stem)
+            }
+            library.setPlaybackSource(.mix)
+            applyGuitarSound()
+            return
+        }
         // The workspace works on the separated tracks, so the guitar can be swapped or muted.
         library.setPlaybackSource(.mix)
         // Lessons start focused on the guitar; the band (other guitars too) is one tap away.
@@ -473,12 +491,16 @@ struct SheetMusicView: View {
                 library.setStemMuted(savedMutes.contains(stem), for: stem)
             }
         }
+        library.setOriginalAudioMuted(false)
         if let savedSource { library.setPlaybackSource(savedSource) }
     }
 
     /// What plays for the guitar. Lessons have their own guitar track, so it's on or off.
     private var effectiveSound: GuitarSound {
-        lesson == nil ? guitarSound : (lessonGuitarOn ? .original : .off)
+        if lesson != nil { return lessonGuitarOn ? .original : .off }
+        // A whole-song arrangement is the practice instrument, not accompaniment:
+        // always play its score-generated notes rather than the recorded guitar.
+        return library.sheetMusicSource == .wholeSong ? .tab : guitarSound
     }
 
     private func applyGuitarSound() {
