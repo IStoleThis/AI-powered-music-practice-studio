@@ -444,7 +444,9 @@
         settings.core.enableLazyLoading = true;
         settings.core.logLevel = at.LogLevel.Warning;
 
-        settings.display.layoutMode = at.LayoutMode.Page;
+        // Practice follows one continuous row; the score scrolls sideways instead of wrapping
+        // the next measure onto a lower system when zoomed in.
+        settings.display.layoutMode = at.LayoutMode.Horizontal;
         settings.display.scale = drawScale();
         settings.display.padding = [PADDING, 16];
         settings.display.justifyLastSystem = false;
