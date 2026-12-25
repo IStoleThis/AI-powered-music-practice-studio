@@ -138,12 +138,20 @@ final class AudioLibrary: ObservableObject {
         if wasPlaying { play() }
     }
 
+    /// Mutes the imported recording without stopping its transport clock, so score-driven
+    /// generated notes can stay synchronized while the original mix remains inaudible.
+    func setOriginalAudioMuted(_ muted: Bool) {
+        isOriginalAudioMuted = muted
+        player?.volume = muted ? 0 : 1
+    }
+
     /// File of the song currently loaded for practice.
     var currentSongURL: URL? {
         currentSong.map { songsDirectory.appendingPathComponent($0.fileName) }
     }
 
     private var player: AVAudioPlayer?
+    private var isOriginalAudioMuted = false
     private var progressTimer: Timer?
     private let stemEngine = StemPlaybackEngine()
     private var backgroundWatch: AnyCancellable?
@@ -356,6 +364,7 @@ final class AudioLibrary: ObservableObject {
             throw ImportError.invalidAudio
         }
         newPlayer.enableRate = true
+        newPlayer.volume = isOriginalAudioMuted ? 0 : 1
         guard newPlayer.prepareToPlay() else {
             throw ImportError.invalidAudio
         }
