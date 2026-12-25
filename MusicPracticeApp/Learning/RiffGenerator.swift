@@ -138,12 +138,12 @@ enum RiffGenerator {
                 case .blues: return notes("5:0 5:2 5:3 4:0")
                 case .rock: return notes("6:0 6:3 5:0 5:2")
                 case .metal: return notes("6:0 6:2 6:3 5:0")
-                case .math: return notes("4:0 4:2 3:0 3:2")
+                case .math: return notes("4:2 4:3 3:0 3:2")
                 }
             }()
             return Plan(tab: melody(style: style, pool: pool, roots: folk ? [1] : [0], cells: [(.q, 4), (.h, 1), (.quarterRest, 0.6)],
                                     bars: 2, ending: 2, random: &random),
-                        tempo: tempo(65, 80), key: folk ? .cMajor : .eMinor, kind: .riff,
+                        tempo: tempo(65, 80), key: folk ? .cMajor : style == .blues ? .aMinor : .eMinor, kind: .riff,
                         hint: "One finger per fret: index on fret 1, middle on fret 2, ring on fret 3.")
         case 3:
             if style == .folk {
@@ -161,9 +161,9 @@ enum RiffGenerator {
                 case .math: return notes("4:0 4:2 4:3 3:0 3:2 2:0")
                 }
             }()
-            return Plan(tab: melody(style: style, pool: pool, roots: [0, 5],
+            return Plan(tab: melody(style: style, pool: pool, roots: [0],
                                     cells: [(.q, 3), (.ee, 2), (.h, 1)], bars: 4, ending: 2, random: &random),
-                        tempo: tempo(70, 90), key: .eMinor, kind: .riff,
+                        tempo: tempo(70, 90), key: style == .blues ? .aMinor : .eMinor, kind: .riff,
                         hint: "Low strings, first three frets: middle finger on fret 2, ring finger on fret 3.")
         case 4:
             let progressions: [[String]] = {
