@@ -541,6 +541,13 @@
 
     function scroller() { return document.scrollingElement || document.documentElement; }
 
+    // Horizontal alphaTab layout scrolls inside its own viewport, not the document. Keep this
+    // separate from scroller(), which is still responsible for vertical page positioning.
+    function horizontalScroller() {
+        var score = document.getElementById('score');
+        return score && score.querySelector('.at-viewport');
+    }
+
     function bounds() {
         return state.api && state.rendered && state.api.renderer ? state.api.renderer.boundsLookup : null;
     }
@@ -609,16 +616,18 @@
         var top = topFor(line);
         if (state.horizontal) {
             var activeBar = barBounds(barNow());
-            var horizontalScroller = scroller();
-            if (activeBar && horizontalScroller) {
+            var viewport = horizontalScroller();
+            if (activeBar && viewport) {
+                // visualBounds.x is in the score's content coordinates; scrollLeft belongs to
+                // alphaTab's inner viewport, not document.scrollingElement.
                 var box = activeBar.visualBounds;
-                var left = horizontalScroller.scrollLeft;
-                var width = horizontalScroller.clientWidth || window.innerWidth;
+                var left = viewport.scrollLeft;
+                var width = viewport.clientWidth || window.innerWidth;
                 var target = left;
                 if (box.x + box.w > left + width - 28) target = Math.max(0, box.x - width * 0.25);
                 else if (box.x < left + 20) target = Math.max(0, box.x - 20);
                 if (Math.abs(target - left) > 3) {
-                    horizontalScroller.scrollTo({ left: target, behavior: calmMotion ? 'auto' : behavior });
+                    viewport.scrollTo({ left: target, behavior: calmMotion ? 'auto' : behavior });
                 }
             }
         }
