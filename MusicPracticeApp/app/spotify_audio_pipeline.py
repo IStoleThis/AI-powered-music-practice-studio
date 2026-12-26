@@ -135,7 +135,7 @@ def download_spotify_track(
             "YouTube Music",
             "https://music.youtube.com/search?q=" + quote_plus(query) + "#songs",
         ),
-        ("YouTube", "ytsearch10:" + query),
+        ("YouTube", "ytsearch20:" + query),
     ]
     entries = []
     search_errors = []
@@ -162,19 +162,27 @@ def download_spotify_track(
             "Could not search YouTube Music or YouTube for this track. " + details
         )
 
+    # Rank only candidates that satisfy every identity check. Previously the
+    # single highest-scoring result was selected first and then rejected if it
+    # failed one check. That discarded valid matches lower in the search list
+    # (for example, a slightly less similar title with the correct artist and
+    # duration). Keep the safety checks strict, but evaluate the whole pool.
     ranked = sorted(
         ((_match_details(track, item), item) for item in entries),
         key=lambda pair: pair[0][0],
         reverse=True,
     )
-    (best_score, is_valid, match_reason), best = ranked[0]
-    if not is_valid:
+    valid_candidates = [(details, item) for details, item in ranked if details[1]]
+    if not valid_candidates:
+        (best_score, is_valid, match_reason), best = ranked[0]
         candidate_name = str(best.get("title") or "unknown result")
         raise LookupError(
-            "No safe audio match was found. Best candidate was "
+            "No safe audio match was found among "
+            + str(len(entries)) + " search results. Best candidate was "
             + repr(candidate_name) + " (" + match_reason + "). "
             "The app stopped rather than saving a potentially incorrect song."
         )
+    (best_score, is_valid, match_reason), best = valid_candidates[0]
 
     source_url = "https://www.youtube.com/watch?v=" + str(best["id"])
     safe_name = re.sub(r'[\\/:*?"<>|]+', "_", " - ".join([artists[0], title])).strip(" .")
