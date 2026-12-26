@@ -84,6 +84,8 @@
         page: null,        // {top, height}: where the score starts and how long the page is
         lineTop: NaN,      // the line the page last scrolled to
         scrollTimer: 0,
+        horizontalFrame: 0,
+        horizontalTarget: NaN,
         turnTimer: 0,      // for a jump that has been announced
         handsOff: 0,       // the page doesn't scroll by itself before this moment (performance.now())
         picking: false,
@@ -629,12 +631,32 @@
                 var box = activeBar.visualBounds;
                 var left = viewport.scrollLeft;
                 var width = viewport.clientWidth || window.innerWidth;
-                var right = left + width;
-                var target = left;
-                if (box.x + box.w > right - 28) target = Math.max(0, box.x + box.w - width * 0.72);
-                else if (box.x < left + 20) target = Math.max(0, box.x - 20);
-                if (Math.abs(target - left) > 3) {
-                    viewport.scrollTo({ left: target, behavior: calmMotion ? 'auto' : behavior });
+                // Start panning before the current bar reaches the edge. Keeping the
+                // active bar near the left fifth leaves substantially more of the
+                // upcoming measure visible while it is still being played.
+                var barRight = box.x + box.w;
+                var target = state.horizontalTarget;
+                if (!Number.isFinite(target)) target = left;
+                if (barRight > left + width * 0.66 || box.x < left + width * 0.08) {
+                    target = Math.max(0, box.x - width * 0.16);
+                }
+                state.horizontalTarget = target;
+                if (Math.abs(target - left) > 1 && !state.horizontalFrame) {
+                    var pan = function () {
+                        var current = viewport.scrollLeft;
+                        var remaining = state.horizontalTarget - current;
+                        if (Math.abs(remaining) < 0.65) {
+                            viewport.scrollLeft = state.horizontalTarget;
+                            state.horizontalFrame = 0;
+                            return;
+                        }
+                        // Exponential ease follows a moving target without restarting
+                        // native smooth-scroll animations on every beat. It cannot overshoot,
+                        // which removes the visible spring-back at measure boundaries.
+                        viewport.scrollLeft = current + remaining * 0.18;
+                        state.horizontalFrame = window.requestAnimationFrame(pan);
+                    };
+                    state.horizontalFrame = window.requestAnimationFrame(pan);
                 }
             }
             return;
@@ -1344,6 +1366,7 @@
     var resizeTimer = 0;
     window.addEventListener('resize', function () {
         state.page = null;
+        state.horizontalTarget = NaN;
         window.clearTimeout(resizeTimer);
         resizeTimer = window.setTimeout(function () {
             state.lineTop = NaN;
