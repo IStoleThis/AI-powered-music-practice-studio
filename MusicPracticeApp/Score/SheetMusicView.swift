@@ -215,7 +215,16 @@ struct SheetMusicView: View {
     /// On its side the score fills the screen, except for the top of the next card: that shows
     /// there is more, and gives the finger something to scroll by.
     private func scoreHeight(in available: CGFloat) -> CGFloat {
-        isCompact ? max(150, available - 6 - 2 * 8 - 10 - 22) : 410
+        // In portrait the horizontal score is a single system, so a fixed 410pt
+        // panel leaves a large blank area beneath the notation on most phones.
+        // Keep enough room for both staves and the cursor without reserving space
+        // intended for a multi-system page.
+        if isCompact { return max(150, available - 6 - 2 * 8 - 10 - 22) }
+        switch layout {
+        case .both: return 285
+        case .notation: return 225
+        case .tab: return 245
+        }
     }
 
     private func showDemo(_ proxy: ScrollViewProxy) {
